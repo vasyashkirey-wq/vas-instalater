@@ -1,0 +1,10 @@
+<article class="card card-link tip-card">
+  {%- if a.obrazek %}
+  <img class="tip-img" src="{{ a.obrazek }}" alt="" sizes="(max-width: 760px) 100vw, 380px" loading="lazy">
+  {%- endif %}
+  {%- if a.datum %}<time class="tip-date" datetime="{{ a.datum | isoDay }}">{{ a.datum | datum(tx.dateLocale) }}</time>{% endif %}
+  {%- set ht = tipHeading or "h3" %}
+  <{{ ht }} class="tip-title"><a href="{{ a.alt[lang] }}">{{ a["nazev_" + lang] }}</a></{{ ht }}>
+  {%- if a["perex_" + lang] %}<p>{{ a["perex_" + lang] }}</p>{% endif %}
+  <span class="more" aria-hidden="true">{{ tx.tipsMore }} →</span>
+</article>

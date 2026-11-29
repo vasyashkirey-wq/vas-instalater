@@ -13,7 +13,7 @@ const base = {
     font: "manrope-latin-wght-normal.woff2",
     skip: "Přeskočit na obsah", langLabel: "Jazyk", topArea: "havarijní výjezdy po domluvě", areaShort: "Praha 1–22 a Středočeský kraj",
     home: "Váš Instalatér – úvod", homeCrumb: "Úvod", mainNav: "Hlavní menu",
-    nav: [["sluzby","Služby"],["cenik","Ceník"],["o-mne","O mně"],["realizace","Realizace"],["recenze","Recenze"],["dotazy","Dotazy"],["kontakt","Kontakt"]],
+    nav: [["sluzby","Služby"],["cenik","Ceník"],["o-mne","O mně"],["realizace","Realizace"],["recenze","Recenze"],["dotazy","Dotazy"],["poradna","Poradna"]],
     callOrWrite: "Volejte nebo pište", order: "Objednat výjezd",
     alert: "Teče vám voda? Zavřete hlavní uzávěr a volejte",
     ratingChip: (r, n) => `★ ${r} na Googlu · ${n} recenzí`,
@@ -51,7 +51,9 @@ const base = {
     footerLegal: "Fyzická osoba podnikající dle živnostenského zákona, zapsaná v živnostenském rejstříku.",
     privacy: "Ochrana osobních údajů", complaints: "Reklamační řád",
     inCity: "v Praze", svcWhat: "Co pro vás uděláme", svcPrice: "Cena", svcOther: "Další služby", svcCta: "Potřebujete s tím pomoct?", svcCtaText: "Pošlete fotku nebo zavolejte — orientační cenu řekneme hned.",
-    nfTitle: "Stránka nenalezena – Váš Instalatér", nfEyebrow: "Chyba 404", nfH: "Tuhle stránku jsme nenašli", nfText: "Možná byla přesunuta, nebo je v adrese překlep. Pokud spěcháte, zavolejte — poradíme hned.", nfHome: "Na úvodní stránku", nfServices: "Naše služby"
+    nfTitle: "Stránka nenalezena – Váš Instalatér", nfEyebrow: "Chyba 404", nfH: "Tuhle stránku jsme nenašli", nfText: "Možná byla přesunuta, nebo je v adrese překlep. Pokud spěcháte, zavolejte — poradíme hned.", nfHome: "Na úvodní stránku", nfServices: "Naše služby",
+    tipsPath: "/poradna/", tipsNav: "Poradna", tipsH: "Poradna instalatéra", tipsLead: "Praktické rady, co dělat při běžných potížích s vodou a odpadem — a kdy už je lepší zavolat instalatéra.", tipsHomeEyebrow: "Poradna", tipsHomeH: "Rady z praxe", tipsMore: "Číst dál", tipsAll: "Všechny rady →", tipsPublished: "Publikováno", tipsRelated: "Související služba", tipsOther: "Další rady", tipsCrumb: "Poradna", dateLocale: "cs-CZ",
+    zoom: "Zvětšit fotku", close: "Zavřít", prevPhoto: "Předchozí fotka", nextPhoto: "Další fotka", reviewsAll: "Všechny recenze na Googlu →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "osobně" }
   },
   ua: {
     code: "ua", htmlLang: "uk", ogLocale: "uk_UA", url: "/uk/", servicesPath: "/uk/posluhy/", hreflang: "uk",
@@ -62,7 +64,7 @@ const base = {
     font: "manrope-cyrillic-wght-normal.woff2",
     skip: "Перейти до змісту", langLabel: "Мова", topArea: "аварійні виїзди за домовленістю", areaShort: "Praha 1–22 та Středočeský kraj",
     home: "Váš Instalatér – головна", homeCrumb: "Головна", mainNav: "Головне меню",
-    nav: [["sluzby","Послуги"],["cenik","Ціни"],["o-mne","Про мене"],["realizace","Роботи"],["recenze","Відгуки"],["dotazy","Питання"],["kontakt","Контакти"]],
+    nav: [["sluzby","Послуги"],["cenik","Ціни"],["o-mne","Про мене"],["realizace","Роботи"],["recenze","Відгуки"],["dotazy","Питання"],["poradna","Поради"]],
     callOrWrite: "Дзвоніть або пишіть", order: "Замовити виїзд",
     alert: "Тече зараз? Перекрийте головний кран і телефонуйте",
     ratingChip: (r, n) => `★ ${r} на Google · ${n} відгуків`,
@@ -100,7 +102,9 @@ const base = {
     footerLegal: "Фізична особа-підприємець, зареєстрована в živnostenský rejstřík.",
     privacy: "Ochrana osobních údajů", complaints: "Reklamační řád",
     inCity: "у Празі", svcWhat: "Що ми зробимо", svcPrice: "Ціна", svcOther: "Інші послуги", svcCta: "Потрібна допомога?", svcCtaText: "Надішліть фото або зателефонуйте — орієнтовну ціну скажемо одразу.",
-    nfTitle: "Сторінку не знайдено – Váš Instalatér", nfEyebrow: "Помилка 404", nfH: "Такої сторінки немає", nfText: "Можливо, її перенесли або в адресі помилка. Якщо справа термінова — зателефонуйте, підкажемо одразу.", nfHome: "На головну", nfServices: "Наші послуги"
+    nfTitle: "Сторінку не знайдено – Váš Instalatér", nfEyebrow: "Помилка 404", nfH: "Такої сторінки немає", nfText: "Можливо, її перенесли або в адресі помилка. Якщо справа термінова — зателефонуйте, підкажемо одразу.", nfHome: "На головну", nfServices: "Наші послуги",
+    tipsPath: "/uk/porady/", tipsNav: "Поради", tipsH: "Поради сантехніка", tipsLead: "Практичні поради: що робити при звичайних проблемах з водою та каналізацією — і коли краще викликати сантехніка.", tipsHomeEyebrow: "Поради", tipsHomeH: "Поради з практики", tipsMore: "Читати далі", tipsAll: "Усі поради →", tipsPublished: "Опубліковано", tipsRelated: "Повʼязана послуга", tipsOther: "Інші поради", tipsCrumb: "Поради", dateLocale: "uk-UA",
+    zoom: "Збільшити фото", close: "Закрити", prevPhoto: "Попереднє фото", nextPhoto: "Наступне фото", reviewsAll: "Усі відгуки в Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "особисто" }
   },
   en: {
     code: "en", htmlLang: "en", ogLocale: "en_GB", url: "/en/", servicesPath: "/en/services/", hreflang: "en",
@@ -111,7 +115,7 @@ const base = {
     font: "manrope-latin-wght-normal.woff2",
     skip: "Skip to content", langLabel: "Language", topArea: "emergency call-outs by arrangement", areaShort: "Prague 1–22 and Central Bohemia",
     home: "Váš Instalatér – home", homeCrumb: "Home", mainNav: "Main menu",
-    nav: [["sluzby","Services"],["cenik","Prices"],["o-mne","About"],["realizace","Our work"],["recenze","Reviews"],["dotazy","FAQ"],["kontakt","Contact"]],
+    nav: [["sluzby","Services"],["cenik","Prices"],["o-mne","About"],["realizace","Our work"],["recenze","Reviews"],["dotazy","FAQ"],["poradna","Tips"]],
     callOrWrite: "Call or message", order: "Book a visit",
     alert: "Water leaking? Shut off the main valve and call",
     ratingChip: (r, n) => `★ ${r} on Google · ${n} reviews`,
@@ -149,7 +153,9 @@ const base = {
     footerLegal: "Sole trader registered in the Czech Trade Register (živnostenský rejstřík).",
     privacy: "Privacy policy (CZ)", complaints: "Complaints policy (CZ)",
     inCity: "in Prague", svcWhat: "What we do", svcPrice: "Price", svcOther: "Other services", svcCta: "Need help with this?", svcCtaText: "Send a photo or call us — we'll give you a rough price straight away.",
-    nfTitle: "Page not found – Váš Instalatér", nfEyebrow: "Error 404", nfH: "We couldn't find this page", nfText: "It may have moved, or there's a typo in the address. If it's urgent, give us a call — we'll help straight away.", nfHome: "Back to the home page", nfServices: "Our services"
+    nfTitle: "Page not found – Váš Instalatér", nfEyebrow: "Error 404", nfH: "We couldn't find this page", nfText: "It may have moved, or there's a typo in the address. If it's urgent, give us a call — we'll help straight away.", nfHome: "Back to the home page", nfServices: "Our services",
+    tipsPath: "/en/tips/", tipsNav: "Tips", tipsH: "Plumbing tips", tipsLead: "Practical advice on everyday water and drain problems — and when it's time to call a plumber.", tipsHomeEyebrow: "Tips", tipsHomeH: "Advice from the job", tipsMore: "Read more", tipsAll: "All tips →", tipsPublished: "Published", tipsRelated: "Related service", tipsOther: "More tips", tipsCrumb: "Tips", dateLocale: "en-GB",
+    zoom: "Enlarge photo", close: "Close", prevPhoto: "Previous photo", nextPhoto: "Next photo", reviewsAll: "All reviews on Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "in person" }
   }
 };
 

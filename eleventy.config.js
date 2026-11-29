@@ -1,5 +1,6 @@
 import { eleventyImageTransformPlugin } from "@11ty/eleventy-img";
 import * as schema from "./lib/schema.js";
+import markdownIt from "markdown-it";
 
 export default function (eleventyConfig) {
   // Static files copied as-is
@@ -58,6 +59,38 @@ export default function (eleventyConfig) {
   eleventyConfig.addFilter("schemaService", (svc, lang, site) => schema.service({ svc, lang, site }));
   eleventyConfig.addFilter("schemaBreadcrumbs", (svc, lang, site, tx) => schema.breadcrumbs({ svc, lang, site, tx }));
   eleventyConfig.addFilter("schemaFaq", (faq, lang) => schema.faqPage({ faq, lang }));
+  eleventyConfig.addFilter("schemaArticle", (art, lang, site, k, url) => schema.article({ art, lang, site, k, url }));
+  eleventyConfig.addFilter("schemaTipsBreadcrumbs", (art, lang, site, tx) => schema.tipsBreadcrumbs({ art, lang, site, tx }));
+
+  // «Poradna» articles: the CMS rich-text editor saves Markdown; HTML is accepted too.
+  // Headings start at <h2> because the article title is the page's <h1>.
+  const md = markdownIt({ html: true, linkify: true, typographer: false });
+  eleventyConfig.addFilter("md", (txt) => {
+    const html = md.render(String(txt || ""));
+    return html.replace(/<(\/?)h1(\s|>)/g, "<$1h2$2");
+  });
+
+  // Is there an item for this language in a list like poradyLangs?
+  eleventyConfig.addFilter("langIn", (list, lang) => Array.isArray(list) && list.some((x) => x.lang === lang));
+
+  // "2026-11-29" -> "29. listopadu 2026" / "29 листопада 2026 р." / "29 November 2026"
+  eleventyConfig.addFilter("datum", (v, locale) => {
+    const d = new Date(String(v || "").slice(0, 10) + "T12:00:00Z");
+    return isNaN(d) ? "" : new Intl.DateTimeFormat(locale || "cs-CZ", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+  });
+
+  // Articles available in a language, newest first (for the list page and the home page)
+  eleventyConfig.addFilter("tipsFor", (pages, lang, limit, skipSlug) => (pages || [])
+    .filter((p) => p.lang === lang && p.a.slug !== skipSlug).map((p) => p.a).slice(0, limit || undefined));
+
+  // ["Praha 5", "", "Google"] -> "Praha 5 · Google"
+  eleventyConfig.addFilter("parts", (list) => (list || []).filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(" · "));
+
+  // "2026-11-29T10:00" -> "2026-11-29" (for <time datetime>)
+  eleventyConfig.addFilter("isoDay", (v) => String(v || "").slice(0, 10));
+
+  // Service by its slug (for the "related service" box on an article)
+  eleventyConfig.addFilter("bySlug", (list, slug) => (list || []).find((x) => slug && x.slug === slug));
 
   // Price display: "590" -> "od 590 Kč"; empty -> "na dotaz"; free text shown as written
   eleventyConfig.addFilter("price", (val, od, t) => {
