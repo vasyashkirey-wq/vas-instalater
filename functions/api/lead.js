@@ -1,6 +1,6 @@
-// Cloudflare Pages Function: POST /api/lead
-// Sends each website request to Telegram. Needs two environment variables
-// in Cloudflare Pages → Settings → Variables and Secrets:
+// POST /api/lead (called from worker/index.js)
+// Sends each website request to Telegram. Needs two secrets in Cloudflare →
+// Workers & Pages → vas-instalater → Settings → Variables and Secrets (type Secret):
 //   TG_BOT_TOKEN  — token from @BotFather
 //   TG_CHAT_ID    — your chat id (see README)
 // If they are not set, it answers 501 and the site falls back to email only.
