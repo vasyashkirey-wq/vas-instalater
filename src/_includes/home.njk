@@ -122,11 +122,11 @@ layout: base.njk
 {%- if aboutText %}
 <section class="section soft" id="o-mne">
   <div class="wrap about">
-    <div class="about-photo">
+    <div class="about-photo{% if not omne.foto %} is-logo{% endif %}">
       {%- if omne.foto %}
       <img src="{{ omne.foto }}" alt="{{ omne.jmeno }}, Váš Instalatér" sizes="(max-width: 760px) 100vw, 380px" loading="lazy">
       {%- else %}
-      <div class="monogram" aria-hidden="true">{{ (omne.jmeno or "A") | first }}</div>
+      <img eleventy:ignore class="about-logo" src="/assets/logo-mark.svg" alt="" width="240" height="240" loading="lazy">
       {%- endif %}
     </div>
     <div class="about-text">

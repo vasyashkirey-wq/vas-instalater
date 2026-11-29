@@ -165,7 +165,7 @@ content:
     format: json
     fields:
       - { name: jmeno, label: "Імʼя", type: string }
-      - { name: foto, label: "Ваше фото", type: image, description: "Порожньо — показується велика літера імені" }
+      - { name: foto, label: "Ваше фото", type: image, description: "Порожньо — показується знак логотипу" }
       - { name: text_cz, label: "Текст (чеською)", type: text, description: "Абзаци розділяйте порожнім рядком" }
       - { name: text_ua, label: "Текст (українською)", type: text }
       - { name: text_en, label: "Текст (англійською)", type: text }
