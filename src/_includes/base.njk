@@ -2,6 +2,9 @@
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}
+{%- set phones = k | phones(lang) -%}
+{%- set wa = k | messenger("whatsapp") -%}
+{%- set viberTel = k | messenger("viber") -%}
 {%- set altUrls = alt or { cz: t.cz.url, ua: t.ua.url, en: t.en.url } -%}
 <!doctype html>
 <html lang="{{ tx.htmlLang }}">
@@ -10,11 +13,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ pageTitle or tx.title }}</title>
 <meta name="description" content="{{ pageDesc or tx.description }}">
+{%- if noindex %}
+<meta name="robots" content="noindex">
+{%- else %}
 <link rel="canonical" href="{{ site.url }}{{ page.url }}">
 {%- for code, l in t %}
 <link rel="alternate" hreflang="{{ l.hreflang }}" href="{{ site.url }}{{ altUrls[code] }}">
 {%- endfor %}
 <link rel="alternate" hreflang="x-default" href="{{ site.url }}{{ altUrls.cz }}">
+{%- endif %}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="theme-color" content="#0E7490">
@@ -27,32 +34,21 @@
 <link rel="preload" href="/assets/fonts/{{ tx.font }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/style.css">
 <script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "Plumber",
-  "@id": "{{ site.url }}/#firma",
-  "name": "Váš Instalatér",
-  "url": "{{ site.url }}/",
-  "telephone": "+{{ tel }}",
-  "email": "{{ k.email }}",
-  "image": "{{ site.url }}/og-image.png",
-  "logo": "{{ site.url }}/assets/logo.svg",
-  "address": {"@type": "PostalAddress", "addressLocality": "Praha", "addressCountry": "CZ"},
-  "areaServed": ["Praha", "Středočeský kraj"]
-}
+{{ k | schemaBusiness(site, phones) | jsonld | safe }}
 </script>
 {%- if svc %}
 <script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "Service",
-  "name": {{ (svc | loc("nazev", lang)) | dump | safe }},
-  "description": {{ (svc | loc("popis", lang)) | dump | safe }},
-  "areaServed": "Praha",
-  "provider": {"@id": "{{ site.url }}/#firma"}
-}
+{{ svc | schemaService(lang, site) | jsonld | safe }}
+</script>
+<script type="application/ld+json">
+{{ svc | schemaBreadcrumbs(lang, site, tx) | jsonld | safe }}
 </script>
 {%- endif %}
+{%- if isHome %}{% set faqLd = faq | schemaFaq(lang) %}{% if faqLd %}
+<script type="application/ld+json">
+{{ faqLd | jsonld | safe }}
+</script>
+{%- endif %}{% endif %}
 {%- if k.umami_id %}
 <script defer src="https://cloud.umami.is/script.js" data-website-id="{{ k.umami_id }}"></script>
 {%- endif %}
@@ -85,7 +81,12 @@
       {%- endfor %}
     </nav>
     <div class="head-cta">
+      {%- if phones.length > 1 %}
+      <div class="head-phone is-multi"><small>{{ tx.callOrWrite }}</small>
+        {%- for p in phones %}<a href="tel:+{{ p.digits }}"{% if p.label %} title="{{ p.label }}"{% endif %} data-umami-event="{{ p.ev }}-header">{{ p.num }}</a>{% endfor %}</div>
+      {%- else %}
       <a class="head-phone" href="tel:+{{ tel }}" data-umami-event="tel-header"><small>{{ tx.callOrWrite }}</small><b>{{ k.telefon }}</b></a>
+      {%- endif %}
       <a class="btn btn-primary" href="#kontakt">{{ tx.order }}</a>
     </div>
   </div>
@@ -121,7 +122,7 @@
 
 <div class="callbar">
   <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-callbar">{{ tx.call }}</a>
-  {%- if k.whatsapp %}<a class="btn btn-dark" href="https://wa.me/{{ tel }}" data-umami-event="whatsapp-callbar">WhatsApp</a>{% endif %}
+  {%- if k.whatsapp %}<a class="btn btn-dark" href="https://wa.me/{{ wa }}" data-umami-event="whatsapp-callbar">WhatsApp</a>{% endif %}
 </div>
 
 <script src="/assets/main.js" defer></script>

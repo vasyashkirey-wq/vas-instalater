@@ -1,0 +1,33 @@
+---
+layout: base.njk
+---
+{#- 404 page body. Netlify serves it via the redirects in netlify.toml,
+    Cloudflare Pages picks the nearest 404.html on its own. -#}
+{%- set tx = t[lang] -%}
+{%- set k = kontakty -%}
+{%- set tel = k.telefon | digits -%}
+
+<section class="hero svc-hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <span class="eyebrow">{{ tx.nfEyebrow }}</span>
+      <h1>{{ tx.nfH }}</h1>
+      <p class="lead">{{ tx.nfText }}</p>
+      <div class="btns">
+        <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-404">{{ tx.call }}</a>
+        <a class="btn btn-ghost" href="{{ tx.url }}">{{ tx.nfHome }}</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <h2 class="h2" style="margin-bottom:20px">{{ tx.nfServices }}</h2>
+    <ul class="pills other-svc">
+      {%- for s in sluzby %}{% if s.slug %}
+      <li><a href="{{ tx.servicesPath }}{{ s.slug }}/">{{ s | loc("nazev", lang) }}</a></li>
+      {%- endif %}{% endfor %}
+    </ul>
+  </div>
+</section>

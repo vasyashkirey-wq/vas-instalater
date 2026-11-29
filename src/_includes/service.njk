@@ -4,6 +4,7 @@ layout: base.njk
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}
+{%- set wa = k | messenger("whatsapp") -%}
 {%- set name = svc | loc("nazev", lang) -%}
 
 <section class="hero svc-hero">
@@ -14,7 +15,7 @@ layout: base.njk
       <p class="lead">{{ svc | loc("popis", lang) }}</p>
       <div class="btns">
         <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-service">{{ tx.call }}</a>
-        {%- if k.whatsapp %}<a class="btn btn-ghost" href="https://wa.me/{{ tel }}" data-umami-event="whatsapp-service">{{ tx.waPhoto }}</a>{% endif %}
+        {%- if k.whatsapp %}<a class="btn btn-ghost" href="https://wa.me/{{ wa }}" data-umami-event="whatsapp-service">{{ tx.waPhoto }}</a>{% endif %}
       </div>
     </div>
     <aside class="svc-price">
@@ -53,7 +54,9 @@ layout: base.njk
         <p class="muted">{{ tx.svcCtaText }}</p>
       </div>
       <div class="btns">
-        <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-service-cta">{{ k.telefon }}</a>
+        {%- for p in k | phones(lang) %}
+        <a class="btn btn-primary" href="tel:+{{ p.digits }}"{% if p.label %} title="{{ p.label }}"{% endif %} data-umami-event="{{ p.ev }}-service-cta">{{ p.num }}</a>
+        {%- endfor %}
         <a class="btn btn-ghost" href="#kontakt">{{ tx.order }}</a>
       </div>
     </div>
