@@ -1,8 +1,8 @@
 ---
 layout: base.njk
 ---
-{#- 404 page body. Netlify serves it via the redirects in netlify.toml,
-    Cloudflare Pages picks the nearest 404.html on its own. -#}
+{#- 404 page body. Cloudflare serves the nearest 404.html for missing pages:
+    /uk/… -> /uk/404.html, /en/… -> /en/404.html (not_found_handling in wrangler.jsonc). -#}
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}

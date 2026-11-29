@@ -1,4 +1,4 @@
-# HTTP headers. Netlify and Cloudflare Pages both read this file from the site root.
+# HTTP headers. Cloudflare reads this file from the site root (static assets of the Worker).
 
 # Basic browser protections for every page
 /*

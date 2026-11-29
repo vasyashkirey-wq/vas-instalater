@@ -44,7 +44,6 @@ src/_headers               ← заголовки безпеки й кешува
 wrangler.jsonc             ← налаштування хостингу Cloudflare
 worker/index.js            ← обробка форми заявок на Cloudflare
 lib/schema.js              ← розмітка Schema.org для Google
-netlify.toml               ← збірка й сторінки 404 для /uk/ та /en/
 functions/api/lead.js      ← відправка заявок у Telegram
 ```
 
@@ -69,6 +68,8 @@ functions/api/lead.js      ← відправка заявок у Telegram
 dash.cloudflare.com → **Workers & Pages → Create application → Continue with GitHub** → `vas-instalater`.
 Project name `vas-instalater` (має збігатися з `name` у `wrangler.jsonc`), Build command `npm run build`, Deploy command `npx wrangler deploy`. Версію Node (22) Cloudflare бере з файлу `.node-version`.
 Домен: Worker → **Settings → Domains & Routes → Add → Custom domain** → `vasinstalater.online` і `www.vasinstalater.online`. Для цього DNS домену має бути в Cloudflare.
+
+**Домен і DNS.** DNS-записи домену (сайт, пошта Webglobe, підтвердження Google) редагуються **в Cloudflare** → домен → DNS → Records. Реєстрація домену лишається у Webglobe (DNS-сервери `amalia.ns.cloudflare.com` і `jaxson.ns.cloudflare.com`). Записи пошти мають бути «DNS only» (сіра хмарка). Також увімкнено: SSL/TLS → Edge Certificates → **Always Use HTTPS** і правило Rules → Redirect Rules «www → основна адреса».
 
 Сторінки, фото, 404 і заголовки віддаються як статичні файли з `_site`; код (`worker/index.js` → `functions/api/lead.js`) виконується лише для форми `/api/lead`.
 
