@@ -92,7 +92,7 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
 /* services */
 .sec-head{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:36px}
 .sec-head>div{display:flex;flex-direction:column;gap:10px;max-width:640px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:18px}
 .card{border:1px solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:12px}
 .card-top{display:flex;justify-content:space-between;align-items:center}
 .num{width:44px;height:44px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800}
@@ -176,7 +176,7 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
   .hero .wrap{padding-top:40px;padding-bottom:56px}
   .area{padding:28px}
   .callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line)}
-  .callbar .btn{flex:1}
+  .callbar .btn{flex:1 1 0;min-width:max-content;padding:0 14px}
   .area .btns{flex:1 1 100%}
   .area .btns .btn{flex:1 1 auto}
   body{padding-bottom:76px}
