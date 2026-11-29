@@ -39,6 +39,7 @@ content:
       - { name: pocet_zakazek, label: "Кількість виконаних замовлень", type: string, description: "Порожньо — не показується" }
       - { name: google_hodnoceni, label: "Рейтинг на Google", type: string, description: "Наприклад 4,9. Порожньо — не показується" }
       - { name: pocet_recenzi, label: "Кількість відгуків на Google", type: string }
+      - { name: google_recenze_url, label: "Посилання на ваші відгуки в Google", type: string, description: "Повна адреса з https://. Біля відгуків на сайті зʼявиться кнопка «Усі відгуки в Google»" }
       - { name: pojisteni_castka, label: "Страхування відповідальності, Kč", type: string, description: "Порожньо — блок не показується" }
       - { name: vyjezd_cena, label: "Ціна виїзду по Празі, Kč", type: string }
       - { name: oblasti, label: "Райони, де працюєте", type: string, list: true }
@@ -225,9 +226,12 @@ content:
       - { name: nazev_cz, label: "Що зроблено (чеською)", type: string, required: true }
       - { name: nazev_ua, label: "Що зроблено (українською)", type: string }
       - { name: nazev_en, label: "Що зроблено (англійською)", type: string }
+      - { name: popis_cz, label: "Короткий опис (чеською, необовʼязково)", type: text, description: "1–2 речення: що було не так і що зробили" }
+      - { name: popis_ua, label: "Короткий опис (українською)", type: text }
+      - { name: popis_en, label: "Короткий опис (англійською)", type: text }
       - { name: misto, label: "Район і час", type: string, description: "Наприклад: Praha 5 · 2 dny" }
       - { name: foto_pred, label: "Фото ДО", type: image }
-      - { name: foto_po, label: "Фото ПІСЛЯ", type: image }
+      - { name: foto_po, label: "Фото ПІСЛЯ", type: image, description: "Фото відкриваються на весь екран, коли на них натиснути" }
 
   - name: recenze
     label: Відгуки
@@ -240,6 +244,8 @@ content:
       - { name: misto, label: "Район", type: string }
       - { name: text, label: "Текст відгуку (як написав клієнт)", type: text, required: true }
       - { name: hvezdy, label: "Зірок", type: number, default: 5, options: { min: 1, max: 5 } }
+      - { name: zdroj, label: "Звідки відгук (необовʼязково)", type: select, options: { values: [ { value: google, label: "Google" }, { value: firmy, label: "Firmy.cz" }, { value: osobne, label: "Особисто / в месенджері" } ] } }
+      - { name: datum, label: "Дата відгуку (необовʼязково)", type: date, default: "", options: { format: "yyyy-MM-dd" } }
 
   - name: faq
     label: Часті питання
@@ -254,6 +260,27 @@ content:
       - { name: odpoved_ua, label: "Відповідь (українською)", type: text }
       - { name: otazka_en, label: "Питання (англійською)", type: string }
       - { name: odpoved_en, label: "Відповідь (англійською)", type: text }
+
+  - name: porady
+    label: Поради (статті)
+    type: file
+    path: src/_data/porady.json
+    format: json
+    list: true
+    fields:
+      - { name: slug, label: "Адреса статті", type: string, required: true, description: "Латиницею, без пробілів, напр. tece-voda-co-delat. Однакова для всіх мов. Після публікації краще не змінювати" }
+      - { name: datum, label: "Дата публікації", type: date, options: { format: "yyyy-MM-dd" }, description: "Новіші статті показуються першими" }
+      - { name: obrazek, label: "Головне фото (необовʼязково)", type: image, description: "Показується вгорі статті й у списку. Можна завантажити прямо з телефону" }
+      - { name: sluzba, label: "Повʼязана послуга (необовʼязково)", type: string, description: "Адреса послуги з розділу «Послуги», напр. havarie-vody. Біля статті зʼявиться посилання на неї" }
+      - { name: nazev_cz, label: "Заголовок (чеською)", type: string, required: true }
+      - { name: perex_cz, label: "Короткий опис (чеською)", type: text, description: "1–2 речення. Показується в списку статей і в Google" }
+      - { name: text_cz, label: "Текст статті (чеською)", type: rich-text, description: "Підзаголовки, списки й жирний текст — кнопками редактора" }
+      - { name: nazev_ua, label: "Заголовок (українською)", type: string, description: "Якщо заголовок або текст порожні, українською стаття не показується" }
+      - { name: perex_ua, label: "Короткий опис (українською)", type: text }
+      - { name: text_ua, label: "Текст статті (українською)", type: rich-text }
+      - { name: nazev_en, label: "Заголовок (англійською)", type: string, description: "Якщо заголовок або текст порожні, англійською стаття не показується" }
+      - { name: perex_en, label: "Короткий опис (англійською)", type: text }
+      - { name: text_en, label: "Текст статті (англійською)", type: rich-text }
 
   - name: gdpr
     label: Юридичні сторінки

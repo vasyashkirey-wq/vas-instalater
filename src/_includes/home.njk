@@ -152,16 +152,38 @@ isHome: true
     <h2 class="h2" style="margin-bottom:36px">{{ tx.worksH }}</h2>
     <div class="cards">
       {%- for w in realizace %}
+      {%- set wname = w | loc("nazev", lang) %}
+      {%- set wdesc = w | loc("popis", lang) %}
       <article class="work">
         <div class="ba">
-          {%- if w.foto_pred %}<img src="{{ w.foto_pred }}" alt="{{ tx.before }}: {{ w | loc('nazev', lang) }}" sizes="(max-width: 760px) 50vw, 200px" loading="lazy">{% else %}<div class="ph">{{ tx.before }}</div>{% endif %}
-          {%- if w.foto_po %}<img src="{{ w.foto_po }}" alt="{{ tx.after }}: {{ w | loc('nazev', lang) }}" sizes="(max-width: 760px) 50vw, 200px" loading="lazy">{% else %}<div class="ph">{{ tx.after }}</div>{% endif %}
+          {%- for ph in [[w.foto_pred, tx.before], [w.foto_po, tx.after]] %}
+          <figure class="ba-item">
+            {%- if ph[0] %}
+            <button type="button" class="zoom" data-zoom data-caption="{{ ph[1] }}: {{ wname }}" aria-label="{{ tx.zoom }}: {{ ph[1] }} – {{ wname }}">
+              <img src="{{ ph[0] }}" alt="{{ ph[1] }}: {{ wname }}" sizes="(max-width: 760px) 50vw, 300px" loading="lazy">
+            </button>
+            {%- else %}
+            <div class="ph">{{ ph[1] }}</div>
+            {%- endif %}
+            <figcaption class="ba-tag">{{ ph[1] }}</figcaption>
+          </figure>
+          {%- endfor %}
         </div>
-        <div class="work-body"><b>{{ w | loc("nazev", lang) }}</b><span>{{ w.misto }}</span></div>
+        <div class="work-body">
+          <b>{{ wname }}</b>
+          {%- if wdesc %}<p>{{ wdesc }}</p>{% endif %}
+          {%- if w.misto %}<span>{{ w.misto }}</span>{% endif %}
+        </div>
       </article>
       {%- endfor %}
     </div>
   </div>
+  <dialog class="lightbox" id="lightbox" aria-label="{{ tx.worksH }}">
+    <button type="button" class="lb-btn lb-close" data-lb="close" aria-label="{{ tx.close }}">×</button>
+    <button type="button" class="lb-btn lb-prev" data-lb="prev" aria-label="{{ tx.prevPhoto }}">‹</button>
+    <figure><img eleventy:ignore alt=""><figcaption></figcaption></figure>
+    <button type="button" class="lb-btn lb-next" data-lb="next" aria-label="{{ tx.nextPhoto }}">›</button>
+  </dialog>
 </section>
 {%- endif %}
 
@@ -169,13 +191,23 @@ isHome: true
 <section class="section" id="recenze">
   <div class="wrap">
     <div class="sec-head">
-      <h2 class="h2">{{ tx.reviewsH }}</h2>
-      {%- if k.google_hodnoceni %}<b style="font-size:18px">{{ tx.reviewsSum(k.google_hodnoceni, k.pocet_recenzi) }}</b>{% endif %}
+      <div>
+        <h2 class="h2">{{ tx.reviewsH }}</h2>
+        {%- if k.google_hodnoceni %}<p class="reviews-sum">{{ tx.reviewsSum(k.google_hodnoceni, k.pocet_recenzi) }}</p>{% endif %}
+      </div>
+      {%- if k.google_recenze_url %}<a class="btn btn-ghost" href="{{ k.google_recenze_url }}" target="_blank" rel="noopener" data-umami-event="reviews-google">{{ tx.reviewsAll }}</a>{% endif %}
     </div>
     <div class="cards">
       {%- for r in recenze %}
       {%- set n = r.hvezdy or 5 %}
-      <figure class="review" style="margin:0"><span class="stars" aria-label="{{ tx.stars(n) }}">{% for i in range(0, n) %}★{% endfor %}</span><blockquote style="margin:0"><p>{{ r.text }}</p></blockquote><figcaption><b>{{ r.jmeno }}{% if r.misto %}, {{ r.misto }}{% endif %}</b></figcaption></figure>
+      <figure class="review">
+        <span class="stars" role="img" aria-label="{{ tx.stars(n) }}">{% for i in range(0, n) %}★{% endfor %}<span class="star-off">{% for i in range(n, 5) %}★{% endfor %}</span></span>
+        <blockquote><p>{{ r.text }}</p></blockquote>
+        <figcaption>
+          <span class="avatar" aria-hidden="true">{{ r.jmeno | first | upper }}</span>
+          <span class="who"><b>{{ r.jmeno }}</b><small>{{ [r.misto, tx.reviewSrc[r.zdroj] if r.zdroj else "", r.datum | datum(tx.dateLocale) if r.datum else ""] | parts }}</small></span>
+        </figcaption>
+      </figure>
       {%- endfor %}
     </div>
   </div>
@@ -195,6 +227,23 @@ isHome: true
     </div>
   </div>
 </section>
+
+{%- set homeTips = poradyPages | tipsFor(lang, 3) %}
+{%- if homeTips.length %}
+<section class="section-tight" id="poradna">
+  <div class="wrap">
+    <div class="sec-head">
+      <div><span class="eyebrow">{{ tx.tipsHomeEyebrow }}</span><h2 class="h2">{{ tx.tipsHomeH }}</h2></div>
+      <a href="{{ tx.tipsPath }}" style="font-weight:700">{{ tx.tipsAll }}</a>
+    </div>
+    <div class="cards">
+      {%- for a in homeTips %}
+      {% include "partials/tip-card.njk" %}
+      {%- endfor %}
+    </div>
+  </div>
+</section>
+{%- endif %}
 
 <section class="section-tight" id="dotazy">
   <div class="wrap faq">

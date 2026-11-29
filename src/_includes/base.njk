@@ -1,4 +1,5 @@
-{#- Shared page shell. Expects: lang, and optionally pageTitle, pageDesc, alt (urls per language), jsonld -#}
+{#- Shared page shell. Expects: lang, and optionally pageTitle, pageDesc,
+    alt (language switch urls), hreflang (urls of real translations, defaults to alt) -#}
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}
@@ -6,6 +7,8 @@
 {%- set wa = k | messenger("whatsapp") -%}
 {%- set viberTel = k | messenger("viber") -%}
 {%- set altUrls = alt or { cz: t.cz.url, ua: t.ua.url, en: t.en.url } -%}
+{%- set hl = hreflang or altUrls -%}
+{%- set hasTips = poradyLangs | langIn(lang) -%}
 <!doctype html>
 <html lang="{{ tx.htmlLang }}">
 <head>
@@ -17,10 +20,10 @@
 <meta name="robots" content="noindex">
 {%- else %}
 <link rel="canonical" href="{{ site.url }}{{ page.url }}">
-{%- for code, l in t %}
-<link rel="alternate" hreflang="{{ l.hreflang }}" href="{{ site.url }}{{ altUrls[code] }}">
-{%- endfor %}
-<link rel="alternate" hreflang="x-default" href="{{ site.url }}{{ altUrls.cz }}">
+{%- for code, l in t %}{% if hl[code] %}
+<link rel="alternate" hreflang="{{ l.hreflang }}" href="{{ site.url }}{{ hl[code] }}">
+{%- endif %}{% endfor %}
+<link rel="alternate" hreflang="x-default" href="{{ site.url }}{{ hl.cz or altUrls.cz }}">
 {%- endif %}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -42,6 +45,14 @@
 </script>
 <script type="application/ld+json">
 {{ svc | schemaBreadcrumbs(lang, site, tx) | jsonld | safe }}
+</script>
+{%- endif %}
+{%- if art %}
+<script type="application/ld+json">
+{{ art | schemaArticle(lang, site, k, page.url) | jsonld | safe }}
+</script>
+<script type="application/ld+json">
+{{ art | schemaTipsBreadcrumbs(lang, site, tx) | jsonld | safe }}
 </script>
 {%- endif %}
 {%- if isHome %}{% set faqLd = faq | schemaFaq(lang) %}{% if faqLd %}
@@ -75,7 +86,10 @@
     <a class="brand" href="{{ tx.url }}" aria-label="{{ tx.home }}"><img eleventy:ignore src="/assets/logo.svg" alt="Váš Instalatér" width="289" height="64"></a>
     <nav class="nav" aria-label="{{ tx.mainNav }}">
       {%- for item in tx.nav %}
-      {%- if (item[0] != "realizace" or realizace.length) and (item[0] != "recenze" or recenze.length) %}
+      {%- if item[0] == "poradna" %}{% if hasTips %}
+      <a href="{{ tx.tipsPath }}"{% if page.url.startsWith(tx.tipsPath) %} aria-current="page"{% endif %}>{{ item[1] }}</a>
+      {%- endif %}
+      {%- elif (item[0] != "realizace" or realizace.length) and (item[0] != "recenze" or recenze.length) %}
       <a href="{{ tx.url }}#{{ item[0] }}">{{ item[1] }}</a>
       {%- endif %}
       {%- endfor %}

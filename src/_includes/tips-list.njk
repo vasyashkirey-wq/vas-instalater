@@ -1,0 +1,26 @@
+---
+layout: base.njk
+---
+{#- «Poradna» list page: all articles available in this language, newest first -#}
+{%- set tx = t[lang] -%}
+
+<section class="hero svc-hero">
+  <div class="wrap">
+    <div class="hero-text">
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="{{ tx.url }}">{{ tx.homeCrumb }}</a></nav>
+      <h1>{{ tx.tipsH }}</h1>
+      <p class="lead">{{ tx.tipsLead }}</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    {%- set tipHeading = "h2" %}
+    <div class="cards">
+      {%- for a in poradyPages | tipsFor(lang) %}
+      {% include "partials/tip-card.njk" %}
+      {%- endfor %}
+    </div>
+  </div>
+</section>

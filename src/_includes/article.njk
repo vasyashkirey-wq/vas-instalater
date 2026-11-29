@@ -1,0 +1,61 @@
+---
+layout: base.njk
+---
+{#- One «Poradna» article (data: art, lang) -#}
+{%- set tx = t[lang] -%}
+{%- set k = kontakty -%}
+{%- set tel = k.telefon | digits -%}
+{%- set wa = k | messenger("whatsapp") -%}
+{%- set rel = sluzby | bySlug(art.sluzba) -%}
+{%- set more = poradyPages | tipsFor(lang, 3, art.slug) -%}
+
+<section class="hero svc-hero">
+  <div class="wrap">
+    <div class="hero-text article-head">
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="{{ tx.url }}">{{ tx.homeCrumb }}</a> / <a href="{{ tx.tipsPath }}">{{ tx.tipsCrumb }}</a></nav>
+      <h1>{{ art["nazev_" + lang] }}</h1>
+      {%- if art["perex_" + lang] %}<p class="lead">{{ art["perex_" + lang] }}</p>{% endif %}
+      {%- if art.datum %}
+      <p class="article-meta">{{ tx.tipsPublished }} <time datetime="{{ art.datum | isoDay }}">{{ art.datum | datum(tx.dateLocale) }}</time>{% if k.jmeno_prijmeni %} · {{ k.jmeno_prijmeni }}{% endif %}</p>
+      {%- endif %}
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap article-body">
+    <div class="prose">
+      {%- if art.obrazek %}
+      <img class="article-img" src="{{ art.obrazek }}" alt="{{ art['nazev_' + lang] }}" sizes="(max-width: 760px) 100vw, 720px">
+      {%- endif %}
+      {{ art["text_" + lang] | md | safe }}
+    </div>
+    <aside class="article-aside">
+      <div class="article-cta">
+        <h2>{{ tx.svcCta }}</h2>
+        <p class="muted">{{ tx.svcCtaText }}</p>
+        <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-article">{{ tx.call }}</a>
+        {%- if k.whatsapp %}<a class="btn btn-ghost" href="https://wa.me/{{ wa }}" data-umami-event="whatsapp-article">{{ tx.waPhoto }}</a>{% endif %}
+        {%- if rel %}
+        <p class="article-rel"><span>{{ tx.tipsRelated }}</span><a href="{{ tx.servicesPath }}{{ rel.slug }}/">{{ rel | loc("nazev", lang) }} →</a></p>
+        {%- endif %}
+      </div>
+    </aside>
+  </div>
+</section>
+
+{%- if more.length %}
+<section class="section-tight">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 class="h2">{{ tx.tipsOther }}</h2>
+      <a href="{{ tx.tipsPath }}" style="font-weight:700">{{ tx.tipsAll }}</a>
+    </div>
+    <div class="cards">
+      {%- for a in more %}
+      {% include "partials/tip-card.njk" %}
+      {%- endfor %}
+    </div>
+  </div>
+</section>
+{%- endif %}
