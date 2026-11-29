@@ -2,7 +2,9 @@
 
 Сайт збирається з шаблону (Eleventy), а всі змінні дані — контакти, ціни, послуги, тексти, фото, відгуки — лежать у файлах `src/_data/*.json`. Їх редагують в адмінці **Pages CMS** у браузері, без коду.
 
-Схема роботи: зміна в адмінці → зберігається в GitHub → Netlify перебудовує сайт → приблизно за хвилину вона вже на сайті.
+Схема роботи: зміна в адмінці → зберігається в GitHub → Cloudflare перебудовує сайт → приблизно за хвилину вона вже на сайті.
+
+Хостинг — **Cloudflare Workers** (безкоштовно: 3000 хвилин збірки на місяць, трафік не обмежується). Кожне збереження в адмінці — окрема збірка, тож зміни краще робити разом і зберігати один раз.
 
 ## Що є на сайті
 
@@ -18,7 +20,7 @@
 - **Блок «Хто я».** Фото, якщо воно є, і текст. Без фото показується знак логотипу.
 - **Один або два телефони.** Другий номер необовʼязковий. Якщо він заповнений, обидва номери видно в шапці, у блоці контактів, на сторінках послуг і в юридичних текстах. Кнопки «Зателефонувати» ведуть на основний номер, WhatsApp і Viber — теж, якщо в адмінці не ввімкнено «WhatsApp / Viber на другому номері».
 - **Автоматичне стиснення фото.** Можна завантажувати фото прямо з телефону: під час збірки сайт робить з них версії 400, 800 і 1400 px у WebP і JPEG.
-- **Заявки на email** (Web3Forms) **і в Telegram** (через вбудовану функцію Netlify або Cloudflare).
+- **Заявки на email** (Web3Forms) **і в Telegram** (через функцію на Cloudflare).
 - **Статистика Umami.** Без cookies, рахує відвідувачів і натискання на телефон та WhatsApp.
 - **Для Google:** розмітка Schema.org (компанія, телефони й мови, години роботи, посилання на профілі, послуги, «хлібні крихти», часті питання), звʼязки між мовними версіями (hreflang) і `sitemap.xml` з усіма сторінками.
 - **Захист і кешування.** Стандартні заголовки безпеки для браузера; шрифти й стиснені фото браузер зберігає на рік і не завантажує щоразу (`src/_headers`).
@@ -38,7 +40,9 @@ src/_data/gdpr.json        ← дата й сервіси для юридичн�
 src/_data/texty.json       ← заголовки, кнопки, кроки, SEO — розділ «Тексти сайту»
 src/_data/t.js             ← решта службових текстів інтерфейсу CZ/UA/EN
 src/_includes/             ← дизайн сторінок
-src/_headers               ← заголовки безпеки й кешування (Netlify і Cloudflare)
+src/_headers               ← заголовки безпеки й кешування
+wrangler.jsonc             ← налаштування хостингу Cloudflare
+worker/index.js            ← обробка форми заявок на Cloudflare
 lib/schema.js              ← розмітка Schema.org для Google
 netlify.toml               ← збірка й сторінки 404 для /uk/ та /en/
 functions/api/lead.js      ← відправка заявок у Telegram
@@ -61,12 +65,12 @@ functions/api/lead.js      ← відправка заявок у Telegram
    ```
    Перевірте, що `.pages.yml` і папка `functions` потрапили в репозиторій.
 
-### 2. Хостинг: Netlify (основний) або Cloudflare Pages
-**Netlify:** app.netlify.com → Add new site → Import from Git → `vas-instalater`. Налаштування збірки беруться з `netlify.toml` (Build command `npm run build`, Publish directory `_site`). Потім Domain management → `vasinstalater.online`.
+### 2. Хостинг: Cloudflare Workers
+dash.cloudflare.com → **Workers & Pages → Create application → Continue with GitHub** → `vas-instalater`.
+Project name `vas-instalater` (має збігатися з `name` у `wrangler.jsonc`), Build command `npm run build`, Deploy command `npx wrangler deploy`. Версію Node (22) Cloudflare бере з файлу `.node-version`.
+Домен: Worker → **Settings → Domains & Routes → Add → Custom domain** → `vasinstalater.online` і `www.vasinstalater.online`. Для цього DNS домену має бути в Cloudflare.
 
-**Cloudflare Pages** (альтернатива): Workers & Pages → Create → Pages → Connect to Git → `vas-instalater`; Framework preset **None**, Build command `npm run build`, Build output directory `_site`, змінна `NODE_VERSION` = `20`.
-
-Telegram-функція є для обох: `netlify/functions/lead.mjs` (Netlify) і `functions/api/lead.js` (Cloudflare). Обидві відповідають на `/api/lead`.
+Сторінки, фото, 404 і заголовки віддаються як статичні файли з `_site`; код (`worker/index.js` → `functions/api/lead.js`) виконується лише для форми `/api/lead`.
 
 ### 3. Адмінка
 **app.pagescms.org** → Sign in with GitHub → дайте доступ до `vas-instalater`. Меню: Контакти та основне, Тексти сайту, Про мене, Послуги, Прайс, Роботи до/після, Відгуки, Часті питання, Юридичні сторінки.
@@ -78,9 +82,7 @@ web3forms.com → вкажіть email → скопіюйте ключ → ад�
 1. У Telegram напишіть **@BotFather** → `/newbot` → придумайте назву → отримаєте **токен**.
 2. Напишіть своєму новому боту будь-яке повідомлення.
 3. Відкрийте в браузері `https://api.telegram.org/botТОКЕН/getUpdates` і знайдіть `"chat":{"id":123456789` — це ваш **chat id**.
-4. Netlify → ваш сайт → **Site configuration → Environment variables** → додайте `TG_BOT_TOKEN` (позначте **Contains secret values**) і `TG_CHAT_ID`.
-   (На Cloudflare: Settings → Variables and Secrets.)
-5. Netlify → **Deploys → Trigger deploy → Deploy site**, щоб змінні запрацювали.
+4. Cloudflare → Worker `vas-instalater` → **Settings → Variables and Secrets** → **Add**: `TG_BOT_TOKEN` (тип **Secret**) і `TG_CHAT_ID` (тип **Text**) → **Deploy**.
 
 Можна підключити тільки email, тільки Telegram або обидва. Заявка вважається надісланою, якщо спрацював хоча б один спосіб.
 
@@ -115,4 +117,4 @@ Umami не використовує cookies, тому банер про cookies 
 npm install
 npm start
 ```
-Відкрийте http://localhost:8080. Відправка у Telegram локально не працює, вона діє тільки на Netlify або Cloudflare.
+Відкрийте http://localhost:8080. Відправка у Telegram локально не працює, вона діє тільки на Cloudflare. Повна перевірка разом із функцією форми: `npm run build && npx wrangler dev`.
