@@ -2,7 +2,14 @@
   <div class="wrap">
     <div class="contact-info">
       <h2>{{ tx.contactH }}</h2>
-      <a class="big-phone" href="tel:+{{ tel }}" data-umami-event="tel-contact">{{ k.telefon }}</a>
+      <div class="phones">
+        {%- for p in phones %}
+        <div class="phone-item">
+          {%- if p.label %}<span class="phone-label">{{ p.label }}</span>{% endif %}
+          <a class="big-phone" href="tel:+{{ p.digits }}" data-umami-event="{{ p.ev }}-contact">{{ p.num }}</a>
+        </div>
+        {%- endfor %}
+      </div>
       <div class="btns">
         {%- if k.whatsapp %}<a class="btn btn-outline-light" href="https://wa.me/{{ tel }}" data-umami-event="whatsapp-contact">WhatsApp</a>{% endif %}
         {%- if k.viber %}<a class="btn btn-outline-light" href="viber://chat?number=%2B{{ tel }}" data-umami-event="viber-contact">Viber</a>{% endif %}

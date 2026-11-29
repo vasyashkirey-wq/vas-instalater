@@ -19,8 +19,30 @@ export default function (eleventyConfig) {
     sharpWebpOptions: { quality: 75 }
   });
 
-  // "+420 777 123 456" -> "420777123456"
-  eleventyConfig.addFilter("digits", (v) => String(v || "").replace(/\D/g, ""));
+  // Phone number -> international digits for tel: / wa.me / viber links.
+  // "+420 777 123 456" -> "420777123456"; "00420 …" works too, and a bare
+  // 9-digit Czech number ("777 123 456") gets the 420 prefix.
+  const intlDigits = (v) => {
+    let d = String(v || "").replace(/\D/g, "");
+    if (d.startsWith("00")) d = d.slice(2);
+    if (d.length === 9) d = "420" + d;
+    return d;
+  };
+  eleventyConfig.addFilter("digits", intlDigits);
+
+  // Main and optional second phone -> [{ num, digits, label, ev }].
+  // Captions are shown only when both numbers are filled in.
+  // ev is the Umami event prefix: "tel" for the main number, "tel2" for the second.
+  eleventyConfig.addFilter("phones", (k, lang) => {
+    const list = [["telefon", "telefon_popis", "tel"], ["telefon2", "telefon2_popis", "tel2"]]
+      .map(([field, caption, ev]) => ({
+        num: String(k?.[field] ?? "").trim(),
+        label: String(k?.[`${caption}_${lang}`] || k?.[`${caption}_cz`] || "").trim(),
+        ev
+      }))
+      .filter((p) => p.num);
+    return list.map((p) => ({ ...p, digits: intlDigits(p.num), label: list.length > 1 ? p.label : "" }));
+  });
 
   // Price display: "590" -> "od 590 Kč"; empty -> "na dotaz"; free text shown as written
   eleventyConfig.addFilter("price", (val, od, t) => {

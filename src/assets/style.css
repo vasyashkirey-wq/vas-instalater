@@ -48,6 +48,8 @@ p{margin:0}
 .head-phone{display:flex;flex-direction:column;line-height:1.15;text-decoration:none;color:var(--ink)}
 .head-phone small{font-size:12px;color:var(--muted);font-weight:600}
 .head-phone b{font-size:18px}
+.head-phone.is-multi a{font-size:16px;font-weight:800;color:var(--ink);text-decoration:none;white-space:nowrap}
+.head-phone.is-multi a:hover{color:var(--accent)}
 .alert{background:var(--warn)}
 .alert .wrap{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:center;padding-top:10px;padding-bottom:10px;font-weight:700;font-size:15px;text-align:center}
 .alert a{color:var(--ink)}
@@ -145,6 +147,10 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
 .contact-info{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:20px}
 .contact-info h2{font-size:clamp(30px,4vw,44px);letter-spacing:-1px}
 .big-phone{font-weight:800;font-size:34px;color:#fff;text-decoration:none}.big-phone:hover{color:#7DD3E8}
+.phones{display:flex;flex-direction:column;gap:16px}
+.phone-item{display:flex;flex-direction:column;gap:4px}
+.phone-item .big-phone{line-height:1.15}
+.phone-label{font-size:14px;font-weight:700;color:#7DD3E8}
 .contact-info address{font-style:normal;color:#B7CDD4;display:flex;flex-direction:column;gap:6px}
 .contact-info address a{color:#B7CDD4}
 .contact form{flex:1 1 420px;min-width:0;background:#fff;color:var(--ink);border-radius:20px;padding:32px;display:flex;flex-direction:column;gap:14px}
@@ -164,12 +170,15 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
   .header .wrap{flex-wrap:nowrap;gap:12px}
   .head-phone small{display:none}
   .head-phone b{font-size:16px;white-space:nowrap}
+  .head-phone.is-multi a{font-size:14px}
   .topbar .wrap{flex-wrap:nowrap;align-items:center}
   .section{padding:64px 0}
   .hero .wrap{padding-top:40px;padding-bottom:56px}
   .area{padding:28px}
   .callbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line)}
   .callbar .btn{flex:1}
+  .area .btns{flex:1 1 100%}
+  .area .btns .btn{flex:1 1 auto}
   body{padding-bottom:76px}
 }
 

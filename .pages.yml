@@ -15,7 +15,14 @@ content:
     path: src/_data/kontakty.json
     format: json
     fields:
-      - { name: telefon, label: "Телефон (як показувати)", type: string, required: true, description: "Наприклад: +420 777 123 456" }
+      - { name: telefon, label: "Телефон (основний)", type: string, required: true, description: "Наприклад: +420 777 123 456. На нього ведуть кнопки «Зателефонувати», WhatsApp і Viber" }
+      - { name: telefon_popis_cz, label: "Підпис основного номера (чеською)", type: string, description: "Видно лише тоді, коли є другий номер. Наприклад: Petr або Kancelář. Можна залишити порожнім" }
+      - { name: telefon_popis_ua, label: "Підпис основного номера (українською)", type: string, description: "Порожньо — береться чеський підпис" }
+      - { name: telefon_popis_en, label: "Підпис основного номера (англійською)", type: string, description: "Порожньо — береться чеський підпис" }
+      - { name: telefon2, label: "Другий телефон", type: string, description: "Необовʼязково. Наприклад: +420 777 654 321. Порожньо — на сайті тільки основний номер" }
+      - { name: telefon2_popis_cz, label: "Підпис другого номера (чеською)", type: string, description: "Наприклад: Ivan або Pohotovost. Можна залишити порожнім" }
+      - { name: telefon2_popis_ua, label: "Підпис другого номера (українською)", type: string, description: "Порожньо — береться чеський підпис" }
+      - { name: telefon2_popis_en, label: "Підпис другого номера (англійською)", type: string, description: "Порожньо — береться чеський підпис" }
       - { name: email, label: "Email", type: string, required: true }
       - { name: whatsapp, label: "Показувати WhatsApp", type: boolean, default: true }
       - { name: viber, label: "Показувати Viber", type: boolean, default: true }

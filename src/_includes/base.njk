@@ -2,6 +2,7 @@
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}
+{%- set phones = k | phones(lang) -%}
 {%- set altUrls = alt or { cz: t.cz.url, ua: t.ua.url, en: t.en.url } -%}
 <!doctype html>
 <html lang="{{ tx.htmlLang }}">
@@ -85,7 +86,12 @@
       {%- endfor %}
     </nav>
     <div class="head-cta">
+      {%- if phones.length > 1 %}
+      <div class="head-phone is-multi"><small>{{ tx.callOrWrite }}</small>
+        {%- for p in phones %}<a href="tel:+{{ p.digits }}"{% if p.label %} title="{{ p.label }}"{% endif %} data-umami-event="{{ p.ev }}-header">{{ p.num }}</a>{% endfor %}</div>
+      {%- else %}
       <a class="head-phone" href="tel:+{{ tel }}" data-umami-event="tel-header"><small>{{ tx.callOrWrite }}</small><b>{{ k.telefon }}</b></a>
+      {%- endif %}
       <a class="btn btn-primary" href="#kontakt">{{ tx.order }}</a>
     </div>
   </div>

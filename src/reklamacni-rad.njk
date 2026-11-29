@@ -5,7 +5,6 @@ title: Reklamační řád
 sitemap: false
 ---
 {%- set k = kontakty -%}
-{%- set tel = k.telefon | digits -%}
 <h2>1. Úvodní ustanovení</h2>
 <p>Tento reklamační řád upravuje postup při uplatnění práv z vadně provedené práce a z vad dodaného materiálu u služeb, které poskytuje {{ k.jmeno_prijmeni }}, IČO {{ k.ico }}, se sídlem {{ k.adresa_sidla }}, podnikající pod označením Váš Instalatér (dále jen „zhotovitel“).</p>
 <p>Práva zákazníka se řídí zejména zákonem č. 89/2012 Sb., občanský zákoník, a u zákazníků-spotřebitelů také zákonem č. 634/1992 Sb., o ochraně spotřebitele. Tento řád vaše zákonná práva nijak neomezuje.</p>
@@ -15,7 +14,7 @@ sitemap: false
 <p>Záruka se nevztahuje na vady způsobené neodborným zásahem třetí osoby, běžným opotřebením, nesprávným používáním nebo na provizorní opravy, na jejichž dočasnost jsme zákazníka předem upozornili.</p>
 
 <h2>3. Jak reklamovat</h2>
-<p>Vadu prosím oznamte bez zbytečného odkladu poté, co ji zjistíte, a to telefonicky na <a href="tel:+{{ tel }}">{{ k.telefon }}</a> nebo e-mailem na <a href="mailto:{{ k.email }}">{{ k.email }}</a>. Uveďte, o jakou zakázku jde (nejlépe číslo faktury), popište vadu a pokud je to možné, přiložte fotografii.</p>
+<p>Vadu prosím oznamte bez zbytečného odkladu poté, co ji zjistíte, a to telefonicky na {% for p in k | phones("cz") %}{% if not loop.first %} či {% endif %}<a href="tel:+{{ p.digits }}">{{ p.num }}</a>{% if p.label %} ({{ p.label }}){% endif %}{% endfor %} nebo e-mailem na <a href="mailto:{{ k.email }}">{{ k.email }}</a>. Uveďte, o jakou zakázku jde (nejlépe číslo faktury), popište vadu a pokud je to možné, přiložte fotografii.</p>
 <p>Přijetí reklamace vám potvrdíme e-mailem nebo písemně. V potvrzení uvedeme datum uplatnění reklamace, obsah reklamace a požadovaný způsob vyřízení.</p>
 
 <h2>4. Lhůta a způsob vyřízení</h2>

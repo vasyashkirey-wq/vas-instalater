@@ -5,9 +5,8 @@ title: Zásady ochrany osobních údajů
 sitemap: false
 ---
 {%- set k = kontakty -%}
-{%- set tel = k.telefon | digits -%}
 <h2>1. Kdo vaše údaje zpracovává</h2>
-<p>Správcem osobních údajů je {{ k.jmeno_prijmeni }}, IČO {{ k.ico }}, se sídlem {{ k.adresa_sidla }}, podnikající pod označením Váš Instalatér (dále jen „správce“). Kontakt: <a href="mailto:{{ k.email }}">{{ k.email }}</a>, tel. <a href="tel:+{{ tel }}">{{ k.telefon }}</a>.</p>
+<p>Správcem osobních údajů je {{ k.jmeno_prijmeni }}, IČO {{ k.ico }}, se sídlem {{ k.adresa_sidla }}, podnikající pod označením Váš Instalatér (dále jen „správce“). Kontakt: <a href="mailto:{{ k.email }}">{{ k.email }}</a>, tel. {% for p in k | phones("cz") %}{% if not loop.first %} nebo {% endif %}<a href="tel:+{{ p.digits }}">{{ p.num }}</a>{% if p.label %} ({{ p.label }}){% endif %}{% endfor %}.</p>
 
 <h2>2. Jaké údaje zpracováváme</h2>
 <p>Pouze údaje, které nám sami poskytnete prostřednictvím formuláře, telefonu, e-mailu nebo messengeru: jméno, telefonní číslo, adresu místa zakázky, popis požadované práce a případně fotografie problému. Pro vystavení faktury dále fakturační údaje.</p>
