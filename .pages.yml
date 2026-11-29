@@ -23,12 +23,14 @@ content:
       - { name: telefon2_popis_cz, label: "Підпис другого номера (чеською)", type: string, description: "Наприклад: Ivan або Pohotovost. Можна залишити порожнім" }
       - { name: telefon2_popis_ua, label: "Підпис другого номера (українською)", type: string, description: "Порожньо — береться чеський підпис" }
       - { name: telefon2_popis_en, label: "Підпис другого номера (англійською)", type: string, description: "Порожньо — береться чеський підпис" }
+      - { name: telefon2_whatsapp, label: "WhatsApp на другому номері", type: boolean, default: false, description: "Увімкніть, якщо WhatsApp на другому номері, а не на основному. Тоді всі кнопки WhatsApp ведуть на другий номер" }
+      - { name: telefon2_viber, label: "Viber на другому номері", type: boolean, default: false, description: "Те саме для кнопки Viber" }
       - { name: email, label: "Email", type: string, required: true }
       - { name: whatsapp, label: "Показувати WhatsApp", type: boolean, default: true }
       - { name: viber, label: "Показувати Viber", type: boolean, default: true }
       - { name: telegram, label: "Telegram нік", type: string, description: "Порожньо — кнопка не показується" }
       - { name: mluvim_anglicky, label: "Я говорю англійською", type: boolean, default: false, description: "Якщо вимкнено, англійська версія пише: «говоримо чеською, українською, російською — пишіть англійською»" }
-      - { name: hodiny_cz, label: "Години роботи (чеською)", type: string }
+      - { name: hodiny_cz, label: "Години роботи (чеською)", type: string, description: "Наприклад: Po–So 7:00–20:00 або Po–Pá 7:00–18:00, So 8:00–12:00. У такому форматі години бачить і Google" }
       - { name: hodiny_ua, label: "Години роботи (українською)", type: string }
       - { name: hodiny_en, label: "Години роботи (англійською)", type: string }
       - { name: foto_hlavni, label: "Головне фото (біля форми)", type: image, description: "Можна завантажувати прямо з телефону — сайт сам зменшить фото" }
@@ -45,6 +47,7 @@ content:
       - { name: adresa_sidla, label: "Адреса сідла", type: string }
       - { name: platce_dph, label: "Я платник ПДВ (DPH)", type: boolean, default: false }
       - { name: web3forms_klic, label: "Ключ Web3Forms (заявки на email)", type: string, description: "З сайту web3forms.com" }
+      - { name: profily, label: "Посилання на ваші профілі", type: string, list: true, description: "Google (профіль компанії), Firmy.cz, Facebook… Повна адреса з https://. На сторінці не показуються — їх бачить Google" }
       - { name: umami_id, label: "Umami Website ID (статистика)", type: string, description: "З cloud.umami.is. Порожньо — статистика вимкнена" }
 
   - name: texty

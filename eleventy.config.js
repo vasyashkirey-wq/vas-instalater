@@ -1,8 +1,9 @@
 import { eleventyImageTransformPlugin } from "@11ty/eleventy-img";
+import * as schema from "./lib/schema.js";
 
 export default function (eleventyConfig) {
   // Static files copied as-is
-  ["src/assets", "src/favicon.svg", "src/apple-touch-icon.png", "src/og-image.png", "src/robots.txt"]
+  ["src/assets", "src/favicon.svg", "src/apple-touch-icon.png", "src/og-image.png", "src/robots.txt", "src/_headers"]
     .forEach((p) => eleventyConfig.addPassthroughCopy(p));
 
   // Photos uploaded through the CMS (src/uploads) are resized and converted
@@ -43,6 +44,20 @@ export default function (eleventyConfig) {
       .filter((p) => p.num);
     return list.map((p) => ({ ...p, digits: intlDigits(p.num), label: list.length > 1 ? p.label : "" }));
   });
+
+  // Number for WhatsApp / Viber links: the main one, unless the CMS switch
+  // "WhatsApp (Viber) на другому номері" is on and a second number is filled in.
+  eleventyConfig.addFilter("messenger", (k, app) => {
+    const second = String(k?.telefon2 ?? "").trim();
+    return intlDigits(second && k?.[`telefon2_${app}`] ? second : k?.telefon);
+  });
+
+  // Structured data for search engines (see lib/schema.js)
+  eleventyConfig.addFilter("jsonld", schema.toJsonLd);
+  eleventyConfig.addFilter("schemaBusiness", (k, site, phones) => schema.business({ k, site, phones }));
+  eleventyConfig.addFilter("schemaService", (svc, lang, site) => schema.service({ svc, lang, site }));
+  eleventyConfig.addFilter("schemaBreadcrumbs", (svc, lang, site, tx) => schema.breadcrumbs({ svc, lang, site, tx }));
+  eleventyConfig.addFilter("schemaFaq", (faq, lang) => schema.faqPage({ faq, lang }));
 
   // Price display: "590" -> "od 590 Kč"; empty -> "na dotaz"; free text shown as written
   eleventyConfig.addFilter("price", (val, od, t) => {

@@ -1,9 +1,11 @@
 ---
 layout: base.njk
+isHome: true
 ---
 {%- set tx = t[lang] -%}
 {%- set k = kontakty -%}
 {%- set tel = k.telefon | digits -%}
+{%- set wa = k | messenger("whatsapp") -%}
 {%- set svg_tick %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endset -%}
 
 <section class="hero">
@@ -21,7 +23,7 @@ layout: base.njk
           {{ tx.call }}
         </a>
         {%- if k.whatsapp %}
-        <a class="btn btn-ghost" href="https://wa.me/{{ tel }}" data-umami-event="whatsapp-hero">{{ tx.waPhoto }}</a>
+        <a class="btn btn-ghost" href="https://wa.me/{{ wa }}" data-umami-event="whatsapp-hero">{{ tx.waPhoto }}</a>
         {%- endif %}
       </div>
       <div class="stats">

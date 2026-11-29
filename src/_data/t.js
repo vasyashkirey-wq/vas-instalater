@@ -50,7 +50,8 @@ const base = {
     photoHint: "Fotku problému nám nejrychleji pošlete přes", send: "Odeslat poptávku",
     footerLegal: "Fyzická osoba podnikající dle živnostenského zákona, zapsaná v živnostenském rejstříku.",
     privacy: "Ochrana osobních údajů", complaints: "Reklamační řád",
-    inCity: "v Praze", svcWhat: "Co pro vás uděláme", svcPrice: "Cena", svcOther: "Další služby", svcCta: "Potřebujete s tím pomoct?", svcCtaText: "Pošlete fotku nebo zavolejte — orientační cenu řekneme hned."
+    inCity: "v Praze", svcWhat: "Co pro vás uděláme", svcPrice: "Cena", svcOther: "Další služby", svcCta: "Potřebujete s tím pomoct?", svcCtaText: "Pošlete fotku nebo zavolejte — orientační cenu řekneme hned.",
+    nfTitle: "Stránka nenalezena – Váš Instalatér", nfEyebrow: "Chyba 404", nfH: "Tuhle stránku jsme nenašli", nfText: "Možná byla přesunuta, nebo je v adrese překlep. Pokud spěcháte, zavolejte — poradíme hned.", nfHome: "Na úvodní stránku", nfServices: "Naše služby"
   },
   ua: {
     code: "ua", htmlLang: "uk", ogLocale: "uk_UA", url: "/uk/", servicesPath: "/uk/posluhy/", hreflang: "uk",
@@ -98,7 +99,8 @@ const base = {
     photoHint: "Фото проблеми найшвидше надіслати у", send: "Надіслати заявку",
     footerLegal: "Фізична особа-підприємець, зареєстрована в živnostenský rejstřík.",
     privacy: "Ochrana osobních údajů", complaints: "Reklamační řád",
-    inCity: "у Празі", svcWhat: "Що ми зробимо", svcPrice: "Ціна", svcOther: "Інші послуги", svcCta: "Потрібна допомога?", svcCtaText: "Надішліть фото або зателефонуйте — орієнтовну ціну скажемо одразу."
+    inCity: "у Празі", svcWhat: "Що ми зробимо", svcPrice: "Ціна", svcOther: "Інші послуги", svcCta: "Потрібна допомога?", svcCtaText: "Надішліть фото або зателефонуйте — орієнтовну ціну скажемо одразу.",
+    nfTitle: "Сторінку не знайдено – Váš Instalatér", nfEyebrow: "Помилка 404", nfH: "Такої сторінки немає", nfText: "Можливо, її перенесли або в адресі помилка. Якщо справа термінова — зателефонуйте, підкажемо одразу.", nfHome: "На головну", nfServices: "Наші послуги"
   },
   en: {
     code: "en", htmlLang: "en", ogLocale: "en_GB", url: "/en/", servicesPath: "/en/services/", hreflang: "en",
@@ -146,7 +148,8 @@ const base = {
     photoHint: "The fastest way to send a photo of the problem is", send: "Send request",
     footerLegal: "Sole trader registered in the Czech Trade Register (živnostenský rejstřík).",
     privacy: "Privacy policy (CZ)", complaints: "Complaints policy (CZ)",
-    inCity: "in Prague", svcWhat: "What we do", svcPrice: "Price", svcOther: "Other services", svcCta: "Need help with this?", svcCtaText: "Send a photo or call us — we'll give you a rough price straight away."
+    inCity: "in Prague", svcWhat: "What we do", svcPrice: "Price", svcOther: "Other services", svcCta: "Need help with this?", svcCtaText: "Send a photo or call us — we'll give you a rough price straight away.",
+    nfTitle: "Page not found – Váš Instalatér", nfEyebrow: "Error 404", nfH: "We couldn't find this page", nfText: "It may have moved, or there's a typo in the address. If it's urgent, give us a call — we'll help straight away.", nfHome: "Back to the home page", nfServices: "Our services"
   }
 };
 

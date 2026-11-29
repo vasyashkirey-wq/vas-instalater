@@ -11,8 +11,8 @@
         {%- endfor %}
       </div>
       <div class="btns">
-        {%- if k.whatsapp %}<a class="btn btn-outline-light" href="https://wa.me/{{ tel }}" data-umami-event="whatsapp-contact">WhatsApp</a>{% endif %}
-        {%- if k.viber %}<a class="btn btn-outline-light" href="viber://chat?number=%2B{{ tel }}" data-umami-event="viber-contact">Viber</a>{% endif %}
+        {%- if k.whatsapp %}<a class="btn btn-outline-light" href="https://wa.me/{{ wa }}" data-umami-event="whatsapp-contact">WhatsApp</a>{% endif %}
+        {%- if k.viber %}<a class="btn btn-outline-light" href="viber://chat?number=%2B{{ viberTel }}" data-umami-event="viber-contact">Viber</a>{% endif %}
         {%- if k.telegram %}<a class="btn btn-outline-light" href="https://t.me/{{ k.telegram | replace('@','') }}" data-umami-event="telegram-contact">Telegram</a>{% endif %}
       </div>
       <address>
@@ -32,7 +32,7 @@
       </div>
       <label>{{ tx.address }}<input type="text" name="adresa" placeholder="{{ tx.addressPh }}" autocomplete="street-address"></label>
       <label>{{ tx.task }}<textarea name="popis" rows="4" placeholder="{{ tx.taskPh }}"></textarea></label>
-      {%- if k.whatsapp %}<p class="muted" style="font-size:14px">{{ tx.photoHint }} <a href="https://wa.me/{{ tel }}">WhatsApp</a>.</p>{% endif %}
+      {%- if k.whatsapp %}<p class="muted" style="font-size:14px">{{ tx.photoHint }} <a href="https://wa.me/{{ wa }}">WhatsApp</a>.</p>{% endif %}
       <button type="submit" class="btn btn-primary">{{ tx.send }}</button>
       <p class="form-status" role="status" aria-live="polite"></p>
       <p class="muted" style="font-size:12px">{{ tx.consent }} <a href="/ochrana-osobnich-udaju/">{{ tx.consentLink }}</a>{{ tx.consentAfter }}</p>

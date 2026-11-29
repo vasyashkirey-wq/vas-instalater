@@ -1,0 +1,16 @@
+# HTTP headers. Netlify and Cloudflare Pages both read this file from the site root.
+
+# Basic browser protections for every page
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+# Fonts never change and resized photos get a new file name whenever the photo
+# changes, so browsers may keep them for a year instead of re-checking every visit.
+/assets/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/img/*
+  Cache-Control: public, max-age=31536000, immutable
