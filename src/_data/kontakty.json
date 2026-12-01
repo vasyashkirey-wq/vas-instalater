@@ -32,5 +32,6 @@
   "ico": "30010365",
   "adresa_sidla": "Mochovská 528/27 Praha 9 Hloubětín",
   "platce_dph": false,
-  "web3forms_klic": "92145539-1d67-4cfc-9130-30e2bb40ceea"
+  "web3forms_klic": "92145539-1d67-4cfc-9130-30e2bb40ceea",
+  "fotky_ve_formulari": true
 }

@@ -17,6 +17,9 @@
   // Database of the staff app. Wrangler creates it on the first deploy (no id needed);
   // the tables are created by lib/db-migrate.js on the first request.
   "d1_databases": [{ "binding": "DB", "database_name": "vas-instalater-app" }],
+  // Private photo storage (R2): photos from the website form, before/after photos, signatures.
+  // Never made public — the app serves photos only to logged-in staff or via the client's own link.
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "vas-instalater-photos" }],
   // The SQL files in /migrations are bundled into the Worker as text
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
   "observability": { "enabled": true }
