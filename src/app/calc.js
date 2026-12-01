@@ -1,0 +1,2188 @@
+/* Váš Instalatér — розрахунок: водопровід, опалення, бойлер.
+   Вода: ČSN 75 5455 (jmenovité výtoky QA, Z1) — QD = √(Σ QA²·n) для житла; макс. швидкість ≤ 2 м/с (ČSN EN 806-3).
+   Опалення: орієнтовні тепловтрати (Вт/м²) → потужність радіаторів (EN 442, n = 1,3) → витрата → діаметр за швидкістю.
+   Бойлер: ČSN 06 0320 — 40–50 л теплої води 55 °C на людину за добу (РД), дози: душ 25 л, ванна 80 л.
+   Втрати тиску: Darcy-Weisbach + Swamee-Jain, місцеві опори +30 %. */
+(function () {
+  'use strict';
+  var VI = window.VI;
+  var esc = VI.esc, icon = VI.icon, fld = VI.fld;
+
+  // ---------- data ----------
+  // od × wall (mm); roughness ε in mm
+  var MAT = {
+    ppr20: { ua: 'PPR PN20 (холодна + гаряча)', cz: 'PPR PN20', sh: 'PPR PN20', eps: 0.007, bar: 4, plate: 20, sizes: [[16, 2.7], [20, 3.4], [25, 4.2], [32, 5.4], [40, 6.7], [50, 8.3], [63, 10.5]] },
+    ppr16: { ua: 'PPR PN16 (лише холодна)', cz: 'PPR PN16', sh: 'PPR PN16', eps: 0.007, bar: 4, plate: 20, coldOnly: true, sizes: [[20, 2.8], [25, 3.5], [32, 4.4], [40, 5.5], [50, 6.9], [63, 8.6]] },
+    pprf: { ua: 'PPR Stabi / Faser (опалення, гаряча)', cz: 'PPR Stabi', sh: 'PPR Stabi', eps: 0.007, bar: 4, plate: 20, sizes: [[20, 2.8], [25, 3.5], [32, 4.4], [40, 5.5], [50, 6.9]] },
+    multi: { ua: 'Металопластик PE-X/Al/PE', cz: 'Vícevrstvá trubka PE-X/Al/PE', sh: 'металопластик PE-X/Al/PE', eps: 0.007, plate: 16, sizes: [[16, 2], [20, 2], [26, 3], [32, 3], [40, 3.5], [50, 4]] },
+    pex: { ua: 'PE-X', cz: 'PE-X', sh: 'PE-X', eps: 0.007, plate: 16, sizes: [[16, 2.2], [20, 2.8], [25, 3.5], [32, 4.4]] },
+    cu: { ua: 'Мідь', cz: 'Měď', sh: 'мідь', eps: 0.0015, bar: 5, plate: 15, sizes: [[12, 1], [15, 1], [18, 1], [22, 1], [28, 1], [35, 1.5], [42, 1.5], [54, 2]] },
+    nerez: { ua: 'Нержавійка (прес)', cz: 'Nerez lisovací', sh: 'нержавійка (прес)', eps: 0.0015, bar: 6, plate: 15, sizes: [[15, 1], [18, 1], [22, 1.2], [28, 1.2], [35, 1.5], [42, 1.5], [54, 1.5]] },
+    ocel: { ua: 'Сталь оцинкована', cz: 'Ocel pozinkovaná', sh: 'сталь оцинкована', eps: 0.15, bar: 6, plate: 21.3, sizes: [[21.3, 2.65, '½″ DN15'], [26.9, 2.65, '¾″ DN20'], [33.7, 3.25, '1″ DN25'], [42.4, 3.25, '5/4″ DN32'], [48.3, 3.25, '6/4″ DN40'], [60.3, 3.65, '2″ DN50']] }
+  };
+  function dimName(m, sz) {
+    if (sz[2]) return sz[2];
+    var s = String(sz[1]).replace('.', ',');
+    return sz[0] + '×' + s;
+  }
+  function dShort(m, sz) { return sz[2] ? sz[2].split(' ')[0] : String(sz[0]); }
+
+  // ČSN 75 5455 tab. 1 (po změně Z1): QA l/s, pmin kPa; hot = má teplou vodu
+  var FX = [
+    { k: 'umyv', ua: 'Умивальник', qa: 0.1, hot: true, pmin: 100, valves: [['Кутовий вентиль ½″×⅜″', 'Rohový ventil ½″×⅜″', 2]] },
+    { k: 'wc', ua: 'Унітаз (бачок)', qa: 0.1, hot: false, pmin: 50, valves: [['Кутовий вентиль ½″×⅜″', 'Rohový ventil ½″×⅜″', 1]] },
+    { k: 'bidet', ua: 'Біде', qa: 0.1, hot: true, pmin: 100, valves: [['Кутовий вентиль ½″×⅜″', 'Rohový ventil ½″×⅜″', 2]] },
+    { k: 'sprcha', ua: 'Душ', qa: 0.2, hot: true, pmin: 100, valves: [] },
+    { k: 'vana', ua: 'Ванна', qa: 0.4, hot: true, pmin: 100, valves: [] },
+    { k: 'drez', ua: 'Кухонна мийка', qa: 0.2, hot: true, pmin: 100, valves: [['Кутовий вентиль ½″×⅜″', 'Rohový ventil ½″×⅜″', 2]] },
+    { k: 'mycka', ua: 'Посудомийка', qa: 0.2, hot: false, pmin: 100, valves: [['Кутовий вентиль ½″×¾″', 'Rohový ventil ½″×¾″', 1]] },
+    { k: 'pracka', ua: 'Пральна машина', qa: 0.2, hot: false, pmin: 100, valves: [['Вентиль для пральки ½″×¾″', 'Pračkový ventil ½″×¾″', 1]] },
+    { k: 'vylevka', ua: 'Технічна мийка (výlevka)', qa: 0.2, hot: true, pmin: 100, valves: [] },
+    { k: 'zahrada', ua: 'Кран у саду / гаражі', qa: 0.3, hot: false, pmin: 100, valves: [['Незамерзаючий вуличний кран', 'Nezámrzný venkovní ventil', 1]] },
+    { k: 'pisoar', ua: 'Пісуар (напірний змив)', qa: 0.3, hot: false, pmin: 100, valves: [] }
+  ];
+  var FXK = {}; FX.forEach(function (f) { FXK[f.k] = f; });
+
+  var BUILD = [
+    { k: 'pas', ua: 'Пасивний / нізькоенергетичний', w: 30 },
+    { k: 'new', ua: 'Новобудова, утеплена', w: 50 },
+    { k: 'ins', ua: 'Старший будинок, утеплений', w: 70 },
+    { k: 'old', ua: 'Неутеплений (цегла, панель)', w: 100 },
+    { k: 'vold', ua: 'Старий, тонкі стіни / великі вікна', w: 130 }
+  ];
+  var RMAX = 150;  // Pa/m — usual limit for heating pipes (quiet, small pump)
+  var T_OUT = -12; // Praha, ČSN EN 12831 national annex
+  var BOILERS = [50, 80, 100, 120, 125, 150, 160, 200, 250, 300, 400, 500];
+
+  // ---------- physics ----------
+  function nu(t) { return 1.792e-6 / (1 + 0.0337 * t + 0.000221 * t * t); }
+  function rho(t) { return 1000 - 0.0178 * Math.pow(Math.abs(t - 4), 1.7); }
+  function idOf(sz) { return sz[0] - 2 * sz[1]; }
+  function vel(qls, idmm) { var d = idmm / 1000; return qls / 1000 / (Math.PI * d * d / 4); }
+  function rPerM(qls, idmm, t, eps) {   // Pa/m
+    if (qls <= 0) return 0;
+    var d = idmm / 1000, v = vel(qls, idmm), re = v * d / nu(t);
+    var lam = re < 2300 ? 64 / re : 0.25 / Math.pow(Math.log10(eps / 1000 / (3.7 * d) + 5.74 / Math.pow(re, 0.9)), 2);
+    return lam / d * rho(t) * v * v / 2;
+  }
+  // smallest pipe with speed ≤ vmax (and, for heating, friction ≤ rmax Pa/m)
+  function pick(m, qls, vmax, minOd, rmax, t) {
+    var list = m.sizes.filter(function (s) { return !minOd || s[0] >= minOd; });
+    for (var i = 0; i < list.length; i++) {
+      if (vel(qls, idOf(list[i])) > vmax) continue;
+      if (rmax && rPerM(qls, idOf(list[i]), t, m.eps) > rmax) continue;
+      return { sz: list[i], ok: true };
+    }
+    return { sz: list[list.length - 1], ok: false };
+  }
+  function qd(counts, hotOnly) {     // ČSN 75 5455, obytné budovy
+    var s = 0;
+    Object.keys(counts).forEach(function (k) { var f = FXK[k]; if (f && (!hotOnly || f.hot)) s += f.qa * f.qa * counts[k]; });
+    return Math.sqrt(s);
+  }
+  function r2(x) { return Math.round(x * 100) / 100; }
+  function r1(x) { return Math.round(x * 10) / 10; }
+  function num(v, d) { var n = Number(String(v).replace(',', '.')); return isFinite(n) ? n : d; }
+
+  // ---------- state ----------
+  var KEY = 'vi-calc-v1';
+  function blank() {
+    return {
+      mode: 'water',
+      water: { input: 'simple', mat: 'ppr20', vmax: 2, p: 3, simple: { fx: { umyv: 1, wc: 1, sprcha: 1, drez: 1, pracka: 1 }, main: 10, branch: 2.5 }, sections: [] },
+      heat: { input: 'simple', mat: 'multi', tf: 70, tr: 55, vmax: 0.5, build: 'new', rooms: [], main: 10, branch: 3, sections: [] },
+      boiler: { people: 4, vana: true, heat: 'night' },
+      sewer: { k: 0.5, fx: { umyv: 1, wc75: 1, vana: 1, drez: 1, pracka: 1 }, conn: 1.5, stack: 3, main: 8, slope: 2, roof: 0, roofVent: true },
+      floor: { pipe: 'pexa17', manifold: 3, tf: 35, tr: 30, feed: 5 },
+      tools: { tab: 'exp', exp: { vo: '', tmax: 80, h: 5, pmax: 2.5, bojler: 200, pin: 3, psv: 6 }, dil: { mat: 'ppr20', len: 10, dt: 50, od: 25 }, iso: { mat: 'ppr20', od: 20, lambda: 0.04 }, flow: { mat: 'ppr20', od: 20, q: 0.3, unit: 'ls', t: 10, len: 10 }, circ: { len: '', iso: 'std', t: 55, dt: 5 }, press: { p: '', hTop: '', hLow: '', psv: 6 }, tc: { loss: '', te: -12, w: '', mode: 'mono' } }
+    };
+  }
+  var S;
+  try { S = JSON.parse(localStorage.getItem(KEY)) || blank(); } catch (e) { S = blank(); }
+  (function () { var b = blank(); Object.keys(b).forEach(function (k) { if (S[k] == null) S[k] = b[k]; }); if (!S.tools.exp) S.tools = b.tools; ['circ', 'press', 'tc'].forEach(function (k) { if (!S.tools[k]) S.tools[k] = b.tools[k]; }); })();
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+  var uid = function () { return Math.random().toString(36).slice(2, 8); };
+
+  // ---------- material list ----------
+  function Bag() { this.items = {}; }
+  Bag.prototype.add = function (ua, cz, unit, qty, group) {
+    if (!qty) return;
+    var k = ua + '|' + unit;
+    if (!this.items[k]) this.items[k] = { name: ua, name_cz: cz, unit: unit, qty: 0, group: group || 'fit' };
+    this.items[k].qty += qty;
+  };
+  Bag.prototype.list = function () {
+    var order = { pipe: 0, fit: 1, valve: 2, rad: 3, other: 4 };
+    return Object.keys(this.items).map(function (k) { return this.items[k]; }, this).sort(function (a, b) { return order[a.group] - order[b.group] || a.name.localeCompare(b.name); });
+  };
+  function addPipe(bag, m, sz, meters, hot) {
+    var dn = dimName(m, sz);
+    bag.add('Труба ' + m.sh + ' ' + dn, (m.k === 'multi' ? '' : 'Trubka ') + m.cz + ' ' + dn, 'м', meters, 'pipe');
+    bag.add('Кріплення для труби ' + dShort(m, sz), 'Příchytka ' + dShort(m, sz), 'шт', Math.ceil(meters / 0.8), 'other');
+    if (hot) bag.add('Ізоляція для труби ' + dShort(m, sz), 'Izolace návleková ' + dShort(m, sz), 'м', meters, 'other');
+  }
+  function fit(bag, m, what, sz, qty) {
+    var d = dShort(m, sz);
+    var names = { elbow: ['Коліно 90° ', 'Koleno 90° '], tee: ['Трійник ', 'T-kus '], valve: ['Кульовий кран ', 'Kulový ventil '] };
+    bag.add(names[what][0] + m.sh + ' ' + d, names[what][1] + m.cz + ' ' + d, 'шт', qty, what === 'valve' ? 'valve' : 'fit');
+  }
+  function reducer(bag, m, big, small, qty) {
+    var a = dShort(m, big), b = dShort(m, small);
+    bag.add('Перехід (редукція) ' + m.sh + ' ' + a + '→' + b, 'Redukce ' + m.cz + ' ' + a + '/' + b, 'шт', qty, 'fit');
+  }
+  function plate(bag, m, qty) {
+    var p = m.k === 'ocel' ? '½″' : m.plate + '×½″';
+    bag.add('Водорозетка ' + m.sh + ' ' + p, 'Nástěnka ' + m.cz + ' ' + p, 'шт', qty, 'fit');
+  }
+  Object.keys(MAT).forEach(function (k) { MAT[k].k = k; });
+  function plateSize(m) { return m.sizes.find(function (s) { return s[0] >= m.plate; }) || m.sizes[0]; }
+
+  // ======================================================================
+  // WATER
+  // ======================================================================
+  function waterMats() {
+    var m = MAT[S.water.mat] || MAT.ppr20;
+    return { cold: m, hot: m.coldOnly ? MAT.ppr20 : m };
+  }
+
+  function calcWaterSimple() {
+    var W = S.water, M = waterMats(), vmax = num(W.vmax, 2), bag = new Bag();
+    var fx = W.simple.fx, L = num(W.simple.main, 10), b = num(W.simple.branch, 2.5);
+    var nCold = 0, nHot = 0;
+    Object.keys(fx).forEach(function (k) { if (fx[k] > 0 && FXK[k]) { nCold += fx[k]; if (FXK[k].hot) nHot += fx[k]; } });
+    var qC = qd(fx), qH = qd(fx, true);
+    var res = { qC: qC, qH: qH, rows: [], warn: [] };
+    if (!nCold) return res;
+    var mainC = pick(M.cold, qC, vmax), mainH = nHot ? pick(M.hot, qH, vmax) : null;
+    res.mainC = mainC; res.mainH = mainH;
+    if (!mainC.ok || (mainH && !mainH.ok)) res.warn.push('Навіть найбільша труба не вкладається у швидкість — перевірте дані.');
+    var plateC = plateSize(M.cold), plateH = plateSize(M.hot);
+    addPipe(bag, M.cold, mainC.sz, L * 1.1);
+    if (mainH) addPipe(bag, M.hot, mainH.sz, L * 1.1, true);
+    fit(bag, M.cold, 'valve', mainC.sz, 1); if (mainH) fit(bag, M.hot, 'valve', mainH.sz, 1);
+    fit(bag, M.cold, 'elbow', mainC.sz, 4); if (mainH) fit(bag, M.hot, 'elbow', mainH.sz, 4);
+    fit(bag, M.cold, 'tee', mainC.sz, Math.max(0, nCold - 1)); if (mainH) fit(bag, M.hot, 'tee', mainH.sz, Math.max(0, nHot - 1));
+    var worst = 0;
+    Object.keys(fx).forEach(function (k) {
+      var n = fx[k], f = FXK[k];
+      if (!(n > 0) || !f) return;
+      var brC = pick(M.cold, f.qa, vmax, M.cold.plate), brH = f.hot ? pick(M.hot, f.qa, vmax, M.hot.plate) : null;
+      res.rows.push({ name: f.ua, n: n, qa: f.qa, c: brC.sz, h: brH && brH.sz, vC: vel(f.qa, idOf(brC.sz)) });
+      addPipe(bag, M.cold, brC.sz, n * b * 1.1);
+      fit(bag, M.cold, 'elbow', brC.sz, 2 * n);
+      if (brC.sz[0] < mainC.sz[0]) reducer(bag, M.cold, mainC.sz, brC.sz, n);
+      if (brH) {
+        addPipe(bag, M.hot, brH.sz, n * b * 1.1, true);
+        fit(bag, M.hot, 'elbow', brH.sz, 2 * n);
+        if (brH.sz[0] < mainH.sz[0]) reducer(bag, M.hot, mainH.sz, brH.sz, n);
+      }
+      if (brC.sz[0] > plateC[0]) reducer(bag, M.cold, brC.sz, plateC, n);
+      plate(bag, M.cold, n * (f.hot ? 2 : 1));
+      f.valves.forEach(function (v) { bag.add(v[0], v[1], 'шт', v[2] * n, 'valve'); });
+      var loss = (rPerM(qC, idOf(mainC.sz), 10, M.cold.eps) * L + rPerM(f.qa, idOf(brC.sz), 10, M.cold.eps) * b) * 1.3 / 1000 + f.pmin;
+      if (loss > worst) { worst = loss; res.worstFx = f.ua; }
+    });
+    res.need = worst; res.avail = num(W.p, 3) * 100;
+    res.vMainC = vel(qC, idOf(mainC.sz)); res.vMainH = mainH ? vel(qH, idOf(mainH.sz)) : 0;
+    res.bag = bag;
+    return res;
+  }
+
+  // Колекторна (променева) розводка: лічильник → колектор → окрема труба до кожного приладу, без трійників
+  // довжина труби від котла / лічильника до колектора на поверсі g (в один бік)
+  function mfGroupsHtml(kind, r) {
+    var X = kind === 'heat' ? S.heat : S.water, gs = r.groups || [];
+    var m = MAT[S.heat.mat] || MAT.multi, M = waterMats();
+    if (!gs.length) return '<p class="hint">Колектори з’являться, коли будуть ' + (kind === 'heat' ? 'радіатори' : 'лінії') + '.</p>';
+    return '<section class="section"><span class="label">Колектори по поверхах</span><div class="list">' + gs.map(function (g) {
+      var name = g.g === 'all' ? 'Колектор' : 'Колектор — ' + levelShort(num(g.g, 0));
+      var chips = kind === 'heat' ? chipD(m, g.main.sz, true) : chipD(M.cold, g.c.sz) + (g.h ? chipD(M.hot, g.h.sz, true) : '');
+      var info = kind === 'heat' ? g.outs + ' вих. · ' + Math.round(g.w) + ' Вт · ' + Math.round(g.q * 3600) + ' л/год' : g.nC + ' вих. холодної' + (g.nH ? ', ' + g.nH + ' гарячої' : '') + ' · ' + r2(g.qC) + ' л/с';
+      return '<div class="li" style="flex-wrap:wrap;gap:6px"><span class="grow" style="min-width:55%"><span class="t">' + esc(name) + '</span><span class="s">' + info + '</span></span>' +
+        '<label class="small" style="display:flex;align-items:center;gap:6px">труба від ' + (kind === 'heat' ? 'котла' : 'лічильника') + '<input data-bind="' + kind + '.mfFeed.' + g.g + '" value="' + g.L + '" inputmode="decimal" aria-label="Довжина труби до колектора, м" style="width:64px;min-height:40px"> м</label>' +
+        '<span class="chips" style="width:100%">' + chips + '</span></div>';
+    }).join('') + '</div><span class="hint">Кожен колектор має свою трубу від ' + (kind === 'heat' ? 'котла (подача + зворот)' : 'лічильника (холодна + гаряча)') + '. Довжину за замовчуванням рахую з висоти поверху + 2 м.</span></section>';
+  }
+  function mfFeedLen(X, g, def) {
+    if (X.mfFeed && X.mfFeed[g] != null && X.mfFeed[g] !== '') return num(X.mfFeed[g], def);
+    var p = S.plan || {}, src = num(p.src, 0);
+    return Math.round((Math.abs(num(g, 0) - src) * num(p.h, 2.9) + 2) * 10) / 10;
+  }
+  function calcWaterManifold() {
+    var W = S.water, M = waterMats(), vmax = num(W.vmax, 2), bag = new Bag(), lines = W.lines || [];
+    var res = { rows: [], warn: [], bag: bag, groups: [] };
+    var cnt = {};
+    lines.forEach(function (l) { if (FXK[l.fx]) cnt[l.fx] = (cnt[l.fx] || 0) + 1; });
+    var qC = qd(cnt), qH = qd(cnt, true);
+    res.qC = qC; res.qH = qH;
+    var good = lines.filter(function (l) { return FXK[l.fx]; });
+    if (!good.length) return res;
+    var L = num(W.mfMain, 5), per = !!W.mfPer;
+    var mC = pick(M.cold, qC, vmax), mH = qH > 0 ? pick(M.hot, qH, vmax) : null;
+    res.mainC = mC; res.mainH = mH; res.per = per;
+    res.vMainC = vel(qC, idOf(mC.sz)); res.vMainH = mH ? vel(qH, idOf(mH.sz)) : 0;
+    var nC = good.length, nH = good.filter(function (l) { return FXK[l.fx].hot; }).length;
+    res.nC = nC; res.nH = nH;
+    var kw = model('kolWater');
+    var plateC = plateSize(M.cold), plateH = plateSize(M.hot), worst = 0;
+    var groups = {};
+    good.forEach(function (l) { var g = per ? String(l.lv != null ? l.lv : 0) : 'all'; (groups[g] = groups[g] || []).push(l); });
+    Object.keys(groups).sort().forEach(function (g) {
+      var gl = groups[g], gc = {};
+      gl.forEach(function (l) { gc[l.fx] = (gc[l.fx] || 0) + 1; });
+      var gqC = per ? qd(gc) : qC, gqH = per ? qd(gc, true) : qH, Lg = per ? mfFeedLen(W, g, L) : L;
+      var gC = per ? pick(M.cold, gqC, vmax) : mC, gH = gqH > 0 ? (per ? pick(M.hot, gqH, vmax) : mH) : null;
+      addPipe(bag, M.cold, gC.sz, Lg * 1.1); fit(bag, M.cold, 'elbow', gC.sz, 3); fit(bag, M.cold, 'valve', gC.sz, 1);
+      if (gH) { addPipe(bag, M.hot, gH.sz, Lg * 1.1, true); fit(bag, M.hot, 'elbow', gH.sz, 3); fit(bag, M.hot, 'valve', gH.sz, 1); }
+      var gnC = gl.length, gnH = gl.filter(function (l) { return FXK[l.fx].hot; }).length;
+      if (kw && !per) bag.add('Колектор ' + kw.name + ' (холодна)', 'Rozdělovač ' + kw.name + ' (studená)', 'шт', 1, 'valve');
+      else bag.add('Колектор холодної води на ' + gnC + ' вих. (з кранами)', 'Rozdělovač studené vody ' + gnC + ' vývodů (s ventily)', 'шт', 1, 'valve');
+      if (gnH) bag.add('Колектор гарячої води на ' + gnH + ' вих. (з кранами)', 'Rozdělovač teplé vody ' + gnH + ' vývodů (s ventily)', 'шт', 1, 'valve');
+      bag.add('Шафа для колекторів', 'Skříň rozdělovače', 'шт', 1, 'other');
+      var lossC = rPerM(gqC, idOf(gC.sz), 10, M.cold.eps) * Lg * 1.3 / 1000;
+      var lossH = gH ? rPerM(gqH, idOf(gH.sz), 55, M.hot.eps) * Lg * 1.3 / 1000 : 0;
+      var rise = per ? (num(g, 0) - num((S.plan || {}).src, 0)) * num((S.plan || {}).h, 2.9) : 0;
+      gl.forEach(function (l) {
+        var f = FXK[l.fx], len = num(l.len, 5);
+        var c = pick(M.cold, f.qa, vmax, M.cold.plate), h = f.hot ? pick(M.hot, f.qa, vmax, M.hot.plate) : null;
+        addPipe(bag, M.cold, c.sz, len * 1.1); fit(bag, M.cold, 'elbow', c.sz, num(l.el, 2));
+        bag.add('Перехідник колектор → труба ' + M.cold.cz + ' ' + dShort(M.cold, c.sz), 'Přechodka rozdělovač – ' + M.cold.cz + ' ' + dShort(M.cold, c.sz), 'шт', 1, 'fit');
+        if (c.sz[0] > plateC[0]) reducer(bag, M.cold, c.sz, plateC, 1);
+        if (h) {
+          addPipe(bag, M.hot, h.sz, len * 1.1, true); fit(bag, M.hot, 'elbow', h.sz, num(l.el, 2));
+          bag.add('Перехідник колектор → труба ' + M.hot.cz + ' ' + dShort(M.hot, h.sz), 'Přechodka rozdělovač – ' + M.hot.cz + ' ' + dShort(M.hot, h.sz), 'шт', 1, 'fit');
+          if (h.sz[0] > plateH[0]) reducer(bag, M.hot, h.sz, plateH, 1);
+        }
+        plate(bag, M.cold, f.hot ? 2 : 1);
+        f.valves.forEach(function (v) { bag.add(v[0], v[1], 'шт', v[2], 'valve'); });
+        var need = Math.max(lossC + rPerM(f.qa, idOf(c.sz), 10, M.cold.eps) * len * 1.3 / 1000,
+          h ? lossH + rPerM(f.qa, idOf(h.sz), 55, M.hot.eps) * len * 1.3 / 1000 : 0) + f.pmin + Math.max(0, rise) * 9.81;
+        if (need > worst) { worst = need; res.worstFx = (l.name || f.ua); }
+        res.rows.push({ l: l, f: f, c: c.sz, h: h && h.sz, v: vel(f.qa, idOf(c.sz)) });
+      });
+      res.groups.push({ g: g, qC: gqC, qH: gqH, c: gC, h: gH, L: Lg, nC: gnC, nH: gnH });
+      if (!gC.ok || (gH && !gH.ok)) res.warn.push('Труба до колектора: навіть найбільша не вкладається у швидкість.');
+    });
+    res.need = worst; res.avail = num(W.p, 3) * 100;
+    return res;
+  }
+
+  // tree helpers
+  function kids(list, id) { return list.filter(function (s) { return s.parent === id; }); }
+  function descendants(list, id) {
+    var out = [], st = [id];
+    while (st.length) { var x = st.pop(); kids(list, x).forEach(function (c) { if (out.indexOf(c.id) < 0) { out.push(c.id); st.push(c.id); } }); }
+    return out;
+  }
+
+  function calcWaterSections() {
+    var W = S.water, M = waterMats(), vmax = num(W.vmax, 2), list = W.sections, bag = new Bag();
+    var res = { rows: [], warn: [], bag: bag, reducers: [] };
+    var agg = {}, byId = {};
+    list.forEach(function (s) { byId[s.id] = s; });
+    function aggregate(s, seen) {
+      if (agg[s.id]) return agg[s.id];
+      seen = seen || {};
+      if (seen[s.id]) return {};
+      seen[s.id] = 1;
+      var a = {};
+      Object.keys(s.fx || {}).forEach(function (k) { a[k] = (a[k] || 0) + num(s.fx[k], 0); });
+      kids(list, s.id).forEach(function (c) { var ca = aggregate(c, seen); Object.keys(ca).forEach(function (k) { a[k] = (a[k] || 0) + ca[k]; }); });
+      return (agg[s.id] = a);
+    }
+    list.forEach(function (s) { aggregate(s); });
+    var info = {};
+    list.forEach(function (s) {
+      var a = agg[s.id], qC = qd(a), qH = qd(a, true), L = num(s.length, 0);
+      var pc = pick(M.cold, qC || 0.1, vmax), ph = qH > 0 ? pick(M.hot, qH, vmax) : null;
+      info[s.id] = {
+        qC: qC, qH: qH, c: pc.sz, h: ph && ph.sz, ok: pc.ok && (!ph || ph.ok),
+        vC: vel(qC, idOf(pc.sz)), vH: ph ? vel(qH, idOf(ph.sz)) : 0,
+        lossC: rPerM(qC, idOf(pc.sz), 10, M.cold.eps) * L * 1.3 / 1000,
+        lossH: ph ? rPerM(qH, idOf(ph.sz), 55, M.hot.eps) * L * 1.3 / 1000 : 0
+      };
+      if (!info[s.id].ok) res.warn.push('Ділянка «' + s.name + '»: навіть найбільша труба перевищує швидкість.');
+    });
+    // pressure along paths
+    var worst = 0, worstName = '';
+    list.forEach(function (s) {
+      var path = 0, hpath = 0, rise = 0, x = s, guard = 0;
+      while (x && guard++ < 100) { path += info[x.id].lossC; hpath += info[x.id].lossH; rise += num(x.rise, 0); x = byId[x.parent]; }
+      info[s.id].cum = path; info[s.id].cumH = hpath; info[s.id].rise = rise;
+      var pm = 0;
+      Object.keys(s.fx || {}).forEach(function (k) { if (num(s.fx[k], 0) > 0 && FXK[k]) pm = Math.max(pm, FXK[k].pmin); });
+      if (pm) {
+        var need = Math.max(path, hpath) + rise * 9.81 + pm;
+        if (need > worst) { worst = need; worstName = s.name; }
+      }
+    });
+    res.need = worst; res.worstFx = worstName; res.avail = num(W.p, 3) * 100;
+
+    // materials
+    var plateC = plateSize(M.cold), plateH = plateSize(M.hot);
+    var roots = kids(list, '0');
+    roots.forEach(function (r) {
+      var i = info[r.id];
+      fit(bag, M.cold, 'valve', i.c, 1);
+      if (i.h) fit(bag, M.hot, 'valve', i.h, 1);
+    });
+    list.forEach(function (s) {
+      var i = info[s.id], L = num(s.length, 0), el = num(s.elbows, 2);
+      addPipe(bag, M.cold, i.c, L * 1.1);
+      fit(bag, M.cold, 'elbow', i.c, el);
+      if (i.h) { addPipe(bag, M.hot, i.h, L * 1.1, true); fit(bag, M.hot, 'elbow', i.h, el); }
+      var outC = 0, outH = 0;
+      Object.keys(s.fx || {}).forEach(function (k) {
+        var n = num(s.fx[k], 0), f = FXK[k];
+        if (!(n > 0) || !f) return;
+        outC += n; if (f.hot) outH += n;
+        plate(bag, M.cold, n * (f.hot ? 2 : 1));
+        f.valves.forEach(function (v) { bag.add(v[0], v[1], 'шт', v[2] * n, 'valve'); });
+        i.fxRed = i.fxRed || [];
+        if (i.c[0] > plateC[0]) { reducer(bag, M.cold, i.c, plateC, n); i.fxRed.push({ fx: f.ua, n: n, c: [i.c, plateC] }); res.reducers.push({ at: 'Перед водорозеткою: ' + f.ua + (n > 1 ? ' ×' + n : '') + ' (ділянка «' + s.name + '»)', c: [i.c, plateC] }); }
+        if (f.hot && i.h && i.h[0] > plateH[0]) { reducer(bag, M.hot, i.h, plateH, n); i.fxRed.push({ fx: f.ua, n: n, h: [i.h, plateH] }); res.reducers.push({ at: 'Перед водорозеткою: ' + f.ua + (n > 1 ? ' ×' + n : '') + ' (ділянка «' + s.name + '»)', c: [i.h, plateH], hot: true }); }
+      });
+      kids(list, s.id).forEach(function (c) {
+        var ci = info[c.id];
+        outC++; if (ci.h) outH++;
+        if (ci.c[0] < i.c[0]) { reducer(bag, M.cold, i.c, ci.c, 1); ci.redIn = [i.c, ci.c]; res.reducers.push({ at: 'Трійник після «' + s.name + '» → на «' + c.name + '»', c: [i.c, ci.c] }); }
+        if (ci.h && i.h && ci.h[0] < i.h[0]) { reducer(bag, M.hot, i.h, ci.h, 1); ci.redInH = [i.h, ci.h]; res.reducers.push({ at: 'Трійник після «' + s.name + '» → на «' + c.name + '»', c: [i.h, ci.h], hot: true }); }
+      });
+      fit(bag, M.cold, 'tee', i.c, Math.max(0, outC - 1));
+      if (i.h) fit(bag, M.hot, 'tee', i.h, Math.max(0, outH - 1));
+    });
+    res.info = info;
+    return res;
+  }
+
+  // ======================================================================
+  // HEATING
+  // ======================================================================
+  // detailed = ČSN EN 12831 simplified: Σ U·A·b·Δt + ΔUtb·A·Δt + 0,34·n·V·Δt
+  function isDetail(r) { return num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) + num(r.aFloor, 0) > 0; }
+  function roomLossParts(r) {
+    var ti = num(r.t, 20), dt = ti - T_OUT, h = num(r.h, 2.6), V = num(r.area, 0) * h;
+    var parts = {
+      wall: num(r.aWall, 0) * num(r.uWall, 0.3) * dt,
+      win: num(r.aWin, 0) * num(r.uWin, 1.2) * dt,
+      roof: num(r.aRoof, 0) * num(r.uRoof, 0.24) * num(r.bRoof, 1) * dt,
+      floor: num(r.aFloor, 0) * num(r.uFloor, 0.45) * num(r.bFloor, 0.5) * dt,
+      bridges: 0.05 * (num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) * num(r.bRoof, 1)) * dt,
+      air: 0.34 * num(r.n, 0.5) * V * dt
+    };
+    parts.total = parts.wall + parts.win + parts.roof + parts.floor + parts.bridges + parts.air;
+    return parts;
+  }
+  function roomLoss(r) {
+    if (isDetail(r)) return roomLossParts(r).total;
+    var H = S.heat, b = BUILD.find(function (x) { return x.k === (r.build || H.build); }) || BUILD[1];
+    var ti = num(r.t, 20), h = num(r.h, 2.6);
+    return num(r.area, 0) * b.w * (h / 2.6) * ((ti - T_OUT) / (20 - T_OUT));
+  }
+  function nominal(q, ti) {   // required output at 75/65/20 (EN 442, n = 1,3)
+    var H = S.heat, dt = (num(H.tf, 70) + num(H.tr, 55)) / 2 - ti;
+    if (dt <= 5) return null;
+    return q / Math.pow(dt / 50, 1.3);
+  }
+  function flowLs(w) { var H = S.heat, dT = num(H.tf, 70) - num(H.tr, 55); var tm = (num(H.tf, 70) + num(H.tr, 55)) / 2; return dT > 0 ? w / (4186 * dT) / rho(tm) * 1000 : 0; }
+
+  // Як гріється кімната: none = радіатор, only = лише тепла підлога, both = підлога + радіатор догріває решту
+  function fmode(r) { return r.floor === true ? 'only' : (r.floor === 'only' || r.floor === 'both') ? r.floor : 'none'; }
+  function floorTmax(r) { return num(r.t, 20) >= 23 ? 33 : 29; }      // ČSN EN 1264: житлові 29 °C, ванна 33 °C
+  function floorCap(r) { return num(r.area, 0) * 0.85 * 8.92 * Math.pow(Math.max(0, floorTmax(r) - num(r.t, 20)), 1.1); }
+  function split(r) {
+    var o = split0(r);
+    if (o.rad > 0 && rtype(r) === 'el') { o.el = o.rad; o.rad = 0; } else o.el = 0;   // електричний — не з котла
+    return o;
+  }
+  function split0(r) {
+    var Q = roomLoss(r), m = fmode(r);
+    if (m === 'none') return { q: Q, rad: Q, fl: 0 };
+    if (m === 'only') return { q: Q, rad: 0, fl: Q };
+    var f = Math.min(Q, floorCap(r)), rad = Q - f;
+    if (rad < 50) { rad = 0; f = Q; }
+    return { q: Q, rad: rad, fl: f };
+  }
+
+  // ======================================================================
+  // HEATERS: panel radiators, towel ladders, sectional, convectors, electric
+  // ======================================================================
+  // Korado Radik Klasik, W per metre at 75/65/20 °C (manufacturer table)
+  var PANEL_WM = {
+    '10': { 300: 330, 400: 424, 500: 514, 600: 604, 700: 694, 900: 875 },
+    '11': { 300: 549, 400: 708, 500: 858, 600: 1002, 700: 1139, 900: 1394 },
+    '20': { 500: 838, 600: 978, 700: 1117 },
+    '21': { 300: 745, 400: 937, 500: 1117, 600: 1288, 700: 1450, 900: 1754 },
+    '22': { 300: 966, 400: 1216, 500: 1452, 600: 1679, 700: 1897, 900: 2313 },
+    '33': { 300: 1379, 400: 1738, 500: 2079, 600: 2406, 700: 2723, 900: 3328 }
+  };
+  var PANEL_L = [400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1400, 1600, 1800, 2000, 2300, 2600, 3000];
+  // Koralux Linear Classic, bottom connection: [height, width, W at 75/65/20, exponent n]
+  var LADDER = [[700, 450, 255, 1.2226], [700, 500, 280, 1.2226], [700, 600, 329, 1.2225], [700, 750, 400, 1.2224],
+    [900, 450, 333, 1.2358], [900, 500, 365, 1.2347], [900, 600, 429, 1.2325], [900, 750, 522, 1.2292],
+    [1220, 450, 462, 1.2568], [1220, 500, 507, 1.2540], [1220, 600, 596, 1.2484], [1220, 750, 726, 1.2400],
+    [1500, 450, 581, 1.2521], [1500, 500, 638, 1.2483], [1500, 600, 750, 1.2408], [1500, 750, 913, 1.2294],
+    [1820, 450, 725, 1.2421], [1820, 500, 795, 1.2393], [1820, 600, 934, 1.2337], [1820, 750, 1138, 1.2252]];
+  var EL_W = [300, 400, 500, 600, 750, 1000, 1250, 1500, 2000, 2500];
+  var CONV_L = [600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3000];
+  var RTYPES = [['panel', 'Панельний радіатор (deskový)'], ['ladder', 'Рушникосушка (koupelnový žebřík)'], ['sect', 'Секційний (článkový)'], ['conv', 'Конвектор (podlahový / nástěnný)'], ['el', 'Електричний (рушникосушка / обігрівач)']];
+  function rtype(r) { return r.rt || (num(r.t, 20) >= 23 ? 'ladder' : 'panel'); }
+  function dtm(r) { var H = S.heat; return (num(H.tf, 70) + num(H.tr, 55)) / 2 - num(r.t, 20); }
+  function at(q75, r, n) { var d = dtm(r); return d > 0 ? q75 * Math.pow(d / 50, n) : 0; }      // output at real temperatures
+  function need75(q, r, n) { var d = dtm(r); return d > 5 ? q / Math.pow(d / 50, n) : null; }
+  // q = W needed from ONE heater
+  function pickHeater(r, q) {
+    var k = rtype(r), o = { k: k, ok: true, note: '' };
+    if (k === 'el') {
+      var w = EL_W.find(function (x) { return x >= q; }) || EL_W[EL_W.length - 1];
+      o.w = w; o.ok = w >= q; o.short = w + ' Вт ел.'; o.ua = 'Електричний обігрівач / рушникосушка ' + w + ' Вт'; o.cz = 'Elektrické otopné těleso ' + w + ' W'; o.give = w;
+      if (!o.ok) o.note = 'Потрібно ' + Math.round(q) + ' Вт — поставте два.';
+      return o;
+    }
+    if (dtm(r) <= 5) { o.ok = false; o.note = 'Подача надто низька для радіатора в цій кімнаті.'; o.ua = 'Радіатор — ' + r.name; o.cz = 'Otopné těleso'; o.short = '?'; o.q75 = null; return o; }
+    if (k === 'ladder') {
+      var lw = num(r.lw, 0), list = LADDER.filter(function (x) { return !lw || x[1] === lw; });
+      if (!list.length) list = LADDER;
+      list = list.slice().sort(function (a, b) { return a[2] - b[2]; });
+      var hit = list.find(function (x) { return x[2] >= need75(q, r, x[3]); }) || list[list.length - 1];
+      o.size = hit; o.q75 = hit[2]; o.give = at(hit[2], r, hit[3]); o.ok = o.give >= q * 0.97;
+      o.short = 'рушн. ' + hit[0] + '×' + hit[1];
+      o.ua = 'Рушникосушка ' + hit[0] + '×' + hit[1] + ' мм (' + hit[2] + ' Вт 75/65/20)'; o.cz = 'Koupelnové otopné těleso ' + hit[0] + '×' + hit[1] + ' mm (' + hit[2] + ' W 75/65/20)';
+      if (!o.ok) o.note = 'Рушникосушка дає лише ' + Math.round(o.give) + ' Вт з потрібних ' + Math.round(q) + ' — додайте теплу підлогу, другий радіатор або ТЕН.';
+      return o;
+    }
+    if (k === 'sect') {
+      var ws = num(r.sw, 128) || 128, n75 = need75(q, r, 1.3), c = Math.max(3, Math.ceil(n75 / ws));
+      o.q75 = c * ws; o.give = at(o.q75, r, 1.3); o.cnt = c;
+      o.short = c + ' секц.'; o.ua = 'Секційний радіатор ' + c + ' секц. × ' + ws + ' Вт'; o.cz = 'Článkový radiátor ' + c + ' článků (' + ws + ' W/čl. 75/65/20)';
+      if (c > 25) o.note = c + ' секцій — довгий; краще два радіатори.';
+      return o;
+    }
+    if (k === 'conv') {
+      var cw = num(r.cw, 0), c75 = need75(q, r, 1.3);
+      if (cw > 0) {
+        var L = CONV_L.find(function (x) { return x / 1000 * cw >= c75; }) || CONV_L[CONV_L.length - 1];
+        o.q75 = L / 1000 * cw; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97; o.short = 'конв. ' + L;
+        o.ua = 'Конвектор ' + L + ' мм (' + Math.round(o.q75) + ' Вт 75/65/20)'; o.cz = 'Konvektor délky ' + L + ' mm (' + Math.round(o.q75) + ' W 75/65/20)';
+      } else {
+        o.q75 = c75; o.give = q; o.short = 'конв. ≥' + Math.ceil(c75 / 10) * 10;
+        o.ua = 'Конвектор ≥ ' + Math.ceil(c75 / 10) * 10 + ' Вт (75/65/20)'; o.cz = 'Konvektor min. ' + Math.ceil(c75 / 10) * 10 + ' W (75/65/20)';
+        o.note = 'Впишіть потужність конвектора на метр з каталогу — підберу довжину.';
+      }
+      return o;
+    }
+    // panel
+    var h = num(r.ph, 600), maxL = num(r.pmax, 1600) || 1600, p75 = need75(q, r, 1.3);
+    var types = r.ptype && r.ptype !== 'auto' ? [r.ptype] : ['11', '22', '33'], best = null;
+    types.forEach(function (ty) {
+      if (best) return;
+      var wm = PANEL_WM[ty][h]; if (!wm) return;
+      var L = PANEL_L.find(function (l) { return l * wm / 1000 >= p75; });
+      if (L && L <= maxL) best = { ty: ty, L: L, wm: wm };
+    });
+    if (!best) {
+      var ty2 = types[types.length - 1], wm2 = PANEL_WM[ty2][h] || PANEL_WM[ty2][600];
+      var L2 = PANEL_L.find(function (l) { return l * wm2 / 1000 >= p75; }) || PANEL_L[PANEL_L.length - 1];
+      best = { ty: ty2, L: L2, wm: wm2 };
+      o.note = 'Не вміщається в ' + maxL + ' мм — потрібно ' + L2 + ' мм, або поставте два радіатори.';
+    }
+    var conn = r.conn === 'k' ? 'K' : 'VK';
+    o.size = best; o.q75 = best.L * best.wm / 1000; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97;
+    o.short = best.ty + '-' + h + '×' + best.L;
+    o.ua = 'Панельний радіатор ' + best.ty + '-' + h + '×' + best.L + ' ' + conn + ' (' + Math.round(o.q75) + ' Вт 75/65/20)';
+    o.cz = 'Deskové otopné těleso ' + best.ty + '-' + h + '×' + best.L + ' ' + conn + ' (' + Math.round(o.q75) + ' W 75/65/20)';
+    return o;
+  }
+
+  function radiatorItems(bag, rooms) {
+    rooms.forEach(function (r) {
+      var sp = split(r), n = Math.max(1, num(r.rads, 1));
+      if (sp.el > 0) {
+        var he = pickHeater(r, sp.el / n);
+        bag.add(he.ua + ' — ' + r.name, he.cz + ' — ' + r.name, 'шт', n, 'rad');
+        bag.add('Розетка / підключення для обігрівача (у ванній IP44)', 'Zásuvka / připojení topného tělesa (koupelna IP44)', 'шт', n, 'other');
+        return;
+      }
+      if (sp.rad <= 0) return;
+      var hz = pickHeater(r, sp.rad / n), rm = model('rad_' + r.id);
+      if (rm) bag.add('Радіатор ' + rm.name + ' — ' + r.name, 'Otopné těleso ' + rm.name + ' — ' + r.name, 'шт', n, 'rad');
+      else bag.add(hz.ua + ' — ' + r.name, hz.cz + ' — ' + r.name, 'шт', n, 'rad');
+      if (hz.k === 'ladder') {
+        bag.add('Термостатичний вентильний комплект для рушникосушки (подача + зворот)', 'Připojovací ventilová sada termostatická pro koupelnový radiátor', 'шт', n, 'valve');
+        bag.add('Термостатична головка', 'Termostatická hlavice', 'шт', n, 'valve');
+        bag.add('Тримачі рушникосушки', 'Držáky koupelnového radiátoru', 'компл', n, 'other');
+        if (num(r.ten, 0) > 0) {
+          bag.add('Електричний ТЕН ' + num(r.ten, 0) + ' Вт для рушникосушки', 'Elektrická topná tyč ' + num(r.ten, 0) + ' W', 'шт', n, 'valve');
+          bag.add('Трійник для ТЕНа (rozbočovač)', 'Rozbočovač pro topnou tyč', 'шт', n, 'fit');
+        }
+      } else if (hz.k === 'panel' && r.conn !== 'k') {
+        bag.add('Термостатична головка', 'Termostatická hlavice', 'шт', n, 'valve');
+        bag.add('Нижнє H-підключення (H-šroubení), кутове', 'Připojovací šroubení H, rohové', 'шт', n, 'valve');
+        bag.add('Кронштейн для радіатора', 'Konzola otopného tělesa', 'шт', 2 * n, 'other');
+      } else {
+        bag.add('Термостатичний вентиль + головка', 'Termostatický ventil + hlavice', 'шт', n, 'valve');
+        bag.add('Зворотне різьбове зʼєднання (šroubení)', 'Regulační šroubení', 'шт', n, 'valve');
+        bag.add(hz.k === 'conv' ? 'Кріплення конвектора' : 'Кронштейн для радіатора', hz.k === 'conv' ? 'Upevnění konvektoru' : 'Konzola otopného tělesa', 'шт', hz.k === 'conv' ? n : 2 * n, 'other');
+      }
+      bag.add('Повітровідвідник (odvzdušňovací ventil)', 'Odvzdušňovací ventil', 'шт', n, 'valve');
+    });
+  }
+
+  function calcHeat() {
+    var H = S.heat, m = MAT[H.mat] || MAT.multi, vmax = num(H.vmax, 0.5), bag = new Bag();
+    var tm = (num(H.tf, 70) + num(H.tr, 55)) / 2;
+    var res = { rooms: [], warn: [], bag: bag, reducers: [] };
+    var total = 0;
+    var totalRad = 0, totalFl = 0, totalEl = 0;
+    H.rooms.forEach(function (r) {
+      var sp = split(r), n = Math.max(1, num(r.rads, 1)), qn = sp.rad > 0 ? nominal(sp.rad / n, num(r.t, 20)) : null;
+      var ht = sp.rad > 0 ? pickHeater(r, sp.rad / n) : sp.el > 0 ? pickHeater(r, sp.el / n) : null;
+      total += sp.q; totalRad += sp.rad; totalFl += sp.fl; totalEl += sp.el;
+      if (ht && ht.note) res.warn.push(r.name + ': ' + ht.note);
+      res.rooms.push({ r: r, q: sp.q, rad: sp.rad, fl: sp.fl, el: sp.el, n: n, qn: qn, ht: ht, mode: fmode(r) });
+    });
+    res.total = total; res.totalRad = totalRad; res.totalFl = totalFl; res.totalEl = totalEl;
+    var radRooms = res.rooms.filter(function (x) { return x.rad > 0; });
+    if (num(H.tf, 70) <= num(H.tr, 55)) res.warn.push('Температура подачі має бути вища за зворот.');
+    if (!H.rooms.length) return res;
+    radiatorItems(bag, H.rooms);
+    var maxNeed = 0;
+    if (!radRooms.length) {
+      // лише тепла підлога — мережі радіаторів немає
+    } else if (H.input === 'simple') {
+      var qAll = flowLs(totalRad), main = pick(m, qAll, vmax, 0, RMAX, tm), L = num(H.main, 10), b = num(H.branch, 3);
+      res.main = main; res.qAll = qAll; res.vMain = vel(qAll, idOf(main.sz));
+      addPipe(bag, m, main.sz, 2 * L * 1.1);
+      fit(bag, m, 'elbow', main.sz, 8);
+      var nRad = radRooms.reduce(function (s, x) { return s + x.n; }, 0);
+      fit(bag, m, 'tee', main.sz, 2 * Math.max(0, nRad - 1));
+      res.branches = radRooms.map(function (x) {
+        var ql = flowLs(x.rad / x.n), br = pick(m, ql, vmax, 0, RMAX, tm);
+        addPipe(bag, m, br.sz, 2 * b * x.n * 1.1);
+        fit(bag, m, 'elbow', br.sz, 4 * x.n);
+        if (br.sz[0] < main.sz[0]) { reducer(bag, m, main.sz, br.sz, 2 * x.n); }
+        var loss = (rPerM(qAll, idOf(main.sz), tm, m.eps) * L + rPerM(ql, idOf(br.sz), tm, m.eps) * b) * 2 * 1.3;
+        maxNeed = Math.max(maxNeed, loss);
+        return { name: x.r.name, id: x.r.id, ql: ql, sz: br.sz, loss: loss };
+      });
+      if (!main.ok) res.warn.push('Головна труба: навіть найбільший діаметр перевищує швидкість.');
+    } else if (H.input === 'manifold') {
+      var qM = flowLs(totalRad), mm = pick(m, qM, vmax, 0, RMAX, tm), Lm = num(H.mfMain, 5);
+      res.main = mm; res.qAll = qM; res.vMain = vel(qM, idOf(mm.sz));
+      var per = !!H.mfPer, groups = {}, outs = 0;
+      radRooms.forEach(function (x) { var g = per ? String(rLevel(x.r)) : 'all'; (groups[g] = groups[g] || []).push(x); });
+      res.branches = []; res.groups = [];
+      var kh = model('kolHeat');
+      Object.keys(groups).sort().forEach(function (g) {
+        var gr = groups[g], w = gr.reduce(function (s, x) { return s + x.rad; }, 0), q = flowLs(w);
+        var Lg = per ? mfFeedLen(H, g, Lm) : Lm, mg = per ? pick(m, q, vmax, 0, RMAX, tm) : mm, go = 0;
+        addPipe(bag, m, mg.sz, 2 * Lg * 1.1);
+        fit(bag, m, 'elbow', mg.sz, 6);
+        gr.forEach(function (x) {
+          var ql = flowLs(x.rad / x.n), br = pick(m, ql, vmax, 0, RMAX, tm), len = num(x.r.line, 6);
+          go += x.n;
+          addPipe(bag, m, br.sz, 2 * len * x.n * 1.1);
+          fit(bag, m, 'elbow', br.sz, 4 * x.n);
+          bag.add('Перехідник колектор → труба ' + m.sh + ' ' + dShort(m, br.sz), 'Přechodka rozdělovač – ' + m.cz + ' ' + dShort(m, br.sz), 'шт', 2 * x.n, 'fit');
+          var loss = (rPerM(q, idOf(mg.sz), tm, m.eps) * Lg + rPerM(ql, idOf(br.sz), tm, m.eps) * len) * 2 * 1.3;
+          maxNeed = Math.max(maxNeed, loss);
+          res.branches.push({ name: x.r.name, id: x.r.id, ql: ql, sz: br.sz, len: len, n: x.n, loss: loss, g: g });
+        });
+        outs += go;
+        if (go) {
+          bag.add(kh && !per ? 'Колектор ' + kh.name : 'Колектор опалення на ' + go + ' вих. (подача + зворот)', kh && !per ? 'Rozdělovač ' + kh.name : 'Rozdělovač a sběrač ÚT ' + go + ' vývodů', 'шт', 1, 'valve');
+          bag.add('Шафа для колектора', 'Skříň rozdělovače', 'шт', 1, 'other');
+          if (per) bag.add('Кульовий кран ' + m.sh + ' на колектор (подача/зворот)', 'Kulový ventil ' + m.cz + ' k rozdělovači', 'шт', 2, 'valve');
+        }
+        res.groups.push({ g: g, w: w, q: q, main: mg, L: Lg, outs: go, v: vel(q, idOf(mg.sz)) });
+        if (!mg.ok) res.warn.push('Труба до колектора: навіть найбільший діаметр перевищує швидкість.');
+      });
+      res.outs = outs; res.per = per;
+    } else {
+      var list = H.sections, byId = {}, load = {};
+      list.forEach(function (s) { byId[s.id] = s; });
+      var roomById = {}; res.rooms.forEach(function (x) { roomById[x.r.id] = x; });
+      function L_(s, seen) {
+        if (load[s.id] != null) return load[s.id];
+        seen = seen || {}; if (seen[s.id]) return 0; seen[s.id] = 1;
+        var w = 0;
+        (s.rads || []).forEach(function (rid) { var x = roomById[rid]; if (x) w += x.rad; });
+        kids(list, s.id).forEach(function (c) { w += L_(c, seen); });
+        return (load[s.id] = w);
+      }
+      var info = {};
+      list.forEach(function (s) {
+        var w = L_(s), ql = flowLs(w), p = pick(m, ql || 0.01, vmax, 0, RMAX, tm), Ls = num(s.length, 0);
+        info[s.id] = { w: w, ql: ql, sz: p.sz, v: vel(ql, idOf(p.sz)), r: rPerM(ql, idOf(p.sz), tm, m.eps), loss: rPerM(ql, idOf(p.sz), tm, m.eps) * Ls * 2 * 1.3 };
+        if (!p.ok) res.warn.push('Ділянка «' + s.name + '»: навіть найбільша труба перевищує швидкість.');
+        addPipe(bag, m, p.sz, 2 * Ls * 1.1);
+        fit(bag, m, 'elbow', p.sz, 2 * num(s.elbows, 2));
+      });
+      list.forEach(function (s) {
+        var i = info[s.id], out = 0;
+        (s.rads || []).forEach(function (rid) { var x = roomById[rid]; if (x && x.rad > 0) out += x.n; });
+        kids(list, s.id).forEach(function (c) {
+          out++;
+          if (info[c.id].sz[0] < i.sz[0]) { reducer(bag, m, i.sz, info[c.id].sz, 2); info[c.id].redIn = [i.sz, info[c.id].sz]; res.reducers.push({ at: 'Трійник після «' + s.name + '» → на «' + c.name + '» (подача і зворот)', c: [i.sz, info[c.id].sz] }); }
+        });
+        fit(bag, m, 'tee', i.sz, 2 * Math.max(0, out - 1));
+        var path = 0, x = s, g = 0;
+        while (x && g++ < 100) { path += info[x.id].loss; x = byId[x.parent]; }
+        if ((s.rads || []).length) maxNeed = Math.max(maxNeed, path);
+        (s.rads || []).forEach(function (rid) { res.radPath = res.radPath || {}; res.radPath[rid] = path; });
+      });
+      res.info = info;
+    }
+    // pump: path loss + thermostatic valve ≈ 10 kPa (boiler resistance — from its data sheet)
+    res.pumpKpa = maxNeed / 1000 + 10;
+    res.flowM3h = flowLs(totalRad) * 3.6;
+    res.boilerKw = (total - totalEl) * 1.1 / 1000;
+    if (radRooms.length) bag.add('Кульовий кран ' + m.sh + ' (подача/зворот)', 'Kulový ventil ' + m.cz + ' (přívod/zpátečka)', 'шт', 2, 'valve');
+    return res;
+  }
+
+  // ======================================================================
+  // BOILER (ČSN 06 0320)
+  // ======================================================================
+  function calcBoiler() {
+    var B = S.boiler, p = Math.max(1, num(B.people, 4));
+    var daily = p * 50, dailyLow = p * 40;              // l/den, 55 °C
+    var peak = (B.vana ? 80 : 0) + 25 * Math.max(0, p - (B.vana ? 1 : 0));  // l, 55 °C
+    var need = B.heat === 'night' ? daily : Math.max(peak, B.vana ? 80 : 50);
+    var size = BOILERS.find(function (x) { return x >= need; }) || BOILERS[BOILERS.length - 1];
+    var kwh = size * 1.163 * 45 / 1000;
+    return { daily: daily, dailyLow: dailyLow, peak: peak, need: need, size: size, kwh: kwh, kwNight: kwh / 8, kwFast: kwh / 1.5 };
+  }
+
+  // ======================================================================
+  // UI
+  // ======================================================================
+  function matSelect(name, cur, heating) {
+    return '<label class="f">Матеріал труб<select data-bind="' + name + '">' + Object.keys(MAT).filter(function (k) { return !(heating && MAT[k].coldOnly); }).map(function (k) {
+      return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + esc(MAT[k].ua) + '</option>';
+    }).join('') + '</select></label>';
+  }
+  function bindInput(label, path, val, attrs) {
+    return '<label class="f">' + esc(label) + '<input data-bind="' + path + '" value="' + esc(val) + '" inputmode="decimal" ' + (attrs || '') + '></label>';
+  }
+  function counter(path, n, label, sub) {
+    return '<div class="li"><span class="grow"><span class="t">' + esc(label) + '</span>' + (sub ? '<span class="s">' + esc(sub) + '</span>' : '') + '</span>' +
+      '<span class="qty"><button type="button" aria-label="Менше" data-act="cnt" data-path="' + path + '" data-v="-1">−</button><span>' + (n || 0) + '</span><button type="button" aria-label="Більше" data-act="cnt" data-path="' + path + '" data-v="1">+</button></span></div>';
+  }
+  function getPath(path) { return path.split('.').reduce(function (o, k) { return o == null ? o : o[k]; }, S); }
+  function setPath(path, v) {
+    var ks = path.split('.'), o = S;
+    for (var i = 0; i < ks.length - 1; i++) { if (o[ks[i]] == null) o[ks[i]] = {}; o = o[ks[i]]; }
+    o[ks[ks.length - 1]] = v;
+  }
+  function redTxt(m, pair) { return dShort(m, pair[0]) + '→' + dShort(m, pair[1]); }
+  // what reductions belong to a section (for cards and the plan list)
+  function secRedHtml(kind, i) {
+    var o = [];
+    if (kind === 'heat') {
+      if (i.redIn) o.push('Перехід ' + redTxt(MAT[S.heat.mat] || MAT.multi, i.redIn) + ' — на початку ділянки, у трійнику (подача і зворот)');
+    } else {
+      var M = waterMats();
+      if (i.redIn || i.redInH) o.push('Перехід на початку ділянки, у трійнику: ' + [i.redIn ? 'холодна ' + redTxt(M.cold, i.redIn) : '', i.redInH ? 'гаряча ' + redTxt(M.hot, i.redInH) : ''].filter(Boolean).join(', '));
+      var g = {};
+      (i.fxRed || []).forEach(function (x) { var k = x.c ? 'х ' + redTxt(M.cold, x.c) : 'г ' + redTxt(M.hot, x.h); g[k] = (g[k] || 0) + x.n; });
+      var ks = Object.keys(g);
+      if (ks.length) o.push('Біля приладів (перед водорозеткою): ' + ks.map(function (k) { return (k[0] === 'х' ? 'холодна ' : 'гаряча ') + k.slice(2) + ' ×' + g[k]; }).join(', '));
+    }
+    return o.map(function (x) { return '<span class="small" style="color:#9A3412;font-weight:700">⇣ ' + esc(x) + '</span>'; }).join('');
+  }
+  function chipD(m, sz, hot) { return '<span class="chip" style="' + (hot ? 'background:#FDEBDD;color:#9A3412' : 'background:#E6EEF8;color:#15467C') + '">' + esc(m.sh || m.cz) + ' ' + esc(dimName(m, sz)) + '</span>'; }
+
+  function bagHtml(bag) {
+    var l = bag.list();
+    if (!l.length) return '';
+    var groups = { pipe: 'Труби', fit: 'Фітинги й переходи', valve: 'Крани й вентилі', rad: 'Радіатори', other: 'Кріплення та ізоляція' };
+    var html = '<section class="section"><span class="label">Що купити (орієнтовно, із запасом 10 %)</span><div class="list">';
+    var last = '';
+    l.forEach(function (it) {
+      if (it.group !== last) { html += '<div class="li" style="background:#F7F8F5;min-height:0;padding:8px 16px"><b class="small">' + groups[it.group] + '</b></div>'; last = it.group; }
+      var q = it.unit === 'м' ? Math.ceil(it.qty) : Math.round(it.qty);
+      var mat = S.mode === 'sewer' || S.mode === 'floor' ? null : MAT[S.mode === 'heat' ? S.heat.mat : S.water.mat];
+      var bars = it.group === 'pipe' && mat && mat.bar ? ' <span class="muted small">(≈ ' + Math.ceil(q / mat.bar) + ' шт по ' + mat.bar + ' м)</span>' : '';
+      html += '<div class="li"><span class="grow"><span>' + esc(it.name) + '</span><span class="s">' + esc(it.name_cz) + '</span></span><b>' + q + ' ' + esc(it.unit) + '</b>' + bars + '</div>';
+    });
+    return html + '</div><button type="button" class="btn primary big block" data-act="toEstimate">' + icon('calc', 20) + 'Додати в кошторис (rozpočet)</button></section>';
+  }
+
+  function pressureCard(res) {
+    if (!res.need) return '';
+    var ok = res.need <= res.avail;
+    return '<section class="card" style="' + (ok ? 'border-color:#2F7D4F;background:#F2FAF5' : 'border-color:#F1C4BF;background:#FDF2F1') + '">' +
+      '<b>' + (ok ? '✓ Тиску вистачає' : '⚠ Тиску може не вистачити') + '</b>' +
+      '<span class="small">Найдальша точка (' + esc(res.worstFx || '') + ') потребує ≈ ' + r1(res.need / 100) + ' бар, на вводі ' + r1(res.avail / 100) + ' бар.' +
+      (ok ? '' : ' Візьміть трубу на розмір більшу на головній лінії або перевірте тиск на вводі.') + '</span>' +
+      '<span class="hint">Враховано: тертя в трубах +30 % на фітинги, підйом труби, мінімальний тиск приладу (ČSN 75 5455). Без втрат у лічильнику і фільтрі.</span></section>';
+  }
+
+  // ---------- water view ----------
+  function waterHtml() {
+    var W = S.water, M = waterMats();
+    var html = '<section class="card"><span class="label">Налаштування</span>' + matSelect('water.mat', W.mat) +
+      (MAT[W.mat].coldOnly ? '<span class="hint">Для гарячої води автоматично береться PPR PN20.</span>' : '') +
+      '<div class="grid2">' + bindInput('Тиск на вводі, бар', 'water.p', W.p) + bindInput('Макс. швидкість, м/с', 'water.vmax', W.vmax) + '</div>' +
+      '<span class="hint">Норма дозволяє до 2,0 м/с (ČSN EN 806-3). Поставте 1,5 — буде тихіше, але труби товстіші.</span></section>' +
+      VI.seg([['simple', 'Простий'], ['manifold', 'Колектор'], ['sections', 'Ділянки']], W.input, 'winput');
+    if (W.input === 'simple') {
+      var r = calcWaterSimple();
+      html += '<section class="section"><span class="label">1. Які прилади підключаємо</span><div class="list">' +
+        FX.map(function (f) { return counter('water.simple.fx.' + f.k, W.simple.fx[f.k], f.ua, f.qa + ' л/с' + (f.hot ? ' · хол + гар' : ' · лише холодна')); }).join('') + '</div></section>' +
+        '<section class="section"><span class="label">2. Довжини</span><div class="grid2">' + bindInput('Головна лінія, м', 'water.simple.main', W.simple.main) + bindInput('До кожного приладу, м', 'water.simple.branch', W.simple.branch) + '</div>' +
+        '<span class="hint">Головна — від крана/лічильника до останнього приладу. Середня довжина відводу від головної до приладу.</span></section>';
+      if (!r.mainC) return html + '<div class="empty">Додайте хоча б один прилад</div>';
+      html += '<section class="dark-card"><span class="muted">Одночасна витрата (розрахункова)</span>' +
+        '<div class="row-between"><span>Холодна</span><b class="big-num" style="font-size:22px">' + r2(r.qC) + ' л/с · ' + Math.round(r.qC * 60) + ' л/хв</b></div>' +
+        (r.mainH ? '<div class="row-between"><span>Гаряча</span><b class="big-num" style="font-size:22px">' + r2(r.qH) + ' л/с · ' + Math.round(r.qH * 60) + ' л/хв</b></div>' : '') +
+        '<div style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Головна труба</span><div class="chips" style="margin-top:6px">' + chipD(M.cold, r.mainC.sz) + (r.mainH ? chipD(M.hot, r.mainH.sz, true) : '') + '</div>' +
+        '<span class="small muted">Швидкість: хол ' + r2(r.vMainC) + ' м/с' + (r.mainH ? ', гар ' + r2(r.vMainH) + ' м/с' : '') + '</span></div></section>' +
+        '<section class="section"><span class="label">Відводи до приладів</span><div class="list">' + r.rows.map(function (x) {
+          return '<div class="li"><span class="grow"><span class="t">' + esc(x.name) + (x.n > 1 ? ' × ' + x.n : '') + '</span><span class="s">' + x.qa + ' л/с</span></span><span class="chips">' + chipD(M.cold, x.c) + (x.h ? chipD(M.hot, x.h, true) : '') + '</span></div>';
+        }).join('') + '</div><span class="hint">Перехід (редукція) ставиться там, де від головної труби відходить тонша — у трійнику або одразу за ним.</span></section>' +
+        pressureCard(r) + r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag);
+      return html;
+    }
+    if (W.input === 'manifold') {
+      var rm = calcWaterManifold(), lines = W.lines || [];
+      html += '<p class="hint" style="margin:0">Від лічильника одна труба йде до колектора (розподільника). Від колектора — окрема труба до кожного приладу, без трійників і з’єднань у стіні. Кожен прилад можна перекрити на колекторі.</p>' +
+        '<label class="check"><input type="checkbox" data-bind="water.mfPer"' + (W.mfPer ? ' checked' : '') + '> Окремий колектор на кожному поверсі</label>' +
+        (W.mfPer ? mfGroupsHtml('water', rm) : bindInput('Від лічильника до колектора, м', 'water.mfMain', num(W.mfMain, 5)));
+      if (!lines.length) html += '<div class="empty">Ліній ще немає.<br><br><button type="button" class="btn" data-act="mfExample">Показати приклад (ванна + кухня)</button></div>';
+      html += lines.map(function (l, i) {
+        var row = rm.rows.find(function (x) { return x.l === l; });
+        return '<div class="card" style="gap:8px"><div class="row-between" style="align-items:center"><b>Лінія ' + (i + 1) + '</b><button type="button" class="price-btn" data-act="mfDel" data-i="' + i + '" aria-label="Прибрати лінію">Прибрати</button></div>' +
+          (W.mfPer ? '<label class="f">Колектор на поверсі<select data-bind="water.lines.' + i + '.lv">' + levels().map(function (lv) { return '<option value="' + lv + '"' + (num(l.lv, 0) === lv ? ' selected' : '') + '>' + esc(levelShort(lv)) + '</option>'; }).join('') + '</select></label>' : '') +
+          '<div class="grid2"><label class="f">Прилад<select data-bind="water.lines.' + i + '.fx">' + FX.map(function (f) { return '<option value="' + f.k + '"' + (f.k === l.fx ? ' selected' : '') + '>' + esc(f.ua) + '</option>'; }).join('') + '</select></label>' +
+          bindInput('Довжина, м', 'water.lines.' + i + '.len', num(l.len, 5)) + '</div>' +
+          (row ? '<span class="chips">' + chipD(M.cold, row.c) + (row.h ? chipD(M.hot, row.h, true) : '') + '</span>' : '') + '</div>';
+      }).join('') +
+        '<button type="button" class="btn big block" data-act="mfAdd">' + icon('plus', 20) + 'Додати лінію до приладу</button>';
+      if (rm.mainC && !rm.per) {
+        html += '<section class="dark-card"><span class="muted">До колектора йде</span>' +
+          '<div class="row-between"><span>Холодна · ' + r2(rm.qC) + ' л/с</span><span class="chips">' + chipD(M.cold, rm.mainC.sz) + '</span></div>' +
+          (rm.mainH ? '<div class="row-between"><span>Гаряча · ' + r2(rm.qH) + ' л/с</span><span class="chips">' + chipD(M.hot, rm.mainH.sz, true) + '</span></div>' : '') +
+          '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Колектор холодної</span><b>' + rm.nC + ' виходів</b></div>' +
+          (rm.nH ? '<div class="row-between"><span class="muted">Колектор гарячої</span><b>' + rm.nH + ' виходів</b></div>' : '') + '</section>' +
+          '<p class="hint">Переходів у стінах немає: перехід лише на колекторі (на кожен вихід — перехідник під трубу) і, за потреби, біля водорозетки.</p>' +
+          modelCard('kolWater', 'kolektor', kolWaterChecks()) +
+          pressureCard(rm) + rm.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(rm.bag);
+      }
+      return html;
+    }
+    // sections
+    var rs = calcWaterSections();
+    html += '<p class="hint" style="margin:0">Розбийте трубу на ділянки: від лічильника до першого розгалуження, далі кожна гілка окремо. На кінці ділянки — прилади або наступні ділянки.</p>';
+    if (!W.sections.length) html += '<div class="empty">Ділянок ще немає.<br><br><button type="button" class="btn" data-act="wExample">Показати приклад (ванна + кухня)</button></div>';
+    html += W.sections.map(function (s) {
+      var i = rs.info[s.id], par = s.parent === '0' ? 'від лічильника' : 'від «' + ((W.sections.find(function (x) { return x.id === s.parent; }) || {}).name || '?') + '»';
+      var fxs = Object.keys(s.fx || {}).filter(function (k) { return num(s.fx[k], 0) > 0 && FXK[k]; }).map(function (k) { return FXK[k].ua + (s.fx[k] > 1 ? ' ×' + s.fx[k] : ''); });
+      return '<button type="button" class="card" style="text-align:left;cursor:pointer" data-act="wEdit" data-id="' + s.id + '"><div class="row-between"><b style="font-size:16px">' + esc(s.name) + '</b><span class="muted small">' + esc(par) + ' · ' + num(s.length, 0) + ' м</span></div>' +
+        (fxs.length ? '<span class="small">На кінці: ' + esc(fxs.join(', ')) + '</span>' : '') +
+        '<span class="chips">' + chipD(M.cold, i.c) + (i.h ? chipD(M.hot, i.h, true) : '') + '</span>' +
+        '<span class="small muted">' + r2(i.qC) + ' л/с · ' + r2(i.vC) + ' м/с' + (i.h ? ' · гар ' + r2(i.qH) + ' л/с' : '') + '</span>' + secRedHtml('water', i) + '</button>';
+    }).join('');
+    html += '<button type="button" class="btn big block" data-act="wAdd">' + icon('plus', 20) + 'Додати ділянку</button>';
+    if (rs.reducers.length) html += '<section class="section"><span class="label">Де ставити переходи (редукції)</span><div class="list">' + rs.reducers.map(function (x) {
+      return '<div class="li"><span class="grow"><span class="t">' + esc(x.at) + '</span><span class="s">' + (x.hot ? 'гаряча' : 'холодна') + '</span></span><b>' + esc(dShort(M.cold, x.c[0])) + ' → ' + esc(dShort(M.cold, x.c[1])) + '</b></div>';
+    }).join('') + '</div></section>';
+    if (W.sections.length) html += pressureCard(rs) + rs.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(rs.bag) +
+      '<button type="button" class="btn danger" data-act="wClear">Очистити ділянки</button>';
+    return html;
+  }
+
+  function sectionDlg(kind, s) {
+    var list = kind === 'water' ? S.water.sections : S.heat.sections;
+    var isNew = !s;
+    s = s || { id: uid(), name: 'Ділянка ' + (list.length + 1), parent: list.length ? list[list.length - 1].id : '0', length: 3, rise: 0, elbows: 2, fx: {}, rads: [] };
+    var bad = descendants(list, s.id).concat([s.id]);
+    var parents = [['0', kind === 'water' ? 'Лічильник / головний кран' : 'Котел']].concat(list.filter(function (x) { return bad.indexOf(x.id) < 0; }).map(function (x) { return [x.id, x.name]; }));
+    var loads = kind === 'water'
+      ? '<span class="label">Прилади на кінці ділянки</span><div class="list">' + FX.map(function (f) {
+        return '<label class="li"><span class="grow">' + esc(f.ua) + '</span><input type="number" min="0" step="1" name="fx_' + f.k + '" value="' + (num((s.fx || {})[f.k], 0) || '') + '" placeholder="0" style="width:80px;min-height:40px"></label>';
+      }).join('') + '</div>'
+      : '<span class="label">Радіатори на кінці ділянки</span>' + (S.heat.rooms.length ? '<div class="list">' + S.heat.rooms.map(function (r) {
+        return '<label class="li check"><input type="checkbox" name="rad" value="' + r.id + '"' + ((s.rads || []).indexOf(r.id) >= 0 ? ' checked' : '') + '> <span class="grow">' + esc(r.name) + '</span></label>';
+      }).join('') + '</div>' : '<p class="hint">Спершу додайте кімнати.</p>');
+    VI.openDlg('<form><h2>' + (isNew ? 'Нова ділянка' : 'Ділянка') + '</h2>' + fld('Назва', 'name', s.name, 'text', 'required') +
+      '<label class="f">Звідки йде<select name="parent">' + parents.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === s.parent ? ' selected' : '') + '>' + esc(p[1]) + '</option>'; }).join('') + '</select></label>' +
+      '<div class="grid2">' + fld('Довжина, м', 'length', s.length, 'number', 'step="0.1" inputmode="decimal"') + fld('Колін 90°', 'elbows', s.elbows, 'number', 'inputmode="numeric"') + '</div>' +
+      (kind === 'water' ? fld('Підйом труби вгору, м', 'rise', s.rise || 0, 'number', 'step="0.1" inputmode="decimal"') : '') +
+      loads + VI.dlgButtons('Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="secDel" data-kind="' + kind + '" data-id="' + s.id + '">Видалити</button>') + '</form>', function (fd) {
+      s.name = fd.get('name'); s.parent = fd.get('parent'); s.length = num(fd.get('length'), 0); s.elbows = num(fd.get('elbows'), 0);
+      if (kind === 'water') {
+        s.rise = num(fd.get('rise'), 0); s.fx = {};
+        FX.forEach(function (f) { var n = num(fd.get('fx_' + f.k), 0); if (n > 0) s.fx[f.k] = Math.round(n); });
+      } else s.rads = fd.getAll('rad');
+      if (isNew) list.push(s);
+      save(); draw();
+    });
+  }
+
+  // ---------- heating view ----------
+  // ---- hydraulic balancing: preset of thermostatic radiator valves ----
+  // kv at xp 2 K from manufacturer data sheets
+  var VALVES = {
+    ran: { ua: 'Danfoss RA-N 15', steps: ['1', '2', '3', '4', '5', '6', '7', 'N'], kv: [0.04, 0.09, 0.16, 0.25, 0.36, 0.43, 0.52, 0.73] },
+    vex: { ua: 'Heimeier V-exact II', steps: ['1', '2', '3', '4', '5', '6', '7', '8'], kv: [0.049, 0.090, 0.150, 0.265, 0.330, 0.470, 0.590, 0.670], cont: true }
+  };
+  var DP_VALVE = 10000;   // Pa на клапані найвіддаленішого радіатора
+  function presetFor(v, kvNeed) {
+    var k = v.kv;
+    if (kvNeed > k[k.length - 1]) return { s: v.steps[k.length - 1], short: true };
+    if (kvNeed <= k[0]) return { s: v.steps[0] };
+    for (var i = 1; i < k.length; i++) {
+      if (kvNeed <= k[i]) {
+        if (!v.cont) return { s: v.steps[i] };
+        var x = i + (kvNeed - k[i - 1]) / (k[i] - k[i - 1]);   // 1-based position between steps
+        return { s: String(Math.ceil(x * 2) / 2).replace('.', ',') };
+      }
+    }
+    return { s: v.steps[k.length - 1] };
+  }
+  function balanceRows(r) {
+    var rows = [];
+    if (r.branches && r.branches.length && r.branches[0].loss != null) r.branches.forEach(function (b) { rows.push({ id: b.id, name: b.name, ql: b.ql, loss: b.loss }); });
+    else if (r.radPath) r.rooms.forEach(function (x) { if (x.rad > 0 && r.radPath[x.r.id] != null) rows.push({ id: x.r.id, name: x.r.name, ql: flowLs(x.rad / x.n), loss: r.radPath[x.r.id] }); });
+    return rows;
+  }
+  function balanceHtml(r) {
+    var rows = balanceRows(r);
+    if (!rows.length) return '';
+    var H = S.heat, vk = H.valve || 'ran', v = VALVES[vk], max = 0;
+    rows.forEach(function (x) { max = Math.max(max, x.loss); });
+    var short = false;
+    var list = rows.map(function (x) {
+      var dp = max - x.loss + DP_VALVE, q = x.ql * 3.6, kvNeed = q / Math.sqrt(dp / 100000), ps = presetFor(v, kvNeed);
+      if (ps.short) short = true;
+      return '<div class="li"><span class="grow"><span class="t">' + esc(x.name) + '</span><span class="s">' + Math.round(x.ql * 3600) + ' л/год · клапан бере ' + r1(dp / 1000) + ' кПа · kv ' + r2(kvNeed) + '</span></span><b class="big-num" style="font-size:22px;min-width:44px;text-align:right">' + ps.s + '</b></div>';
+    }).join('');
+    return '<section class="section"><span class="label">Налаштування клапанів радіаторів (вирівнювання)</span>' +
+      '<label class="f">Термостатичний клапан<select data-bind="heat.valve">' + Object.keys(VALVES).map(function (k) { return '<option value="' + k + '"' + (k === vk ? ' selected' : '') + '>' + VALVES[k].ua + '</option>'; }).join('') + '</select></label>' +
+      '<div class="list">' + list + '</div>' +
+      (short ? '<div class="empty">Деяким радіаторам навіть повністю відкритого клапана замало — збільште трубу до них або поставте насос сильніше.</div>' : '') +
+      '<span class="hint">Цифра — на яку позицію крутити вставку клапана (ключем або кільцем). Найдальший радіатор отримує найбільше відкриття, ближчі — менше, щоб усі гріли рівно. Розраховано для перепаду ' + r1(DP_VALVE / 1000) + ' кПа на найдальшому клапані; насос має давати ≈ ' + r1(r.pumpKpa / 9.81) + ' м. Значення kv — з технічних листів виробника (xp 2 K).' + (v.cont ? ' V-exact II налаштовується плавно — можна ставити й половинки.' : '') + '</span></section>';
+  }
+  function heatHtml() {
+    var H = S.heat, m = MAT[H.mat] || MAT.multi, r = calcHeat();
+    var html = '<section class="card"><span class="label">Налаштування</span>' + matSelect('heat.mat', H.mat, true) +
+      '<div class="grid3">' + bindInput('Подача, °C', 'heat.tf', H.tf) + bindInput('Зворот, °C', 'heat.tr', H.tr) + bindInput('Швидк., м/с', 'heat.vmax', H.vmax) + '</div>' +
+      '<label class="f">Будинок<select data-bind="heat.build">' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === H.build ? ' selected' : '') + '>' + esc(b.ua) + ' (~' + b.w + ' Вт/м²)</option>'; }).join('') + '</select></label>' +
+      '<span class="hint">Конденсаційний котел / тепловий насос: 55/45 °C. Звичайний котел: 70/55 °C. Швидкість у трубах опалення 0,3–0,6 м/с і тертя до 150 Па/м — без шуму, насос невеликий.</span></section>';
+    html += '<section class="section"><div class="row-between"><span class="label">Кімнати</span><button type="button" class="btn sm" data-act="roomAdd">' + icon('plus', 16) + 'Кімната</button></div>' +
+      (r.rooms.length ? '<div class="list">' + r.rooms.map(function (x) {
+        return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left" data-act="roomEdit" data-id="' + x.r.id + '"><span class="grow"><span class="t">' + esc(x.r.name) + '</span><span class="s">' + num(x.r.area, 0) + ' м² · ' + num(x.r.t, 20) + ' °C · втрати ≈ ' + Math.round(x.q) + ' Вт' + (isDetail(x.r) ? ' · детально' : '') + '</span></span>' +
+          (x.mode === 'only' || (x.mode === 'both' && !x.rad) ? '<span style="text-align:right"><b>тепла підлога</b><br><span class="small muted">' + (x.mode === 'both' ? 'радіатор не потрібен' : 'див. вкладку') + '</span></span>' :
+          x.mode === 'both' ? '<span style="text-align:right"><b>підлога ' + Math.round(x.fl) + ' Вт</b><br><span class="small muted">+ ' + esc(x.ht ? x.ht.short : 'радіатор') + '</span></span>' :
+          '<span style="text-align:right"><b' + (x.ht && !x.ht.ok ? ' style="color:#B42318"' : '') + '>' + (x.ht ? (x.n > 1 ? x.n + ' × ' : '') + esc(x.ht.short) : '—') + '</b><br><span class="small muted">' + (x.ht && x.ht.give ? 'дає ' + Math.round(x.ht.give * x.n) + ' Вт' : '') + '</span></span>') + '</button>';
+      }).join('') + '</div>' : '<div class="empty">Додайте кімнати — площа й температура.<br><br><button type="button" class="btn" data-act="hExample">Показати приклад (квартира 3+1)</button></div>') +
+      '<span class="hint">Тип нагрівача вибирається в кімнаті: панельний (тип-висота×довжина), рушникосушка (висота×ширина), секційний, конвектор або електричний. Розміри — за таблицями Korado Radik і Koralux Linear Classic для 75/65/20 °C, перераховані на ваші ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C. Інший виробник — звірте з його таблицею.</span></section>';
+    if (!r.rooms.length) return html;
+    html += '<section class="dark-card"><div class="row-between"><span class="muted">Тепловтрати разом</span><b class="big-num" style="font-size:22px">' + r1(r.total / 1000) + ' кВт</b></div>' +
+      (r.totalFl > 0 ? '<div class="row-between"><span class="muted">Радіатори / тепла підлога</span><b>' + r1(r.totalRad / 1000) + ' / ' + r1(r.totalFl / 1000) + ' кВт</b></div>' : '') +
+      (r.totalEl > 0 ? '<div class="row-between"><span class="muted">Електричні обігрівачі (не від котла)</span><b>' + r1(r.totalEl / 1000) + ' кВт</b></div>' : '') +
+      '<div class="row-between"><span class="muted">Котел (із запасом 10 %)</span><b>' + r1(r.boilerKw) + ' кВт</b></div>' +
+      '<div class="row-between"><span class="muted">Витрата води</span><b>' + r2(r.flowM3h) + ' м³/год</b></div>' +
+      '<div class="row-between"><span class="muted">Насос: напір ≈</span><b>' + r1(r.pumpKpa / 9.81) + ' м (' + Math.round(r.pumpKpa) + ' кПа)</b></div>' +
+      '<span class="small muted">' + (r.totalRad > 0 ? 'Витрата й насос — для контуру радіаторів. ' : '') + 'До напору насоса додайте опір котла з його паспорта. Для котла з бойлером ГВП — потужність по бойлеру теж.</span></section>' +
+      (r.totalFl > 0 && r.totalRad > 0 ? '<section class="card" style="border-color:#BFD3EE;background:#F4F8FD"><b>Радіатори + тепла підлога в одній системі</b><span class="small">' +
+        (num(H.tf, 70) > num(S.floor.tf, 35) + 5 ? 'Радіатори — ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C, підлога — ' + num(S.floor.tf, 35) + '/' + num(S.floor.tr, 30) + ' °C. Потрібен змішувальний вузол (клапан + насос) і запобіжний термостат для підлоги. Склад — у вкладці «Тепла підлога».'
+          : 'Котел працює на низькій температурі (' + num(H.tf, 70) + ' °C) — підлогу можна підключити без змішування, але радіатори мають бути більші (програма вже порахувала їх на ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C).') +
+        '</span><button type="button" class="btn sm" data-act="mode" data-v="floor">До теплої підлоги</button></section>' : '') +
+      modelCard('kotel', 'kotel', checksKotel) +
+      (r.totalRad > 0 ? modelCard('pump', 'cerpadlo', checksPump(r.pumpKpa, r.flowM3h)) : '') +
+      (r.rooms.some(function (x) { return x.rad > 0; }) ? '<details class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Моделі радіаторів по кімнатах (пошук і перевірка)</summary>' +
+        r.rooms.filter(function (x) { return x.rad > 0; }).map(function (x) { return '<div class="section"><b>' + esc(x.r.name) + ' — треба ' + Math.round(x.rad / x.n) + ' Вт' + (x.n > 1 ? ' × ' + x.n : '') + '</b>' + modelCard('rad_' + x.r.id, 'radiator', checksRad(x)) + '</div>'; }).join('') + '</details>' : '') +
+      VI.seg([['simple', 'Простий'], ['manifold', 'Колектор'], ['sections', 'Ділянки']], H.input, 'hinput');
+    if (H.input === 'manifold') {
+      html += '<p class="hint" style="margin:0">Від котла пара труб іде до колектора, від колектора — окрема пара (подача + зворот) до кожного радіатора. Довжину вказуйте в один бік.</p>' +
+        '<label class="check"><input type="checkbox" data-bind="heat.mfPer"' + (H.mfPer ? ' checked' : '') + '> Окремий колектор на кожному поверсі</label>' +
+        (H.mfPer ? mfGroupsHtml('heat', r) : bindInput('Від котла до колектора, м', 'heat.mfMain', num(H.mfMain, 5))) +
+        '<section class="section"><span class="label">Лінії до радіаторів</span><div class="list">' + H.rooms.map(function (rm0, i) {
+          if (split(rm0).rad <= 0) return '';
+          var b = (r.branches || []).find(function (x) { return x.name === rm0.name; });
+          return '<div class="li" style="flex-wrap:wrap"><span class="grow"><span class="t">' + esc(rm0.name) + (num(rm0.rads, 1) > 1 ? ' · ' + rm0.rads + ' рад.' : '') + '</span>' + (b ? '<span class="s">' + Math.round(b.ql * 3600) + ' л/год на радіатор</span>' : '') + '</span>' +
+            '<input data-bind="heat.rooms.' + i + '.line" value="' + num(rm0.line, 6) + '" inputmode="decimal" aria-label="Довжина до радіатора, м" style="width:76px;min-height:40px"> <span class="small muted">м</span>' + (b ? chipD(m, b.sz, true) : '') + '</div>';
+        }).join('') + '</div></section>' +
+        (r.main && !r.per ? '<section class="dark-card"><div class="row-between"><span class="muted">Від котла до колектора</span><span class="chips">' + chipD(m, r.main.sz, true) + '</span></div>' +
+          '<div class="row-between"><span class="muted">Колектор</span><b>' + (r.outs || 0) + ' виходів (подача + зворот)</b></div>' +
+          '<span class="small muted">' + Math.round(r.qAll * 3600) + ' л/год · ' + r2(r.vMain) + ' м/с</span></section>' : '') +
+        '<p class="hint">Кімнати з теплою підлогою підключаються до свого колектора — див. вкладку «Тепла підлога».</p>' + modelCard('kolHeat', 'kolektor', kolHeatChecks());
+    } else if (H.input === 'simple') {
+      html += '<div class="grid2">' + bindInput('Головна лінія, м (в один бік)', 'heat.main', H.main) + bindInput('До радіатора, м', 'heat.branch', H.branch) + '</div>' +
+        '<section class="section"><span class="label">Труби (подача + зворот)</span><div class="list"><div class="li"><span class="grow"><span class="t">Головна</span><span class="s">' + Math.round(r.qAll * 3600) + ' л/год · ' + r2(r.vMain) + ' м/с</span></span>' + chipD(m, r.main.sz, true) + '</div>' +
+        r.branches.map(function (b) { return '<div class="li"><span class="grow"><span class="t">' + esc(b.name) + '</span><span class="s">' + Math.round(b.ql * 3600) + ' л/год</span></span>' + chipD(m, b.sz, true) + '</div>'; }).join('') + '</div>' +
+        '<span class="hint">Перехід (редукція) — у трійнику, де від головної відходить тонша труба до радіатора.</span></section>';
+    } else {
+      html += '<p class="hint" style="margin:0">Ділянки: від котла до розгалуження, далі гілки. На кінці ділянки — радіатори кімнат. Довжину вказуйте в один бік: програма рахує подачу і зворот.</p>';
+      if (!H.sections.length) html += '<div class="empty">Ділянок ще немає</div>';
+      html += H.sections.map(function (s) {
+        var i = r.info[s.id], par = s.parent === '0' ? 'від котла' : 'від «' + ((H.sections.find(function (x) { return x.id === s.parent; }) || {}).name || '?') + '»';
+        var rads = (s.rads || []).map(function (id) { var x = H.rooms.find(function (q) { return q.id === id; }); return x ? x.name : null; }).filter(Boolean);
+        return '<button type="button" class="card" style="text-align:left;cursor:pointer" data-act="hEdit" data-id="' + s.id + '"><div class="row-between"><b style="font-size:16px">' + esc(s.name) + '</b><span class="muted small">' + esc(par) + ' · ' + num(s.length, 0) + ' м</span></div>' +
+          (rads.length ? '<span class="small">Радіатори: ' + esc(rads.join(', ')) + '</span>' : '') +
+          '<span class="chips">' + chipD(m, i.sz, true) + '</span><span class="small muted">' + Math.round(i.w) + ' Вт · ' + Math.round(i.ql * 3600) + ' л/год · ' + r2(i.v) + ' м/с · ' + Math.round(i.r) + ' Па/м</span>' + secRedHtml('heat', i) + '</button>';
+      }).join('') + '<button type="button" class="btn big block" data-act="hAdd">' + icon('plus', 20) + 'Додати ділянку</button>';
+      if (r.reducers.length) html += '<section class="section"><span class="label">Де ставити переходи (редукції)</span><div class="list">' + r.reducers.map(function (x) {
+        return '<div class="li"><span class="grow t">' + esc(x.at) + '</span><b>' + esc(dShort(m, x.c[0])) + ' → ' + esc(dShort(m, x.c[1])) + '</b></div>';
+      }).join('') + '</div></section>';
+    }
+    html += balanceHtml(r);
+    html += r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag);
+    return html + '<p class="hint">Тепловтрати — орієнтовні (за типом будинку). Для проєкту чи дотації потрібен точний розрахунок за ČSN EN 12831. Тепла підлога тут не рахується.</p>';
+  }
+
+  var U_LISTS = '<datalist id="uWallL"><option value="1.4" label="стара цегла 45 см без утеплення (типово)"><option value="0.8" label="панель без утеплення (типово)"><option value="0.3" label="норма ČSN (вимога)"><option value="0.25" label="рекомендовано / утеплено 12–15 см"><option value="0.15" label="пасивний"></datalist>' +
+    '<datalist id="uWinL"><option value="2.7" label="старе дерев’яне подвійне (типово)"><option value="1.5" label="пластикове 2000-х"><option value="1.1" label="нове двошарове"><option value="0.8" label="тришарове"></datalist>' +
+    '<datalist id="uRoofL"><option value="1.0" label="без утеплення (типово)"><option value="0.24" label="норма ČSN"><option value="0.16" label="рекомендовано"></datalist>' +
+    '<datalist id="uFloorL"><option value="1.0" label="без утеплення (типово)"><option value="0.45" label="норма ČSN"><option value="0.3" label="рекомендовано"></datalist>';
+  function roomDlg(r) {
+    var isNew = !r;
+    r = r || { id: uid(), name: 'Кімната ' + (S.heat.rooms.length + 1), area: 15, h: 2.6, t: 20, rads: 1, build: '' };
+    VI.openDlg('<form><h2>' + (isNew ? 'Нова кімната' : esc(r.name)) + '</h2>' + fld('Назва', 'name', r.name, 'text', 'required') +
+      '<div class="grid3">' + fld('Площа, м²', 'area', r.area, 'number', 'step="0.1" inputmode="decimal"') + fld('Висота, м', 'h', r.h, 'number', 'step="0.05" inputmode="decimal"') + fld('Темп., °C', 't', r.t, 'number', 'inputmode="numeric"') + '</div>' +
+      '<span class="hint">Ванна — 24 °C, кімнати — 20 °C, коридор — 15–18 °C.</span>' +
+      '<div class="grid2"><label class="f">Поверх<select name="level">' + levels().map(function (l) { return '<option value="' + l + '"' + (rLevel(r) === l ? ' selected' : '') + '>' + esc(levelShort(l)) + '</option>'; }).join('') + '</select></label>' +
+      fld('Від котла / колектора, м', 'dist', r.dist == null ? '' : r.dist, 'number', 'step="0.5" inputmode="decimal" placeholder="авто"') + '</div>' +
+      '<style>.rt-o{display:none}' + RTYPES.map(function (x) { return 'form:has(select[name=rt] option[value=' + x[0] + ']:checked) .rt-' + x[0]; }).join(',') + '{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rt-o .f{margin:0}</style>' +
+      '<div class="grid2"><label class="f">Тип нагрівача<select name="rt">' + RTYPES.map(function (x) { return '<option value="' + x[0] + '"' + (rtype(r) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
+      fld('Скільки штук у кімнаті', 'rads', r.rads, 'number', 'min="1" inputmode="numeric"') + '</div>' +
+      '<div class="rt-o rt-panel">' +
+      '<label class="f">Висота, мм<select name="ph">' + [300, 400, 500, 600, 700, 900].map(function (v) { return '<option' + (num(r.ph, 600) === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Тип<select name="ptype">' + [['auto', 'авто'], ['10', '10'], ['11', '11'], ['20', '20'], ['21', '21'], ['22', '22'], ['33', '33']].map(function (v) { return '<option value="' + v[0] + '"' + ((r.ptype || 'auto') === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
+      fld('Макс. довжина, мм', 'pmax', r.pmax || 1600, 'number', 'inputmode="numeric" step="100"') +
+      '<label class="f">Підключення<select name="conn"><option value="vk"' + (r.conn !== 'k' ? ' selected' : '') + '>VK — знизу</option><option value="k"' + (r.conn === 'k' ? ' selected' : '') + '>K — збоку</option></select></label></div>' +
+      '<div class="rt-o rt-ladder">' +
+      '<label class="f">Ширина, мм<select name="lw">' + [[0, 'авто'], [450, '450'], [500, '500'], [600, '600'], [750, '750']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.lw, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">ТЕН (влітку — від розетки)<select name="ten">' + [[0, 'без ТЕНа'], [300, '300 Вт'], [400, '400 Вт'], [600, '600 Вт'], [800, '800 Вт']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.ten, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="rt-o rt-sect" style="grid-template-columns:1fr">' + fld('Потужність 1 секції при 75/65/20, Вт', 'sw', r.sw || 128, 'number', 'inputmode="numeric"') + '</div>' +
+      '<div class="rt-o rt-conv" style="grid-template-columns:1fr">' + fld('Конвектор: Вт на 1 м при 75/65/20 (з каталогу)', 'cw', r.cw || '', 'number', 'inputmode="numeric" placeholder="напр. 650"') + '</div>' +
+      '<span class="rt-o rt-el hint" style="grid-template-columns:1fr">Електричний обігрівач не підключається до котла — його потужність не входить у котел і труби.</span>' +
+      '<details class="card" style="padding:12px"' + (Object.keys(roomFx(r)).length ? ' open' : '') + '><summary style="font-weight:800;cursor:pointer">Сантехніка в кімнаті (для води й каналізації)</summary><div class="list">' +
+      FX.map(function (f) { return '<label class="li"><span class="grow">' + esc(f.ua) + '</span><input type="number" min="0" step="1" name="rfx_' + f.k + '" value="' + (num((r.fx || {})[f.k], 0) || '') + '" placeholder="0" style="width:76px;min-height:40px"></label>'; }).join('') + '</div></details>' +
+      '<label class="f">Тепла підлога в кімнаті<select name="floor">' + [['none', 'Ні — лише нагрівач'], ['only', 'Лише тепла підлога'], ['both', 'Тепла підлога + нагрівач догріває']].map(function (o) { return '<option value="' + o[0] + '"' + (fmode(r) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Тип стін / вікон<select name="build"><option value="">Як увесь будинок</option>' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === r.build ? ' selected' : '') + '>' + esc(b.ua) + '</option>'; }).join('') + '</select></label>' +
+      '<details' + (isDetail(r) ? ' open' : '') + ' class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Детально: стіни, вікна, U (точніше)</summary>' +
+      '<p class="hint">Якщо заповнити — програма рахує за ČSN EN 12831 (спрощено), а не за типом будинку. Площі — лише ті, що межують з вулицею, землею чи неопалюваним.</p>' +
+      U_LISTS +
+      '<div class="grid2">' + fld('Зовн. стіни, м² (без вікон)', 'aWall', r.aWall || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U стін, Вт/м²K', 'uWall', r.uWall || 0.3, 'number', 'step="0.01" inputmode="decimal" list="uWallL"') + '</div>' +
+      '<div class="grid2">' + fld('Вікна й двері, м²', 'aWin', r.aWin || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U вікон', 'uWin', r.uWin || 1.2, 'number', 'step="0.01" inputmode="decimal" list="uWinL"') + '</div>' +
+      '<div class="grid3">' + fld('Стеля / дах, м²', 'aRoof', r.aRoof || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U стелі', 'uRoof', r.uRoof || 0.24, 'number', 'step="0.01" inputmode="decimal" list="uRoofL"') +
+      '<label class="f">Над нею<select name="bRoof"><option value="1"' + (num(r.bRoof, 1) === 1 ? ' selected' : '') + '>вулиця</option><option value="0.5"' + (num(r.bRoof, 1) === 0.5 ? ' selected' : '') + '>неопал. горище</option></select></label></div>' +
+      '<div class="grid3">' + fld('Підлога, м²', 'aFloor', r.aFloor || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U підлоги', 'uFloor', r.uFloor || 0.45, 'number', 'step="0.01" inputmode="decimal" list="uFloorL"') +
+      '<label class="f">Під нею<select name="bFloor"><option value="0.5"' + (num(r.bFloor, 0.5) === 0.5 ? ' selected' : '') + '>земля / підвал</option><option value="1"' + (num(r.bFloor, 0.5) === 1 ? ' selected' : '') + '>вулиця (проїзд)</option></select></label></div>' +
+      fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
+      '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0. Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>' +
+      VI.dlgButtons('Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="roomDel" data-id="' + r.id + '">Видалити</button>') + '</form>', function (fd) {
+      r.name = fd.get('name'); r.area = num(fd.get('area'), 0); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1))); r.build = fd.get('build');
+      r.rt = fd.get('rt'); r.ph = num(fd.get('ph'), 600); r.ptype = fd.get('ptype'); r.pmax = num(fd.get('pmax'), 1600); r.conn = fd.get('conn');
+      r.lw = num(fd.get('lw'), 0); r.ten = num(fd.get('ten'), 0); r.sw = num(fd.get('sw'), 128); r.cw = num(fd.get('cw'), 0);
+      r.floor = fd.get('floor') === 'none' ? false : fd.get('floor');
+      r.level = num(fd.get('level'), 0);
+      r.dist = String(fd.get('dist')).trim() === '' ? null : num(fd.get('dist'), 3);
+      r.fx = {}; FX.forEach(function (f) { var n = num(fd.get('rfx_' + f.k), 0); if (n > 0) r.fx[f.k] = Math.round(n); });
+      VAR_RES = null;
+      ['aWall', 'uWall', 'aWin', 'uWin', 'aRoof', 'uRoof', 'bRoof', 'aFloor', 'uFloor', 'bFloor', 'n'].forEach(function (k) { r[k] = num(fd.get(k), 0); });
+      if (isNew) S.heat.rooms.push(r);
+      save(); draw();
+    });
+  }
+
+  // ---------- boiler view ----------
+  function boilerHtml() {
+    var B = S.boiler, r = calcBoiler();
+    return '<section class="card"><span class="label">Хто живе</span>' + bindInput('Людей', 'boiler.people', B.people, 'type="number" min="1"') +
+      '<label class="check"><input type="checkbox" data-bind="boiler.vana"' + (B.vana ? ' checked' : '') + '> Є ванна (наповнення ≈ 80 л гарячої)</label>' +
+      '<label class="f">Як гріється<select data-bind="boiler.heat"><option value="night"' + (B.heat === 'night' ? ' selected' : '') + '>Електробойлер, нічний тариф (гріє 8 год)</option><option value="kotel"' + (B.heat === 'kotel' ? ' selected' : '') + '>Від котла / постійно (догріває швидко)</option></select></label></section>' +
+      '<section class="dark-card"><span class="muted">Рекомендований об’єм</span><span style="font-weight:800;font-size:40px">' + r.size + ' л</span>' +
+      '<div class="row-between"><span class="muted">Гарячої води (55 °C) на добу</span><b>' + r.dailyLow + '–' + r.daily + ' л</b></div>' +
+      '<div class="row-between"><span class="muted">Пікове споживання (вечір)</span><b>' + r.peak + ' л</b></div>' +
+      '<div class="row-between"><span class="muted">Енергія на нагрів бойлера</span><b>' + r1(r.kwh) + ' кВт·год</b></div>' +
+      (B.heat === 'night' ? '<div class="row-between"><span class="muted">Потужність ТЕНа для 8 год</span><b>≥ ' + r1(r.kwNight) + ' кВт</b></div>'
+        : '<div class="row-between"><span class="muted">Догрів за 1,5 год потребує</span><b>≈ ' + r1(r.kwFast) + ' кВт від котла</b></div>') + '</section>' +
+      '<p class="hint">' + (B.heat === 'night' ? 'Нічний тариф: бойлер має вмістити всю добову потребу, бо вдень не догріває.' : 'З котлом бойлер догріває швидко, тому вистачає об’єму на вечірній пік.') +
+      ' Норми: ČSN 06 0320 — 40–50 л/особу на добу в РД; душ ≈ 25 л, ванна ≈ 80 л води 55 °C.</p>' +
+      modelCard('bojler', 'bojler', checksBojler) +
+      '<button type="button" class="btn primary big block" data-act="boilerEst">' + icon('calc', 20) + 'Додати бойлер у кошторис</button>';
+  }
+
+  // ---------- examples ----------
+  function waterExample() {
+    var a = uid(), b = uid(), c = uid();
+    S.water.sections = [
+      { id: a, name: 'Від лічильника до ванної', parent: '0', length: 6, rise: 0, elbows: 3, fx: {} },
+      { id: b, name: 'Ванна кімната', parent: a, length: 4, rise: 0, elbows: 2, fx: { umyv: 1, wc: 1, vana: 1, pracka: 1 } },
+      { id: c, name: 'Кухня', parent: a, length: 5, rise: 0, elbows: 3, fx: { drez: 1, mycka: 1 } }
+    ];
+  }
+  function heatExample() {
+    var ids = [uid(), uid(), uid(), uid(), uid()];
+    S.heat.rooms = [
+      { id: ids[0], name: 'Вітальня', area: 22, h: 2.6, t: 20, rads: 2 },
+      { id: ids[1], name: 'Спальня', area: 14, h: 2.6, t: 20, rads: 1 },
+      { id: ids[2], name: 'Дитяча', area: 12, h: 2.6, t: 20, rads: 1 },
+      { id: ids[3], name: 'Кухня', area: 9, h: 2.6, t: 20, rads: 1 },
+      { id: ids[4], name: 'Ванна', area: 5, h: 2.6, t: 24, rads: 1 }
+    ];
+    var a = uid(), b = uid(), c = uid();
+    S.heat.sections = [
+      { id: a, name: 'Від котла до коридору', parent: '0', length: 4, elbows: 2, rads: [] },
+      { id: b, name: 'Ліва гілка', parent: a, length: 8, elbows: 3, rads: [ids[0], ids[3]] },
+      { id: c, name: 'Права гілка', parent: a, length: 10, elbows: 4, rads: [ids[1], ids[2], ids[4]] }
+    ];
+  }
+
+  // ---------- add to estimate ----------
+  function bagFor(mode) {
+    var keep = S.mode; S.mode = mode;
+    try { return currentBag(); } finally { S.mode = keep; }
+  }
+  function hasData(mode) {
+    if (mode === 'water') return S.water.input === 'manifold' ? (S.water.lines || []).length > 0 : S.water.input === 'sections' ? S.water.sections.length > 0 : Object.keys(S.water.simple.fx).some(function (k) { return S.water.simple.fx[k] > 0; });
+    if (mode === 'sewer') return Object.keys(S.sewer.fx).some(function (k) { return S.sewer.fx[k] > 0; });
+    if (mode === 'heat') return S.heat.rooms.some(function (r) { return split(r).rad > 0; }) || !!model('kotel');
+    if (mode === 'floor') return S.heat.rooms.some(function (r) { return fmode(r) !== 'none'; });
+    if (mode === 'boiler') return !!model('bojler');
+    return false;
+  }
+  var PARTS = [['water', 'Вода'], ['sewer', 'Каналізація'], ['heat', 'Опалення (радіатори, котел)'], ['floor', 'Тепла підлога'], ['boiler', 'Бойлер']];
+  function wholeDlg(jobId) {
+    VI.openDlg('<form><h2>Весь об’єкт у кошторис</h2><p class="hint" style="margin:0">Позначте, що додати. Однакові позиції з різних розділів складаються разом.</p>' +
+      PARTS.map(function (p) { return '<label class="check"><input type="checkbox" name="part" value="' + p[0] + '"' + (hasData(p[0]) ? ' checked' : '') + '> ' + p[1] + '</label>'; }).join('') +
+      VI.dlgButtons('Далі') + '</form>', function (fd) {
+      var parts = fd.getAll('part');
+      if (!parts.length) throw new Error('Нічого не вибрано');
+      var all = new Bag();
+      parts.forEach(function (m) { bagFor(m).list().forEach(function (it) { all.add(it.name, it.name_cz, it.unit, it.qty, it.group); }); });
+      return toEstimate(jobId, all).then(function () { return 'keep'; });
+    });
+  }
+  function currentBag() {
+    if (S.mode === 'plan') {
+      var all = new Bag();
+      ['water', 'sewer', 'heat', 'floor', 'boiler'].forEach(function (m) { if (hasData(m)) bagFor(m).list().forEach(function (it) { all.add(it.name, it.name_cz, it.unit, it.qty, it.group); }); });
+      return all;
+    }
+    if (S.mode === 'water') return (S.water.input === 'simple' ? calcWaterSimple() : S.water.input === 'manifold' ? calcWaterManifold() : calcWaterSections()).bag;
+    if (S.mode === 'heat') {
+      var hb = calcHeat().bag, kt = model('kotel'), pm = model('pump');
+      if (kt) hb.add('Котел ' + kt.name, 'Kotel ' + kt.name, 'шт', 1, 'rad');
+      if (pm) hb.add('Насос ' + pm.name, 'Oběhové čerpadlo ' + pm.name, 'шт', 1, 'valve');
+      return hb;
+    }
+    if (S.mode === 'sewer') return calcSewer().bag;
+    if (S.mode === 'floor') { var fb = calcFloor().bag, pf = model('pumpFloor'); if (pf) fb.add('Насос / змішувальний вузол ' + pf.name, 'Čerpadlo / směšovací skupina ' + pf.name, 'шт', 1, 'valve'); return fb; }
+    var r = calcBoiler(), bag = new Bag();
+    var bm = model('bojler');
+    bag.add(bm ? 'Бойлер ' + bm.name : 'Бойлер ' + r.size + ' л', bm ? 'Ohřívač vody ' + bm.name : 'Ohřívač vody (bojler) ' + r.size + ' l', 'шт', 1, 'rad');
+    bag.add('Запобіжний клапан для бойлера', 'Pojistný ventil k bojleru', 'шт', 1, 'valve');
+    bag.add('Розширювальний бак для ГВП', 'Expanzní nádoba pro TV', 'шт', 1, 'other');
+    return bag;
+  }
+  function toEstimate(jobId, bagIn) {
+    var bag = bagIn || currentBag(), items = bag && bag.list();
+    if (!items || !items.length) throw new Error('Немає що додавати');
+    function go(id) {
+      return Promise.all([VI.api('GET', 'jobs/' + id), VI.api('GET', 'catalog'), VI.api('GET', 'stock')]).then(function (r) {
+        var job = r[0], cat = r[1], stock = r[2], list = job.items.slice();
+        items.forEach(function (it) {
+          var q = it.unit === 'м' ? Math.ceil(it.qty) : Math.round(it.qty);
+          var st = stock.find(function (s) { return s.name === it.name || (s.name_cz && s.name_cz === it.name_cz); });
+          var c = fuzzyFind(cat.filter(function (s) { return s.kind === 'mat' && s.price; }), it) || cat.find(function (s) { return s.kind === 'mat' && (s.name === it.name || (s.name_cz && s.name_cz === it.name_cz)); });
+          var ex = list.find(function (x) { return x.kind === 'mat' && x.name === it.name; });
+          if (ex) ex.qty += q;
+          else list.push({ kind: 'mat', name: it.name, name_cz: it.name_cz, unit: it.unit, qty: q, price: (st && st.price) || (c && c.price) || 0, stock_id: st ? st.id : null });
+        });
+        return VI.api('PATCH', 'jobs/' + id, { items: list });
+      }).then(function () { VI.toast('Додано в кошторис. Впишіть ціни, де «0 Kč».'); location.hash = '#/job/' + id + '/estimate'; });
+    }
+    if (jobId) return go(jobId);
+    pendingBag = bag;
+    return Promise.all([VI.api('GET', 'jobs?status=new'), VI.api('GET', 'jobs?status=planned')]).then(function (r) {
+      var jobs = r[0].concat(r[1]);
+      VI.openDlg('<form><h2>У кошторис якої заявки?</h2>' + (jobs.length ? '<div class="pick">' + jobs.map(function (j) {
+        return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left" data-act="toJob" data-id="' + j.id + '"><span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s">' + esc([j.title, j.address].filter(Boolean).join(' · ')) + '</span></span></button>';
+      }).join('') + '</div>' : '<p class="muted">Немає відкритих заявок.</p>') +
+        '<div class="btns"><button type="button" class="btn" data-close>Скасувати</button><a class="btn primary" href="#/job/new?then=estimate">Нова заявка</a></div></form>');
+    });
+  }
+
+  // ======================================================================
+  // SEWER — ČSN EN 12056-2 (systém I) + ČSN 75 6760
+  // Qww = K·√ΣDU; якщо Qww < DUmax → DUmax.
+  // ======================================================================
+  var DU = [
+    { k: 'umyvatko', ua: 'Маленький умивальник', du: 0.3, dn: 40 },
+    { k: 'umyv', ua: 'Умивальник', du: 0.5, dn: 40 },
+    { k: 'bidet', ua: 'Біде', du: 0.5, dn: 40 },
+    { k: 'pisoar', ua: 'Пісуар', du: 0.5, dn: 50 },
+    { k: 'sprcha', ua: 'Душ (піддон без пробки / трап)', du: 0.6, dn: 50 },
+    { k: 'sprchaz', ua: 'Душовий піддон з пробкою', du: 0.8, dn: 50 },
+    { k: 'vana', ua: 'Ванна', du: 0.8, dn: 50 },
+    { k: 'drez', ua: 'Кухонна мийка', du: 0.8, dn: 50 },
+    { k: 'mycka', ua: 'Посудомийка', du: 0.8, dn: 50 },
+    { k: 'pracka', ua: 'Пральна машина (до 6 кг)', du: 0.8, dn: 50 },
+    { k: 'vpust50', ua: 'Трап у підлозі DN 50', du: 0.8, dn: 50 },
+    { k: 'vpust70', ua: 'Трап у підлозі DN 70', du: 1.5, dn: 70 },
+    { k: 'vylevka', ua: 'Технічна мийка (výlevka)', du: 1.5, dn: 70 },
+    { k: 'wc45', ua: 'Унітаз, бачок до 4,5 л', du: 1.8, dn: 100, wc: true },
+    { k: 'wc75', ua: 'Унітаз, бачок до 7,5 л', du: 2.0, dn: 100, wc: true },
+    { k: 'wc9', ua: 'Унітаз, бачок 9 л', du: 2.5, dn: 100, wc: true }
+  ];
+  var DUK = {}; DU.forEach(function (d) { DUK[d.k] = d; });
+  var K_LIST = [[0.5, 'Квартира, будинок, офіс (0,5)'], [0.7, 'Готель, школа, ресторан (0,7)'], [1.0, 'Громадські туалети (1,0)']];
+  // нев'язані (без вентиляції) підключення: Qmax, макс. довжина, мін. ухил
+  var CONN = [{ dn: 40, q: 0.5, len: 4, slope: 3 }, { dn: 50, q: 0.8, len: 6, slope: 3 }, { dn: 70, q: 1.5, len: 6, slope: 2 }, { dn: 100, q: 2.5, len: 6, slope: 2 }];
+  // збірне (svodné) при заповненні 70 %: Qmax [л/с] за ухилом
+  var SVOD = { 1: [1.7, 2.5, 4.2, 6.8, 12.8, 23.7], 1.5: [2.0, 3.0, 5.1, 8.3, 15.7, 29.1], 2: [2.4, 3.5, 5.9, 9.6, 18.2, 33.6], 2.5: [2.6, 3.9, 6.7, 10.8, 20.3, 37.6], 3: [2.9, 4.3, 7.3, 11.8, 22.3, 41.2], 3.5: [3.1, 4.7, 7.9, 12.8, 24.1, 44.5], 4: [3.3, 5.0, 8.4, 13.7, 25.8, 47.6], 4.5: [3.5, 5.3, 8.9, 14.5, 27.3, 50.5], 5: [3.7, 5.6, 9.4, 15.3, 28.8, 53.3] };
+  var SVOD_DN = [70, 90, 100, 125, 150, 200];
+  var RAIN_OUT = [[70, 2.0], [100, 3.0], [125, 6.0], [150, 9.0]];
+  function htName(dn) { return { 40: 'HT 40', 50: 'HT 50', 70: 'HT 75', 90: 'HT 90', 100: 'HT 110', 125: 'KG 125', 150: 'KG 160', 200: 'KG 200' }[dn] || 'DN ' + dn; }
+  function kgName(dn) { return { 100: 'KG 110', 125: 'KG 125', 150: 'KG 160', 200: 'KG 200', 70: 'KG 110', 90: 'KG 110' }[dn] || 'KG DN ' + dn; }
+
+  function calcSewer() {
+    var W = S.sewer, K = num(W.k, 0.5), bag = new Bag(), res = { rows: [], warn: [], bag: bag };
+    var sum = 0, max = 0, n = 0, hasWc = false, minSvod = 0;
+    DU.forEach(function (d) {
+      var c = num(W.fx[d.k], 0);
+      if (!(c > 0)) return;
+      sum += d.du * c; max = Math.max(max, d.du); n += c;
+      if (d.wc) hasWc = true;
+      if (d.wc) minSvod = Math.max(minSvod, 100);
+      if (d.k === 'vana' || d.k === 'drez' || d.k === 'pisoar') minSvod = Math.max(minSvod, 70);
+      res.rows.push({ d: d, n: c });
+    });
+    res.sum = sum; res.max = max;
+    if (!n) return res;
+    var q = K * Math.sqrt(sum);
+    res.qRaw = q; res.q = Math.max(q, max);
+    // stoupačka (odpadní potrubí): не менша за найбільше підключення; з унітазом — DN 100
+    var biggest = res.rows.reduce(function (m, r) { return Math.max(m, r.d.dn); }, 0);
+    res.stack = Math.max(biggest, hasWc ? 100 : 70);
+    // svodné
+    var slope = SVOD[num(W.slope, 2)] ? num(W.slope, 2) : 2;
+    var qr = num(W.roof, 0) * 0.03;          // дощ із даху (окремо, якщо роздільна)
+    res.qr = qr;
+    var qTot = res.q;                          // splašky — окремо від дощу (oddílná)
+    var idx = SVOD_DN.findIndex(function (dn, i) { return SVOD[slope][i] >= qTot && dn >= Math.max(minSvod, 100); });
+    res.svod = idx >= 0 ? SVOD_DN[idx] : SVOD_DN[SVOD_DN.length - 1];
+    res.svodQ = idx >= 0 ? SVOD[slope][idx] : null;
+    res.slope = slope;
+    if (idx < 0) res.warn.push('Збірна труба: потрібен більший ухил або фахівець.');
+    if (qr > 0) { var rp = RAIN_OUT.find(function (x) { return x[1] >= qr; }); res.rainDn = rp ? rp[0] : null; }
+    // matеріали
+    var conn = num(W.conn, 1.5), stack = num(W.stack, 3), main = num(W.main, 8);
+    res.rows.forEach(function (r) {
+      var c = CONN.find(function (x) { return x.dn >= r.d.dn && x.q >= r.d.du; }) || CONN[CONN.length - 1];
+      r.conn = c;
+      bag.add('Труба ' + htName(c.dn) + ' (каналізація)', 'Trubka ' + htName(c.dn), 'м', r.n * conn * 1.1, 'pipe');
+      bag.add('Коліно ' + htName(c.dn) + ' 87°', 'Koleno ' + htName(c.dn) + ' 87°', 'шт', r.n, 'fit');
+      bag.add('Коліно ' + htName(c.dn) + ' 45°', 'Koleno ' + htName(c.dn) + ' 45°', 'шт', r.n, 'fit');
+      var into = res.stack;
+      bag.add('Відгалуження (odbočka) ' + htName(into) + '/' + htName(c.dn).replace(/^(HT|KG) /, '') + ' 45°', 'Odbočka ' + htName(into) + '/' + htName(c.dn).replace(/^(HT|KG) /, '') + ' 45°', 'шт', r.n, 'fit');
+    });
+    bag.add('Труба ' + htName(res.stack) + ' (стояк)', 'Trubka ' + htName(res.stack) + ' (odpadní potrubí)', 'м', stack * 1.1, 'pipe');
+    bag.add('Ревізія (čisticí tvarovka) ' + htName(res.stack), 'Čisticí tvarovka ' + htName(res.stack), 'шт', 1, 'fit');
+    bag.add(W.roofVent ? 'Вихід вентиляції на дах' : 'Аератор (přivzdušňovací ventil) ' + htName(res.stack), W.roofVent ? 'Větrací hlavice / prostup střechou' : 'Přivzdušňovací ventil ' + htName(res.stack), 'шт', 1, 'valve');
+    bag.add('Труба ' + kgName(res.svod) + ' (у землі / під підлогою)', 'Trubka ' + kgName(res.svod) + ' (svodné)', 'м', main * 1.1, 'pipe');
+    bag.add('Коліно ' + kgName(res.svod) + ' 45°', 'Koleno ' + kgName(res.svod) + ' 45°', 'шт', 2, 'fit');
+    bag.add('Перехід HT→KG ' + htName(res.stack).replace('HT ', '') , 'Přechod HT/KG ' + htName(res.stack).replace('HT ', ''), 'шт', 1, 'fit');
+    return res;
+  }
+
+  function sewerHtml() {
+    var W = S.sewer, r = calcSewer();
+    var html = '<section class="card"><span class="label">Налаштування</span><label class="f">Тип будинку<select data-bind="sewer.k">' + K_LIST.map(function (k) { return '<option value="' + k[0] + '"' + (num(W.k, 0.5) === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label></section>' +
+      '<section class="section"><span class="label">1. Що зливає воду</span><div class="list">' + DU.map(function (d) { return counter('sewer.fx.' + d.k, W.fx[d.k], d.ua, d.du + ' л/с · підключення від DN ' + d.dn); }).join('') + '</div></section>' +
+      '<section class="section"><span class="label">2. Довжини</span><div class="grid3">' + bindInput('До приладу, м', 'sewer.conn', W.conn) + bindInput('Стояк, м', 'sewer.stack', W.stack) + bindInput('Збірна, м', 'sewer.main', W.main) + '</div>' +
+      '<label class="f">Ухил збірної труби<select data-bind="sewer.slope">' + Object.keys(SVOD).map(function (k) { return '<option value="' + k + '"' + (String(num(W.slope, 2)) === k ? ' selected' : '') + '>' + String(k).replace('.', ',') + ' % (' + Math.round(num(k, 0) * 10) + ' мм на 1 м)</option>'; }).join('') + '</select></label>' +
+      '<label class="check"><input type="checkbox" data-bind="sewer.roofVent"' + (W.roofVent ? ' checked' : '') + '> Стояк виходить на дах (вентиляція). Якщо ні — ставимо аератор.</label>' +
+      bindInput('Площа даху для дощової води, м² (0 — не рахувати)', 'sewer.roof', W.roof) + '</section>';
+    if (!r.rows.length) return html + '<div class="empty">Додайте хоча б один прилад</div>';
+    html += '<section class="dark-card"><span class="muted">Розрахунковий стік (Qww = K·√ΣDU)</span><span style="font-weight:800;font-size:32px">' + r2(r.q) + ' л/с</span>' +
+      '<span class="small muted">ΣDU = ' + r2(r.sum) + ' · K = ' + num(W.k, 0.5) + (r.qRaw < r.max ? ' · менше за найбільший прилад, тому беремо ' + r.max + ' л/с' : '') + '</span>' +
+      '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Стояк</span><b>' + htName(r.stack) + '</b></div>' +
+      '<div class="row-between"><span class="muted">Збірна (ухил ' + String(r.slope).replace('.', ',') + ' %)</span><b>' + kgName(r.svod) + (r.svodQ ? ' · до ' + r.svodQ + ' л/с' : '') + '</b></div>' +
+      '<div class="row-between"><span class="muted">Підключення будинку до вулиці</span><b>не менше KG 160 (DN 150)</b></div>' +
+      (r.qr ? '<div class="row-between"><span class="muted">Дощ з даху ' + r2(r.qr) + ' л/с</span><b>' + (r.rainDn ? 'ринва DN ' + r.rainDn : 'кілька водостоків') + '</b></div>' : '') + '</section>' +
+      '<section class="section"><span class="label">Труба до кожного приладу (без вентиляції)</span><div class="list">' + r.rows.map(function (x) {
+        return '<div class="li"><span class="grow"><span class="t">' + esc(x.d.ua) + (x.n > 1 ? ' × ' + x.n : '') + '</span><span class="s">ухил ≥ ' + x.conn.slope + ' % · довжина ≤ ' + x.conn.len + ' м</span></span><b>' + htName(x.conn.dn) + '</b></div>';
+      }).join('') + '</div><span class="hint">Без вентиляції: не більше 3 колін понад 67,5°. Довше або більше колін — підключення з вентиляцією чи аератор. Унітаз — завжди DN 100 (HT 110).</span></section>' +
+      r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag) +
+      '<p class="hint">Норми: ČSN EN 12056-2, ČSN 75 6760. Швидкість у збірній трубі має бути 0,7–5 м/с. Роздільна система: дощ іде окремо від стічних вод.</p>';
+    return html;
+  }
+
+  // ======================================================================
+  // FLOOR HEATING — ČSN EN 1264: q = 8,92·(θF − θi)^1,1; θF ≤ 29 °C (житлові), 33 °C (ванна), 35 °C (крайова зона)
+  // ======================================================================
+  var FPIPE = { pexa17: ['PE-Xa 17×2', 'PE-Xa 17×2'], pexa16: ['PE-Xa 16×2', 'PE-Xa 16×2'], pert16: ['PE-RT 16×2', 'PE-RT 16×2'], multi16: ['Металопластик 16×2', 'Vícevrstvá 16×2'] };
+  var SPACING = [[100, 10], [150, 6.7], [200, 5], [250, 4]];   // мм → м труби на м²
+  function calcFloor() {
+    var F = S.floor, rooms = S.heat.rooms.filter(function (r) { return fmode(r) !== 'none'; }), bag = new Bag(), res = { rows: [], bag: bag, warn: [] };
+    var loops = 0, totalPipe = 0, totalQ = 0, maxLoop = 0;
+    rooms.forEach(function (r) {
+      var ti = num(r.t, 20), tmax = floorTmax(r), sp0 = split(r);
+      var area = num(r.area, 0), active = area * 0.85, Q = sp0.fl;
+      totalQ += Q;
+      var q = active > 0 ? Q / active : 0;
+      var qMax = 8.92 * Math.pow(tmax - ti, 1.1);
+      var tf = ti + Math.pow(Math.max(q, 0) / 8.92, 1 / 1.1);
+      var sp = q > 80 ? SPACING[0] : q > 60 ? SPACING[1] : q > 40 ? SPACING[2] : SPACING[3];
+      var conn = num(r.fdist != null ? r.fdist : F.manifold, 3) * 2;
+      var pipe = active * sp[1] + conn;
+      var nLoops = Math.max(1, Math.ceil(pipe / 100));
+      loops += nLoops; totalPipe += pipe;
+      var row = { r: r, Q: Q, q: q, qMax: qMax, tf: tf, sp: sp, pipe: pipe, loops: nLoops, ok: q <= qMax + 0.5, tmax: tmax, rad: sp0.rad, mode: fmode(r) };
+      row.loopQ = Q / nLoops; row.loopLen = pipe / nLoops;
+      if (!row.ok) res.warn.push('«' + r.name + '»: підлога не покриє втрати (потрібно ' + Math.round(q) + ' Вт/м², максимум ' + Math.round(qMax) + '). Виберіть у кімнаті «Тепла підлога + радіатор» або утепліть.');
+      res.rows.push(row);
+      bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + r.name, 'м²', area * 1.05, 'other');
+      bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', 4 * Math.sqrt(area) * 1.1, 'other');
+    });
+    res.loops = loops; res.totalPipe = totalPipe; res.totalQ = totalQ;
+    if (!rooms.length) return res;
+    var pn = FPIPE[F.pipe] || FPIPE.pexa17;
+    // гідравліка підлоги: ΔT = подача − зворот, кожен контур окремо
+    var ftf = num(F.tf, 35), ftr = num(F.tr, 30), fdt = Math.max(1, ftf - ftr), ftm = (ftf + ftr) / 2;
+    var pid = F.pipe === 'pexa17' ? 13 : 12;
+    res.rows.forEach(function (x) {
+      function hyd() {
+        x.loopQ = x.Q / x.loops; x.loopLen = x.pipe / x.loops;
+        x.loopLs = x.loopQ / (4186 * fdt) / rho(ftm) * 1000;
+        x.loopKpa = rPerM(x.loopLs, pid, ftm, 0.007) * x.loopLen * 1.3 / 1000;
+      }
+      hyd();
+      while (x.loopKpa > 25 && x.loops < 12) { x.loops++; loops++; hyd(); }   // опір контуру ≤ 25 кПа — ділимо на коротші
+      maxLoop = Math.max(maxLoop, x.loopKpa);
+      if (x.loopKpa > 25) res.warn.push('«' + x.r.name + '»: опір контуру ' + r1(x.loopKpa) + ' кПа — більше 25 кПа. Збільште різницю подача/зворот або крок.');
+    });
+    res.loops = loops;
+    res.maxLoop = maxLoop;
+    res.flowLs = totalQ / (4186 * fdt) / rho(ftm) * 1000;
+    // труба від котла до колектора підлоги
+    var hm = MAT[S.heat.mat] || MAT.multi, feed = pick(hm, res.flowLs || 0.01, num(S.heat.vmax, 0.5), 0, RMAX, ftm), feedL = num(F.feed, 5);
+    res.feed = feed.sz; res.feedMat = hm;
+    if (feedL > 0) { addPipe(bag, hm, feed.sz, 2 * feedL * 1.1); fit(bag, hm, 'elbow', feed.sz, 4); }
+    res.pumpKpa = maxLoop + rPerM(res.flowLs, idOf(feed.sz), ftm, hm.eps) * feedL * 2 * 1.3 / 1000 + 5;
+    // змішування: котел гарячіший за підлогу → змішувальний вузол + запобіжний термостат
+    var hasRad = S.heat.rooms.some(function (r) { return split(r).rad > 0; });
+    res.mix = num(S.heat.tf, 70) > ftf + 5;
+    res.hasRad = hasRad;
+    if (res.mix) {
+      bag.add('Змішувальний вузол для теплої підлоги (3-ходовий клапан + насос)', 'Směšovací čerpadlová skupina pro podlahové vytápění', 'шт', 1, 'valve');
+      bag.add('Запобіжний термостат теплої підлоги', 'Bezpečnostní termostat podlahového vytápění', 'шт', 1, 'valve');
+      if (hasRad) bag.add('Гідрострілка (гідравлічний розділювач) — рекомендовано', 'Hydraulický vyrovnávač dynamických tlaků (doporučeno)', 'шт', 1, 'valve');
+    }
+    bag.add('Труба для теплої підлоги ' + pn[0], 'Trubka pro podlahové vytápění ' + pn[1], 'м', totalPipe * 1.05, 'pipe');
+    var kf = model('kolFloor');
+    bag.add(kf ? 'Колектор ' + kf.name : 'Колектор теплої підлоги на ' + loops + ' ' + plUa(loops, 'контур', 'контури', 'контурів') + ' з витратомірами', kf ? 'Rozdělovač ' + kf.name : 'Rozdělovač/sběrač ' + loops + ' okruhů s průtokoměry', 'шт', 1, 'valve');
+    bag.add('Шафа для колектора', 'Skříň rozdělovače', 'шт', 1, 'other');
+    bag.add('Євроконус для труби ' + pn[0], 'Svěrné šroubení (eurokonus) ' + pn[1], 'шт', loops * 2, 'fit');
+    bag.add('Скоби для кріплення труби (такер)', 'Příchytky trubek (tacker)', 'шт', Math.ceil(totalPipe * 2), 'other');
+    return res;
+  }
+
+  function floorHtml() {
+    var F = S.floor, r = calcFloor();
+    var html = '<section class="card"><span class="label">Налаштування</span><label class="f">Труба<select data-bind="floor.pipe">' + Object.keys(FPIPE).map(function (k) { return '<option value="' + k + '"' + (k === F.pipe ? ' selected' : '') + '>' + FPIPE[k][0] + '</option>'; }).join('') + '</select></label>' +
+      bindInput('Від колектора до кімнати, м (в один бік)', 'floor.manifold', F.manifold) +
+      '<div class="grid3">' + bindInput('Подача, °C', 'floor.tf', num(F.tf, 35)) + bindInput('Зворот, °C', 'floor.tr', num(F.tr, 30)) + bindInput('Від котла до колектора, м', 'floor.feed', num(F.feed, 5)) + '</div>' +
+      '<span class="hint">Підлога зазвичай 30–40 °C на подачі й на 5 °C менше на звороті. Точну температуру — з таблиць виробника системи.</span></section>';
+    if (!r.rows.length) return html + '<div class="empty">Кімнат з теплою підлогою ще немає.<br>Відкрийте «Опалення» → кімнату → «Тепла підлога в кімнаті» → «Лише тепла підлога» або «Тепла підлога + нагрівач догріває».<br><br><button type="button" class="btn" data-act="mode" data-v="heat">До опалення</button></div>';
+    html += '<section class="dark-card"><div class="row-between"><span class="muted">Контурів (до 100 м і 25 кПа кожен)</span><b class="big-num" style="font-size:24px">' + r.loops + '</b></div>' +
+      '<div class="row-between"><span class="muted">Труби разом</span><b>' + Math.ceil(r.totalPipe) + ' м</b></div>' +
+      '<div class="row-between"><span class="muted">Колектор</span><b>на ' + r.loops + ' виходів</b></div>' +
+      '<div class="row-between"><span class="muted">Потужність підлоги</span><b>' + r1(r.totalQ / 1000) + ' кВт · ' + Math.round(r.flowLs * 3600) + ' л/год</b></div>' +
+      '<div class="row-between"><span class="muted">Від котла до колектора</span><span class="chips">' + chipD(r.feedMat, r.feed, true) + '</span></div>' +
+      '<div class="row-between"><span class="muted">Насос підлоги: напір ≈</span><b>' + r1(r.pumpKpa / 9.81) + ' м</b></div></section>' +
+      (r.mix ? '<section class="card" style="border-color:#BFD3EE;background:#F4F8FD"><b>Потрібне змішування</b><span class="small">Котел гріє до ' + num(S.heat.tf, 70) + ' °C, а підлозі треба ' + num(F.tf, 35) + ' °C. Ставимо змішувальний вузол (3-ходовий клапан + насос) і запобіжний термостат, щоб гаряча вода не потрапила в підлогу.' +
+        (r.hasRad ? ' Є і радіатори, і підлога — два контури з насосами, тому рекомендується гідрострілка між котлом і контурами.' : '') + '</span></section>'
+        : '<section class="card"><b>Змішування не потрібне</b><span class="small">Котел працює на низькій температурі (' + num(S.heat.tf, 70) + ' °C). Якщо є радіатори, вони порахувані на цю ж температуру.</span></section>') +
+      '<section class="section"><span class="label">По кімнатах</span><div class="list">' + r.rows.map(function (x) {
+        return '<div class="li"><span class="grow"><span class="t">' + esc(x.r.name) + ' — крок ' + x.sp[0] + ' мм</span>' +
+          (x.mode === 'both' ? '<span class="s" style="color:var(--blue)">' + (x.rad > 0 ? 'Підлога дає ' + Math.round(x.Q) + ' Вт, радіатор догріває ' + Math.round(x.rad) + ' Вт' : 'Підлоги вистачає — радіатор не потрібен') + '</span>' : '') +
+          '<span class="s">' + Math.round(x.Q) + ' Вт · ' + Math.round(x.q) + ' Вт/м² (макс. ' + Math.round(x.qMax) + ') · підлога ≈ ' + r1(x.tf) + ' °C (≤ ' + x.tmax + ')</span>' +
+          '<span class="s">' + Math.ceil(x.pipe) + ' м труби · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + ' · ' + r2(x.loopLs * 60) + ' л/хв · ' + r1(x.loopKpa) + ' кПа</span></span>' + (x.ok ? '<b style="color:var(--green)">✓</b>' : '<b style="color:#B42318">⚠</b>') + '</div>';
+      }).join('') + '</div></section>' +
+      '<section class="section"><span class="label">Що виставити на витратомірах колектора</span><div class="list">' + r.rows.map(function (x) {
+        var out = '';
+        for (var k = 0; k < x.loops; k++) out += '<div class="li"><span class="grow t">' + esc(x.r.name) + (x.loops > 1 ? ' — контур ' + (k + 1) : '') + '</span><b class="big-num" style="font-size:20px">' + String(r1(x.loopLs * 60)).replace('.', ',') + ' л/хв</b></div>';
+        return out;
+      }).join('') + '</div><span class="hint">Витратомір на кожному виході колектора: крутіть, поки поплавок не покаже це число. Так усі кімнати отримають своє тепло.</span></section>' +
+      modelCard('kolFloor', 'kolektor', kolFloorChecks()) +
+      modelCard('pumpFloor', 'cerpadlo', checksPump(r.pumpKpa, r.flowLs * 3.6)) +
+      r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag) +
+      '<p class="hint">Крок труби: 100 мм ≈ 10 м/м², 150 мм ≈ 6,7 м/м², 200 мм ≈ 5 м/м². Площа з трубою ≈ 85 % кімнати (без меблів біля стін). Поверхня підлоги — до 29 °C у кімнатах, до 33 °C у ванній (ČSN EN 1264). Температуру подачі (зазвичай 30–40 °C) візьміть з таблиць виробника системи — вона залежить від покриття.</p>';
+    return html;
+  }
+
+  // ======================================================================
+  // TOOLS: expansion vessel, pipe expansion, insulation, pipe flow
+  // ======================================================================
+  var VESSELS = [8, 12, 18, 25, 35, 50, 80, 100, 140, 200, 250, 300];
+  var VESSELS_TV = [8, 12, 18, 25, 33, 50, 80, 100];
+  var ALPHA = { ppr20: 0.15, ppr16: 0.15, pprf: 0.05, multi: 0.025, pex: 0.15, cu: 0.017, nerez: 0.0165, ocel: 0.012 };
+  var STD_ISO = [6, 9, 13, 20, 25, 30, 40, 50];
+  function nExp(t) { return rho(10) / rho(t) - 1; }
+  function heatWaterVolume() {
+    // pipes from the heating calc (supply+return) + radiators ≈ 8 l/kW (panel) + boiler 5 l — orientačně
+    var H = S.heat, m = MAT[H.mat] || MAT.multi, r = calcHeat(), vol = 0;
+    if (!r.rooms.length) return 0;
+    if (H.input === 'simple' && r.main) {
+      vol += 2 * num(H.main, 10) * Math.PI * Math.pow(idOf(r.main.sz) / 2000, 2) * 1000;
+      r.branches.forEach(function (b) { vol += 2 * num(H.branch, 3) * Math.PI * Math.pow(idOf(b.sz) / 2000, 2) * 1000; });
+    } else if (r.info) {
+      H.sections.forEach(function (s) { var i = r.info[s.id]; if (i) vol += 2 * num(s.length, 0) * Math.PI * Math.pow(idOf(i.sz) / 2000, 2) * 1000; });
+    }
+    var radKw = r.rooms.reduce(function (a, x) { return a + x.rad; }, 0) / 1000;
+    vol += radKw * 8 + 5;
+    vol += calcFloor().totalPipe * 0.13;    // 16–17×2: ≈ 0,13 l/m
+    return Math.round(vol);
+  }
+  function isoU(od, s, lambda) {   // W/(m·K), αe = 10
+    var d = od / 1000, D = (od + 2 * s) / 1000;
+    return Math.PI / (Math.log(D / d) / (2 * lambda) + 1 / (10 * D));
+  }
+  function isoReq(m, od) {        // vyhláška 193/2007, příl.: DN10–15 0,15; DN20–32 0,18; DN40–65 0,27
+    var plastic = ['ppr20', 'ppr16', 'pprf', 'multi', 'pex'].indexOf(m) >= 0;
+    var lim15 = plastic ? 20 : 18, lim32 = plastic ? 40 : 42;
+    return od <= lim15 ? 0.15 : od <= lim32 ? 0.18 : 0.27;
+  }
+
+  function toolsHtml() {
+    var T = S.tools, tab = T.tab || 'exp';
+    var html = VI.seg([['exp', 'Бак'], ['dil', 'Розширення'], ['iso', 'Ізоляція'], ['flow', 'Труба'], ['circ', 'Циркуляція'], ['press', 'Тиск води'], ['tc', 'Тепл. насос']], tab, 'ttab').replace('class="seg"', 'class="seg" style="grid-auto-flow:row;grid-template-columns:repeat(4,1fr)"');
+    if (tab === 'circ') return html + circHtml();
+    if (tab === 'press') return html + pressHtml();
+    if (tab === 'tc') return html + tcHtml();
+    if (tab === 'exp') {
+      var E = T.exp, auto = heatWaterVolume(), vo = num(E.vo, 0) || auto;
+      var n = nExp(num(E.tmax, 80)), pd = num(E.h, 5) * 0.0981 + 0.2, ph = num(E.pmax, 2.5);
+      var ve = 1.3 * vo * n, vEN = ph > pd ? ve * (ph + 1) / (ph - pd) : 0;
+      var size = VESSELS.find(function (x) { return x >= vEN; }) || null;
+      var Vb = num(E.bojler, 200), pin = num(E.pin, 3), phTv = num(E.psv, 6) * 0.9, nTv = nExp(60);
+      var vTv = phTv > pin ? Vb * nTv * (phTv + 1) / (phTv - pin) : 0;
+      var sizeTv = VESSELS_TV.find(function (x) { return x >= vTv; }) || null;
+      html += '<section class="card"><span class="label">Опалення — розширювальний бак (ČSN 06 0830)</span>' +
+        bindInput('Води в системі, л' + (auto ? ' (порожньо = ' + auto + ' л з розрахунку)' : ''), 'tools.exp.vo', E.vo, 'placeholder="' + (auto || '') + '"') +
+        '<div class="grid3">' + bindInput('Макс. темп., °C', 'tools.exp.tmax', E.tmax) + bindInput('Висота системи над баком, м', 'tools.exp.h', E.h) + bindInput('Макс. тиск, бар', 'tools.exp.pmax', E.pmax) + '</div>' +
+        '<span class="hint">Макс. тиск — трохи нижче за запобіжний клапан (клапан 3 бар → 2,5 бар).</span></section>' +
+        (vo ? '<section class="dark-card"><div class="row-between"><span class="muted">Бак опалення</span><b class="big-num" style="font-size:26px">' + (size ? size + ' л' : 'понад 300 л') + '</b></div>' +
+          '<div class="row-between"><span class="muted">Розрахунково</span><b>' + r1(vEN) + ' л</b></div>' +
+          '<div class="row-between"><span class="muted">Тиск повітря в баку (накачати)</span><b>' + r1(pd) + ' бар</b></div>' +
+          '<div class="row-between"><span class="muted">Тиск води при заповненні</span><b>' + r1(pd + 0.2) + ' бар</b></div>' +
+          '<span class="small muted">Розширення води: ' + r2(n * 100) + ' % · Ve = 1,3·V·n = ' + r1(ve) + ' л</span></section>' : '<div class="empty">Вкажіть об’єм води або заповніть «Опалення»</div>') +
+        '<section class="card"><span class="label">Гаряча вода — бак для бойлера</span><div class="grid3">' + bindInput('Бойлер, л', 'tools.exp.bojler', E.bojler) + bindInput('Тиск води, бар', 'tools.exp.pin', E.pin) + bindInput('Клапан бойлера, бар', 'tools.exp.psv', E.psv) + '</div>' +
+        '<div class="row-between"><span>Бак для ГВП (питна вода!)</span><b>' + (sizeTv ? sizeTv + ' л' : '—') + '</b></div>' +
+        '<span class="hint">Розрахунково ' + r1(vTv) + ' л при нагріві до 60 °C. Повітря в баку — на 0,2 бар нижче за тиск води (після редуктора).</span></section>';
+    } else if (tab === 'dil') {
+      var D = T.dil, a = ALPHA[D.mat] || 0.15, dl = a * num(D.len, 10) * num(D.dt, 50);
+      var ppr = D.mat === 'ppr20' || D.mat === 'ppr16' || D.mat === 'pprf';
+      var ls = 20 * Math.sqrt(num(D.od, 25) * dl), lk = Math.max(2 * dl + 150, 10 * num(D.od, 25));
+      html += '<section class="card"><span class="label">Теплове розширення труби</span>' + matSelect('tools.dil.mat', D.mat) +
+        '<div class="grid3">' + bindInput('Довжина між фікс. точками, м', 'tools.dil.len', D.len) + bindInput('Різниця темп., °C', 'tools.dil.dt', D.dt) + bindInput('Діаметр, мм', 'tools.dil.od', D.od) + '</div>' +
+        '<span class="hint">Різниця: монтаж ~10–15 °C → гаряча вода 60 °C (≈ 50) або опалення 70–80 °C (≈ 60–70).</span></section>' +
+        '<section class="dark-card"><div class="row-between"><span class="muted">Подовження</span><b class="big-num" style="font-size:28px">' + r1(dl) + ' мм</b></div>' +
+        '<span class="small muted">ΔL = α·L·Δt, α = ' + String(a).replace('.', ',') + ' мм/(м·K)</span>' +
+        (ppr ? '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Вільне плече (Ls = 20·√(D·ΔL))</span><b>' + Math.round(ls) + ' мм</b></div>' +
+          '<div class="row-between"><span class="muted">П-компенсатор, ширина</span><b>' + Math.round(lk) + ' мм</b></div>' : '<span class="small muted">Компенсатор — за інструкцією виробника труби.</span>') + '</section>' +
+        '<p class="hint">PPR звичайна розширюється в 3 рази більше, ніж Stabi / Faser. На прямих довгих ділянках ставте компенсатори або використовуйте повороти як вільні плечі.</p>';
+    } else if (tab === 'iso') {
+      var Iz = T.iso, mI = MAT[Iz.mat] || MAT.ppr20, od = num(Iz.od, 20), lam = num(Iz.lambda, 0.04), req = isoReq(Iz.mat, od);
+      var need = STD_ISO.find(function (t) { return isoU(od, t, lam) <= req; });
+      html += '<section class="card"><span class="label">Теплоізоляція гарячої води й опалення</span>' + matSelect('tools.iso.mat', Iz.mat) +
+        '<label class="f">Діаметр труби<select data-bind="tools.iso.od">' + mI.sizes.map(function (sz) { return '<option value="' + sz[0] + '"' + (sz[0] === od ? ' selected' : '') + '>' + esc(dimName(mI, sz)) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="f">Ізоляція<select data-bind="tools.iso.lambda"><option value="0.035"' + (lam === 0.035 ? ' selected' : '') + '>λ 0,035 (каучук, якісна)</option><option value="0.04"' + (lam === 0.04 ? ' selected' : '') + '>λ 0,040 (спінений PE)</option><option value="0.045"' + (lam === 0.045 ? ' selected' : '') + '>λ 0,045</option></select></label></section>' +
+        '<section class="dark-card"><div class="row-between"><span class="muted">Мінімальна товщина</span><b class="big-num" style="font-size:28px">' + (need ? need + ' мм' : '> 50 мм') + '</b></div>' +
+        '<span class="small muted">Вимога вихл. 193/2007 Sb.: U ≤ ' + String(req).replace('.', ',') + ' Вт/(м·K)' + (need ? ', з ' + need + ' мм виходить ' + r2(isoU(od, need, lam)) : '') + '</span></section>' +
+        '<p class="hint">Вимога стосується розводки опалення й гарячої води. Холодну воду ізолюють від конденсату (ČSN 75 5409). Підводку до радіатора коротшу за 2 м можна не рахувати.</p>';
+    } else {
+      var Fl = T.flow, mF = MAT[Fl.mat] || MAT.ppr20, szF = mF.sizes.find(function (x) { return x[0] === num(Fl.od, 20); }) || mF.sizes[0];
+      var qls = Fl.unit === 'lh' ? num(Fl.q, 0) / 3600 : Fl.unit === 'lm' ? num(Fl.q, 0) / 60 : num(Fl.q, 0);
+      var v = vel(qls, idOf(szF)), R = rPerM(qls, idOf(szF), num(Fl.t, 10), mF.eps);
+      html += '<section class="card"><span class="label">Швидкість і втрати в трубі</span>' + matSelect('tools.flow.mat', Fl.mat) +
+        '<label class="f">Розмір<select data-bind="tools.flow.od">' + mF.sizes.map(function (sz) { return '<option value="' + sz[0] + '"' + (sz === szF ? ' selected' : '') + '>' + esc(dimName(mF, sz)) + ' (всередині ' + r1(idOf(sz)) + ' мм)</option>'; }).join('') + '</select></label>' +
+        '<div class="grid3">' + bindInput('Витрата', 'tools.flow.q', Fl.q) +
+        '<label class="f">Одиниці<select data-bind="tools.flow.unit"><option value="ls"' + (Fl.unit === 'ls' ? ' selected' : '') + '>л/с</option><option value="lm"' + (Fl.unit === 'lm' ? ' selected' : '') + '>л/хв</option><option value="lh"' + (Fl.unit === 'lh' ? ' selected' : '') + '>л/год</option></select></label>' +
+        bindInput('Темп., °C', 'tools.flow.t', Fl.t) + '</div>' + bindInput('Довжина, м', 'tools.flow.len', Fl.len) + '</section>' +
+        '<section class="dark-card"><div class="row-between"><span class="muted">Швидкість</span><b class="big-num" style="font-size:28px">' + r2(v) + ' м/с</b></div>' +
+        '<div class="row-between"><span class="muted">Тертя</span><b>' + Math.round(R) + ' Па/м</b></div>' +
+        '<div class="row-between"><span class="muted">Втрата на ' + num(Fl.len, 10) + ' м (+30 % фітинги)</span><b>' + r1(R * num(Fl.len, 10) * 1.3 / 1000) + ' кПа · ' + r2(R * num(Fl.len, 10) * 1.3 / 100000) + ' бар</b></div></section>' +
+        '<p class="hint">Вода: до 2 м/с (ČSN EN 806-3). Опалення: 0,3–0,6 м/с і до ~150 Па/м — тихо. Розрахунок: Darcy-Weisbach.</p>';
+    }
+    return html;
+  }
+
+
+  // ======================================================================
+  // CIRCULATION of hot water, WATER PRESSURE, HEAT PUMP
+  // ======================================================================
+  function waterRes() { var I = S.water.input; return I === 'manifold' ? calcWaterManifold() : I === 'sections' ? calcWaterSections() : calcWaterSimple(); }
+  // hot pipe: total length (for heat loss) and longest path from the heater (for waiting time)
+  function hotPipe() {
+    var W = S.water, M = waterMats(), out = { len: 0, path: 0, vol: 0, branches: 1 };
+    if (W.input === 'sections' && W.sections.length) {
+      var rs = calcWaterSections(), byId = {};
+      W.sections.forEach(function (s) { byId[s.id] = s; });
+      W.sections.forEach(function (s) {
+        var i = rs.info[s.id]; if (!i || !i.h) return;
+        out.len += num(s.length, 0);
+        var x = s, L = 0, V = 0, g = 0;
+        while (x && g++ < 100) { var ii = rs.info[x.id]; L += num(x.length, 0); if (ii && ii.h) V += num(x.length, 0) * Math.PI * Math.pow(idOf(ii.h) / 2000, 2) * 1000; x = byId[x.parent]; }
+        if (L > out.path) { out.path = L; out.vol = V; }
+      });
+      out.branches = Math.max(1, W.sections.filter(function (s) { var i = rs.info[s.id]; return i && i.h && kids(W.sections, s.id).filter(function (c) { return rs.info[c.id] && rs.info[c.id].h; }).length === 0; }).length);
+    } else if (W.input === 'manifold') {
+      var rm = calcWaterManifold();
+      (rm.groups || []).forEach(function (g) { if (g.h) { out.len += g.L; if (g.L > out.path) { out.path = g.L; out.vol = g.L * Math.PI * Math.pow(idOf(g.h.sz) / 2000, 2) * 1000; } } });
+      out.branches = Math.max(1, (rm.groups || []).filter(function (g) { return g.h; }).length);
+      var lmax = 0; (W.lines || []).forEach(function (l) { if (FXK[l.fx] && FXK[l.fx].hot) lmax = Math.max(lmax, num(l.len, 5)); });
+      out.lineMax = lmax;
+    } else {
+      var rsS = calcWaterSimple();
+      out.len = num(W.simple.main, 10); out.path = out.len + num(W.simple.branch, 2.5);
+      if (rsS.mainH) out.vol = out.len * Math.PI * Math.pow(idOf(rsS.mainH.sz) / 2000, 2) * 1000;
+    }
+    out.len = Math.round(out.len * 10) / 10;
+    return out;
+  }
+  var ISO_W = { good: [7, 'добра ізоляція (20 мм і більше)'], std: [10, 'звичайна ізоляція (9–13 мм)'], poor: [15, 'тонка або пошкоджена'], none: [25, 'без ізоляції'] };
+  function circHtml() {
+    var C = S.tools.circ, M = waterMats(), hp = hotPipe(), L = num(C.len, 0) || hp.len || 10;
+    var q = ISO_W[C.iso] ? ISO_W[C.iso][0] : 10, dt = Math.max(1, num(C.dt, 5)), tw = num(C.t, 55);
+    var loss = q * L, qlh = loss / (1.163 * dt), qls = qlh / 3600;
+    var cp = pick(M.hot, qls, 0.5);
+    var dp = rPerM(qls, idOf(cp.sz), tw, M.hot.eps) * L * 1.3 + 5000;
+    var wait = hp.vol ? hp.vol / 0.1 : 0;
+    var bag = new Bag();
+    addPipe(bag, M.hot, cp.sz, L * 1.1, true);
+    fit(bag, M.hot, 'elbow', cp.sz, Math.ceil(L / 3));
+    bag.add('Циркуляційний насос для питної води (нерж./бронза) з таймером', 'Cirkulační čerpadlo pro pitnou vodu (nerez/bronz) s časovačem', 'шт', 1, 'valve');
+    bag.add('Зворотний клапан ' + dShort(M.hot, cp.sz), 'Zpětná klapka ' + dShort(M.hot, cp.sz), 'шт', 1, 'valve');
+    bag.add('Кульовий кран ' + dShort(M.hot, cp.sz), 'Kulový ventil ' + dShort(M.hot, cp.sz), 'шт', 2, 'valve');
+    bag.add('Термостатичний циркуляційний вентиль (на кінець гілки)', 'Termostatický cirkulační ventil', 'шт', hp.branches, 'valve');
+    return '<section class="card"><span class="label">Циркуляція гарячої води</span>' +
+      '<p class="hint" style="margin:0">Друга тонка труба повертає гарячу воду до бойлера, щоб на крані гаряча йшла одразу. Довжина — гаряча магістраль від бойлера до найдальшої гілки' + (S.water.input === 'manifold' ? ' (при колекторі — до колектора)' : '') + '.</p>' +
+      bindInput('Гаряча магістраль, м' + (hp.len ? ' (порожньо = ' + hp.len + ' м з розрахунку води)' : ''), 'tools.circ.len', C.len, 'placeholder="' + (hp.len || '') + '"') +
+      '<label class="f">Ізоляція труби<select data-bind="tools.circ.iso">' + Object.keys(ISO_W).map(function (k) { return '<option value="' + k + '"' + (k === (C.iso || 'std') ? ' selected' : '') + '>' + ISO_W[k][1] + ' ≈ ' + ISO_W[k][0] + ' Вт/м</option>'; }).join('') + '</select></label>' +
+      '<div class="grid2">' + bindInput('Гаряча з бойлера, °C', 'tools.circ.t', C.t) + bindInput('Охолодження до кінця, °C', 'tools.circ.dt', C.dt) + '</div></section>' +
+      '<section class="dark-card"><div class="row-between"><span class="muted">Втрати тепла в трубі</span><b>' + Math.round(loss) + ' Вт</b></div>' +
+      '<div class="row-between"><span class="muted">Циркуляція</span><b class="big-num" style="font-size:24px">' + Math.round(qlh) + ' л/год</b></div>' +
+      '<div class="row-between"><span class="muted">Труба циркуляції</span><span class="chips">' + chipD(M.hot, cp.sz, true) + '</span></div>' +
+      '<div class="row-between"><span class="muted">Насос: витрата / напір</span><b>' + Math.round(qlh) + ' л/год · ' + r1(dp / 9810) + ' м</b></div>' +
+      (wait ? '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Без циркуляції чекати гарячу на найдальшому крані</span><b>≈ ' + Math.round(wait) + ' с</b></div>' : '') + '</section>' +
+      '<section class="card"><b>Як зробити</b><span class="small">Циркуляційну трубу ведемо поруч із гарячою до кінця кожної гілки й назад у бойлер (вхід «cirkulace»). На кінці кожної гілки — термостатичний вентиль, він сам ділить воду між гілками. Біля насоса — зворотний клапан і два крани. Таймер: вмикати зранку й увечері, вночі не треба.</span>' +
+      '<span class="small">Гаряча на крані має бути 50–70 °C (вимога гігієни для питної води), тому з бойлера ' + tw + ' °C і охолодження не більше ' + dt + ' °C.' + (tw - dt < 50 ? ' <b style="color:#B42318">Зараз на кінці вийде ' + (tw - dt) + ' °C — мало.</b>' : '') + '</span></section>' +
+      '<p class="hint">Втрати: ' + q + ' Вт на метр. Циркуляція = втрати ÷ (1,163 × охолодження). Швидкість у циркуляції до 0,5 м/с. Напір: тертя +30 % і ≈ 5 кПа на клапани.' + (hp.lineMax ? ' При колекторі лінії до приладів без циркуляції — найдовша гаряча ' + hp.lineMax + ' м, робіть їх якнайкоротшими.' : '') + '</p>' +
+      bagHtml(bag);
+  }
+  function pressHtml() {
+    var Pr = S.tools.press, p = S.plan || {}, W = S.water, wr = waterRes();
+    var lvAll = levels(), src = num(p.src, 0), h = num(p.h, 2.9);
+    var autoTop = Math.round(((Math.max.apply(null, lvAll) - src) * h + 1) * 10) / 10;
+    var autoLow = Math.round((Math.min(0, Math.min.apply(null, lvAll) - src) * h) * 10) / 10;
+    var pin = num(Pr.p, 0) || num(W.p, 3), hTop = Pr.hTop !== '' && Pr.hTop != null ? num(Pr.hTop, 0) : autoTop, hLow = Pr.hLow !== '' && Pr.hLow != null ? num(Pr.hLow, 0) : autoLow;
+    var pLow = pin - hLow * 0.0981, pTop = pin - hTop * 0.0981, need = (wr.need || 0) / 100, psv = num(Pr.psv, 6);
+    var out = [], set = Math.min(5, Math.max(3, Math.ceil((need + 0.5) * 2) / 2)), bag = new Bag(), M = waterMats();
+    var redNeed = pLow > 5 || pin > psv * 0.8;
+    if (redNeed) {
+      out.push(check(false, 'Тиск на вводі ' + r1(pin) + ' бар' + (pLow > 5 ? ', на найнижчому крані ' + r1(pLow) + ' бар — більше 5 бар (ČSN EN 806-2: на крані до 5 бар).' : '.') + (pin > psv * 0.8 ? ' Також більше 80 % від запобіжного клапана бойлера (' + psv + ' бар) — клапан буде капати.' : '') + ' <b>Потрібен редуктор тиску</b>, налаштувати на ' + String(set).replace('.', ',') + ' бар.'));
+      var sz = wr.mainC ? wr.mainC.sz : plateSize(M.cold);
+      bag.add('Редуктор тиску ' + dShort(M.cold, sz) + ' з манометром', 'Redukční ventil ' + dShort(M.cold, sz) + ' s manometrem', 'шт', 1, 'valve');
+      bag.add('Фільтр механічний перед редуктором', 'Filtr mechanický před redukčním ventilem', 'шт', 1, 'valve');
+    } else out.push(check(true, 'Тиск ' + r1(pin) + ' бар — редуктор не обов’язковий (на найнижчому крані ' + r1(pLow) + ' бар ≤ 5 бар).'));
+    if (need) {
+      var have = redNeed ? set : pin;
+      if (need > have) {
+        var Hm = (need - have) * 10.2 + 3, Q = (wr.qC || 0.3) * 3.6;
+        out.push(check(false, 'Найдальшій точці потрібно ≈ ' + r1(need) + ' бар, а є ' + r1(have) + ' бар. <b>Потрібна станція підвищення тиску</b> (domácí vodárna / tlaková stanice): ' + r2(Q) + ' м³/год, напір ≥ ' + r1(Hm) + ' м. Або труби на розмір більші.'));
+        bag.add('Станція підвищення тиску ' + r2(Q) + ' м³/год, ' + Math.ceil(Hm) + ' м', 'Domácí vodárna / ATS ' + r2(Q) + ' m³/h, ' + Math.ceil(Hm) + ' m', 'шт', 1, 'valve');
+      } else out.push(check(true, 'Найдальшій точці (' + esc(wr.worstFx || '') + ') потрібно ≈ ' + r1(need) + ' бар — є ' + r1(have) + ' бар' + (redNeed ? ' після редуктора' : '') + '.'));
+    } else out.push(check(null, 'Заповніть вкладку «Вода» — тоді перевірю, чи вистачає тиску найдальшому крану.'));
+    out.push(check(pTop >= 1, 'На найвищому крані (' + hTop + ' м над вводом) статичний тиск ≈ ' + r1(pTop) + ' бар.'));
+    return '<section class="card"><span class="label">Тиск води в будинку</span><div class="grid3">' +
+      bindInput('Тиск на вводі, бар', 'tools.press.p', Pr.p, 'placeholder="' + num(W.p, 3) + '"') +
+      bindInput('Найвищий кран над вводом, м', 'tools.press.hTop', Pr.hTop, 'placeholder="' + autoTop + '"') +
+      bindInput('Найнижчий кран (мінус = нижче), м', 'tools.press.hLow', Pr.hLow, 'placeholder="' + autoLow + '"') + '</div>' +
+      bindInput('Запобіжний клапан бойлера, бар', 'tools.press.psv', Pr.psv) +
+      '<span class="hint">Тиск на вводі — манометром на крані біля лічильника, коли вода не тече. Висоти беру з «Плану будинку», якщо не вписати.</span></section>' +
+      '<section class="section"><span class="label">Висновок</span><div class="list">' + out.join('') + '</div></section>' +
+      '<p class="hint">Кожні 10 м висоти = мінус 1 бар. Редуктор ставимо одразу за лічильником і фільтром, налаштовуємо на 3–4 бар (не менше, ніж треба найдальшому крану). Якщо тиск на вводі більше 80 % від запобіжного клапана бойлера, редуктор потрібен завжди.</p>' + bagHtml(bag);
+  }
+  var TC_BUF = [0, 50, 80, 100, 150, 200, 300, 500, 750, 1000];
+  function tcCalc() {
+    var T = S.tools.tc, hr = calcHeat(), b = calcBoiler();
+    var lossAuto = hr.total ? r1(hr.total / 1000) : 0, loss = num(T.loss, 0) || lossAuto || 8;
+    var tf = num(S.heat.tf, 70), wAuto = tf <= 40 ? 35 : tf <= 50 ? 45 : 55, w = num(T.w, 0) || wAuto;
+    var dhw = b.kwh / 24, design = loss + dhw;
+    var mono = T.mode !== 'biv', hpKw = mono ? design : design * 0.75, el = mono ? 0 : [3, 6, 9, 12].find(function (x) { return x >= design - hpKw; }) || 12;
+    var minVol = 15 * hpKw, sysVol = heatWaterVolume(), buf = TC_BUF.find(function (x) { return x >= minVol - sysVol; });
+    if (buf == null) buf = TC_BUF[TC_BUF.length - 1];
+    var tv = BOILERS.find(function (x) { return x >= b.need * 45 / 40; }) || BOILERS[BOILERS.length - 1];
+    return { loss: loss, lossAuto: lossAuto, w: w, wAuto: wAuto, dhw: dhw, design: design, hpKw: hpKw, el: el, minVol: minVol, sysVol: sysVol, buf: Math.max(0, buf), tv: tv, mono: mono, flowLh: hpKw * 1000 / (1.163 * 5) };
+  }
+  function tcHtml() {
+    var T = S.tools.tc, c = tcCalc();
+    var bag = new Bag();
+    bag.add('Тепловий насос ' + r1(c.hpKw) + ' кВт (A-7/W' + c.w + ')', 'Tepelné čerpadlo ' + r1(c.hpKw) + ' kW (A-7/W' + c.w + ')', 'шт', 1, 'valve');
+    if (c.buf) bag.add('Буферна (акумуляційна) ємність ' + c.buf + ' л', 'Akumulační nádrž ' + c.buf + ' l', 'шт', 1, 'valve');
+    bag.add('Бойлер для ТН ' + c.tv + ' л (великий змійовик)', 'Zásobník TV pro TČ ' + c.tv + ' l (velký výměník)', 'шт', 1, 'valve');
+    bag.add('Триходовий перемикальний клапан опалення / бойлер', 'Přepínací trojcestný ventil ÚT / TV', 'шт', 1, 'valve');
+    bag.add('Сепаратор шламу з магнітом', 'Odkalovač s magnetem', 'шт', 1, 'valve');
+    if (!c.mono) bag.add('Електричний дохрів ' + c.el + ' кВт', 'Elektrokotel / topná patrona ' + c.el + ' kW', 'шт', 1, 'valve');
+    return '<section class="card"><span class="label">Тепловий насос — підбір</span><div class="grid2">' +
+      bindInput('Тепловтрати будинку, кВт', 'tools.tc.loss', T.loss, 'placeholder="' + (c.lossAuto || '') + '"') +
+      bindInput('Розрахункова t° надворі', 'tools.tc.te', T.te) + '</div>' +
+      '<label class="f">Температура подачі<select data-bind="tools.tc.w">' + [[35, 'W35 — тепла підлога'], [45, 'W45 — підлога + радіатори / великі радіатори'], [55, 'W55 — звичайні радіатори']].map(function (o) { return '<option value="' + o[0] + '"' + (c.w === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Режим<select data-bind="tools.tc.mode"><option value="mono"' + (c.mono ? ' selected' : '') + '>Моновалентний — ТН покриває все</option><option value="biv"' + (!c.mono ? ' selected' : '') + '>Бівалентний — ТН ~75 %, решту ТЕН у морози</option></select></label>' +
+      '<span class="hint">Тепловтрати беру з вкладки «Опалення», якщо не вписати. Гаряча вода — з вкладки «Бойлер» (' + S.boiler.people + ' осіб).</span></section>' +
+      '<section class="dark-card"><div class="row-between"><span class="muted">Потрібна потужність ТН при ' + num(T.te, -12) + ' °C надворі, W' + c.w + '</span><b class="big-num" style="font-size:28px">' + r1(c.hpKw) + ' кВт</b></div>' +
+      '<div class="row-between"><span class="muted">з них опалення / гаряча вода (у середньому)</span><b>' + r1(c.loss) + ' + ' + r1(c.dhw) + ' кВт</b></div>' +
+      (!c.mono ? '<div class="row-between"><span class="muted">Електричний дохрів</span><b>' + c.el + ' кВт</b></div>' : '') +
+      '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span class="muted">Мінімум води в системі (≈ 15 л на кВт)</span><b>' + Math.round(c.minVol) + ' л</b></div>' +
+      '<div class="row-between"><span class="muted">Вода в трубах і радіаторах зараз</span><b>' + Math.round(c.sysVol) + ' л</b></div>' +
+      '<div class="row-between"><span class="muted">Буферна ємність</span><b>' + (c.buf ? c.buf + ' л' : 'не обов’язково') + '</b></div>' +
+      '<div class="row-between"><span class="muted">Бойлер для ТН</span><b>' + c.tv + ' л</b></div>' +
+      '<div class="row-between"><span class="muted">Витрата через ТН (Δt 5 °C)</span><b>' + Math.round(c.flowLh) + ' л/год</b></div></section>' +
+      '<section class="card"><b>На що дивитися</b><span class="small">• Потужність беріть з таблиці виробника саме при ' + num(T.te, -12) + ' °C (або A-7) і W' + c.w + ' — не «номінальну» A7/W35, вона завжди більша.<br>• Що нижча температура подачі, то дешевше працює ТН: підлога W35 найкраща, радіатори W55 — найдорожче.<br>• Бойлер для ТН більший, бо гріє до 50–55 °C, а не до 60–70 °C; раз на тиждень ТЕН прогріває до 60 °C+ проти легіонели.<br>• Буфер потрібен, коли води в системі мало або багато термоголовок закриваються — інакше ТН часто вмикається й вимикається.</span></section>' +
+      modelCard('tcModel', 'tc', tcChecks()) +
+      '<p class="hint">Мінімальний об’єм ≈ 15 л на кВт ТН (для радіаторів; при теплій підлозі може бути менше, бо гріється й стяжка). Гаряча вода: добова енергія з «Бойлера» ÷ 24 год. Це орієнтовний підбір — остаточно за даними виробника.</p>' + bagHtml(bag);
+  }
+  function tcChecks() {
+    return function (d) {
+      var c = tcCalc(), o = [], p = c.w <= 35 ? d.power_a7w35_kw : d.power_a7w55_kw;
+      if (p != null) o.push(check(p >= c.hpKw * 0.98, 'Потужність при A-7/W' + (c.w <= 35 ? 35 : 55) + ': ' + mval(p) + ' кВт, треба ' + r1(c.hpKw) + ' кВт.'));
+      else if (d.power_a2w35_kw != null) o.push(check(null, 'Відома лише потужність A2/W35: ' + mval(d.power_a2w35_kw) + ' кВт — при морозі буде менше. Треба ' + r1(c.hpKw) + ' кВт.'));
+      if (d.max_flow_temp_c != null) o.push(check(d.max_flow_temp_c >= c.w + 5, 'Макс. подача ' + mval(d.max_flow_temp_c) + ' °C, система W' + c.w + '.'));
+      if (d.min_flow_lh != null) o.push(check(c.flowLh >= d.min_flow_lh, 'Мінімальна витрата ТН ' + mval(d.min_flow_lh) + ' л/год, у системі ≈ ' + Math.round(c.flowLh) + ' л/год.'));
+      if (d.min_water_volume_l != null) o.push(check(c.sysVol + c.buf >= d.min_water_volume_l, 'Мінімальний об’єм води за виробником ' + mval(d.min_water_volume_l) + ' л, у системі з буфером ≈ ' + Math.round(c.sysVol + c.buf) + ' л.'));
+      if (d.noise_db != null) o.push(check(null, 'Шум ' + mval(d.noise_db) + ' дБ — перевірте відстань до сусідів.'));
+      return o;
+    };
+  }
+
+  // ======================================================================
+  // MODELS: пошук моделі котла / бойлера / колектора і перевірка з розрахунком
+  // ======================================================================
+  var KIND_UA = { kotel: 'котла', bojler: 'бойлера', kolektor: 'колектора', radiator: 'радіатора', cerpadlo: 'насоса', tc: 'теплового насоса' };
+  var KIND_PH = { tc: 'напр. Daikin Altherma 3 R MT 8 kW', radiator: 'напр. Korado Radik VK 22-600×1000', cerpadlo: 'напр. Grundfos ALPHA2 25-60 180', kotel: 'напр. Vaillant ecoTEC plus VU 25CS/1-5', bojler: 'напр. Dražice OKCE 125 NTR/2,2kW', kolektor: 'напр. Ivar CS 553 VEP 6 vývodů' };
+  var MFIELDS = {
+    kotel: [['type', 'Тип'], ['power_min_kw', 'Потужність мін., кВт'], ['power_max_kw', 'Потужність макс. (опалення), кВт'], ['dhw_power_kw', 'Потужність на гарячу воду, кВт'], ['max_flow_temp_c', 'Макс. температура подачі, °C'], ['expansion_vessel_l', 'Вбудований розширювальний бак, л'], ['pump_head_m', 'Насос: доступний напір, м'], ['builtin_tank_l', 'Вбудований бойлер, л'], ['connections', 'Підключення'], ['price_czk', 'Ціна, Kč']],
+    bojler: [['type', 'Тип'], ['volume_l', 'Об’єм, л'], ['element_kw', 'ТЕН, кВт'], ['coil_kw', 'Теплообмінник (змійовик), кВт'], ['coil_area_m2', 'Площа змійовика, м²'], ['max_pressure_bar', 'Макс. тиск, бар'], ['connections', 'Підключення'], ['price_czk', 'Ціна, Kč']],
+    radiator: [['type', 'Тип'], ['height_mm', 'Висота, мм'], ['length_mm', 'Довжина, мм'], ['output_w_75_65_20', 'Потужність 75/65/20, Вт'], ['exponent_n', 'Експонента n'], ['connection', 'Підключення'], ['water_volume_l', 'Об’єм води, л'], ['price_czk', 'Ціна, Kč']],
+    tc: [['type', 'Тип'], ['power_a7w35_kw', 'Потужність A-7/W35, кВт'], ['power_a2w35_kw', 'Потужність A2/W35, кВт'], ['power_a7w55_kw', 'Потужність A-7/W55, кВт'], ['cop_a7w35', 'COP A7/W35'], ['scop_35', 'SCOP (35 °C)'], ['max_flow_temp_c', 'Макс. подача, °C'], ['min_flow_lh', 'Мін. витрата, л/год'], ['min_water_volume_l', 'Мін. об’єм води, л'], ['backup_heater_kw', 'Вбудований ТЕН, кВт'], ['refrigerant', 'Холодоагент'], ['noise_db', 'Шум, дБ'], ['price_czk', 'Ціна, Kč']],
+    cerpadlo: [['max_head_m', 'Макс. напір, м'], ['max_flow_m3h', 'Макс. витрата, м³/год'], ['power_w', 'Споживання, Вт'], ['connections', 'Підключення'], ['price_czk', 'Ціна, Kč']],
+    kolektor: [['use', 'Для чого'], ['outlets', 'Кількість виходів'], ['inlet', 'Вхід'], ['outlet', 'Виходи'], ['flowmeters', 'Витратоміри'], ['flowmeter_range_lmin', 'Діапазон витратомірів, л/хв'], ['max_temp_c', 'Макс. температура, °C'], ['max_pressure_bar', 'Макс. тиск, бар'], ['price_czk', 'Ціна, Kč']]
+  };
+  function model(slot) { S.models = S.models || {}; return S.models[slot] && S.models[slot].data ? S.models[slot].data : null; }
+  function mval(v) {
+    if (v === true) return 'так'; if (v === false) return 'ні';
+    if (v == null || v === '') return '—';
+    return typeof v === 'number' ? String(v).replace('.', ',') : esc(v);
+  }
+  function check(ok, text) { return '<div class="li" style="min-height:0"><b style="color:' + (ok === true ? 'var(--green)' : ok === false ? '#B42318' : 'var(--blue)') + '">' + (ok === true ? '✓' : ok === false ? '⚠' : 'ℹ') + '</b><span class="grow small">' + text + '</span></div>'; }
+  function modelCard(slot, kind, checksFn) {
+    S.models = S.models || {};
+    var M = S.models[slot] || {}, d = M.data;
+    var html = '<section class="card"><span class="label">Модель ' + KIND_UA[kind] + ' — пошук в інтернеті</span>' +
+      '<div class="btns" style="align-items:stretch"><input data-model-q="' + slot + '" value="' + esc(M.query || '') + '" placeholder="' + esc(KIND_PH[kind]) + '" aria-label="Модель ' + KIND_UA[kind] + '" style="flex:2;min-width:0">' +
+      '<button type="button" class="btn dark" style="flex:0 0 auto" data-act="mLookup" data-slot="' + slot + '" data-kind="' + kind + '"' + (M.loading ? ' disabled' : '') + '>' + (M.loading ? 'Шукаю…' : 'Знайти') + '</button></div>';
+    if (M.loading) html += '<p class="hint">Шукаю технічний лист виробника — це займає 20–60 секунд.</p>';
+    if (M.error) html += '<p class="err">' + esc(M.error) + '</p>' + (d ? '' : '<button type="button" class="btn sm" data-act="mManual" data-slot="' + slot + '" data-kind="' + kind + '">Вписати дані вручну</button>');
+    if (d) {
+      html += '<div class="row-between"><b>' + esc(d.name || M.query) + '</b>' + (d.cached ? '<span class="chip">збережене</span>' : '') + (d.demo ? '<span class="chip new">демо</span>' : '') + '</div>' +
+        '<div class="list">' + MFIELDS[kind].map(function (f) {
+          return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left;min-height:44px" data-act="mEdit" data-slot="' + slot + '" data-kind="' + kind + '" data-key="' + f[0] + '"><span class="grow small">' + f[1] + '</span><b>' + mval(d[f[0]]) + '</b></button>';
+        }).join('') + '</div>';
+      if (d.notes) html += '<p class="hint" style="margin:0">' + esc(d.notes) + '</p>';
+      var checks = checksFn ? checksFn(d) : [];
+      if (checks.length) html += '<span class="label">Перевірка з вашим розрахунком</span><div class="list">' + checks.join('') + '</div>';
+      if (d.sources && d.sources.length) html += '<span class="small muted">Джерела:</span>' + d.sources.map(function (x) { return '<a class="small" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.title || x.url) + '</a>'; }).join('');
+      html += '<p class="hint" style="margin:0">Цифри знайдені автоматично — звірте з паспортом. Натисніть на рядок, щоб виправити.</p>' +
+        '<div class="btns"><button type="button" class="btn sm" data-act="mFresh" data-slot="' + slot + '" data-kind="' + kind + '">Шукати знову</button><button type="button" class="btn sm danger" data-act="mClear" data-slot="' + slot + '">Прибрати</button></div>';
+    }
+    return html + '</section>';
+  }
+  function mLookup(slot, kind, fresh) {
+    var inp = document.querySelector('[data-model-q="' + slot + '"]');
+    var q = inp ? inp.value.trim() : '';
+    if (!q) throw new Error('Впишіть модель');
+    S.models[slot] = { query: q, loading: true };
+    draw();
+    return VI.api('POST', 'lookup', { kind: kind, query: q, fresh: !!fresh }).then(function (d) {
+      S.models[slot] = { query: q, data: d };
+    }).catch(function (e) {
+      S.models[slot] = { query: q, error: e.message };
+    }).then(function () { save(); if (location.hash.indexOf('#/vypocet') === 0) draw(); });
+  }
+  function expNeed() {   // heating expansion vessel need (same formula as the tool)
+    var E = S.tools.exp, vo = num(E.vo, 0) || heatWaterVolume();
+    if (!vo) return null;
+    var n = nExp(num(E.tmax, 80)), pd = num(E.h, 5) * 0.0981 + 0.2, ph = num(E.pmax, 2.5);
+    return ph > pd ? 1.3 * vo * n * (ph + 1) / (ph - pd) : null;
+  }
+  function checksKotel(d) {
+    var r = calcHeat(), out = [];
+    if (!r.rooms.length) return [check(null, 'Додайте кімнати в «Опалення», щоб порівняти котел з потребою будинку.')];
+    var need = r.boilerKw, mild = r.total / 1000 * (20 - 5) / (20 - T_OUT);
+    if (d.power_max_kw != null) out.push(check(d.power_max_kw >= need, 'Потужність ' + r1(d.power_max_kw) + ' кВт ' + (d.power_max_kw >= need ? '≥' : '<') + ' потрібно ' + r1(need) + ' кВт (тепловтрати + 10 %).'));
+    if (d.power_min_kw != null) out.push(check(d.power_min_kw <= mild, 'Мінімальна ' + r1(d.power_min_kw) + ' кВт; при +5 °C будинку треба ≈ ' + r1(mild) + ' кВт.' + (d.power_min_kw > mild ? ' Котел часто вмикатиметься й вимикатиметься (тактування).' : '')));
+    if (d.max_flow_temp_c != null) out.push(check(d.max_flow_temp_c >= num(S.heat.tf, 70), 'Макс. подача ' + d.max_flow_temp_c + ' °C, у розрахунку ' + num(S.heat.tf, 70) + ' °C.'));
+    var en = expNeed();
+    if (d.expansion_vessel_l != null && en) out.push(check(d.expansion_vessel_l >= en, 'Вбудований бак ' + d.expansion_vessel_l + ' л, потрібно ≈ ' + r1(en) + ' л.' + (d.expansion_vessel_l < en ? ' Додайте окремий бак (вкладка «Ще» → «Бак»).' : '')));
+    if (d.pump_head_m != null) out.push(check(d.pump_head_m >= r.pumpKpa / 9.81, 'Насос котла ' + r1(d.pump_head_m) + ' м, системі треба ≈ ' + r1(r.pumpKpa / 9.81) + ' м.'));
+    if (d.dhw_power_kw != null || d.builtin_tank_l != null) out.push(check(null, 'Гаряча вода: ' + (d.dhw_power_kw != null ? r1(d.dhw_power_kw) + ' кВт' : '') + (d.builtin_tank_l ? ', бойлер ' + d.builtin_tank_l + ' л' : '') + '. Порівняйте з вкладкою «Бойлер».'));
+    return out;
+  }
+  function checksBojler(d) {
+    var b = calcBoiler(), out = [], p = num(S.water.p, 3);
+    if (d.volume_l != null) out.push(check(d.volume_l >= b.need * 0.95, 'Об’єм ' + d.volume_l + ' л, рекомендовано ' + b.size + ' л (' + num(S.boiler.people, 4) + ' осіб).'));
+    if (d.element_kw) {
+      var h = (d.volume_l || b.size) * 1.163 * 45 / 1000 / d.element_kw;
+      out.push(check(S.boiler.heat === 'night' ? h <= 8 : null, 'ТЕН ' + r1(d.element_kw) + ' кВт нагріває весь бак ≈ за ' + r1(h) + ' год' + (S.boiler.heat === 'night' ? ' (нічний тариф — 8 год).' : '.')));
+    }
+    if (d.coil_kw) out.push(check(null, 'Від котла через змійовик ' + r1(d.coil_kw) + ' кВт — нагрів ≈ ' + Math.round((d.volume_l || b.size) * 1.163 * 45 / 1000 / d.coil_kw * 60) + ' хв. Котел має дати щонайменше ' + r1(d.coil_kw) + ' кВт.'));
+    if (d.max_pressure_bar != null) out.push(check(p <= d.max_pressure_bar * 0.8, 'Макс. тиск бойлера ' + d.max_pressure_bar + ' бар, у мережі ' + p + ' бар.' + (p > d.max_pressure_bar * 0.8 ? ' Поставте редуктор тиску.' : '')));
+    out.push(check(null, 'Обов’язково: запобіжний клапан і розширювальний бак для гарячої води (вкладка «Ще» → «Бак»).'));
+    return out;
+  }
+  function parseRange(s) { var m = String(s || '').replace(/,/g, '.').match(/(\d+(?:\.\d+)?)\s*[-–…]\s*(\d+(?:\.\d+)?)/); return m ? [Number(m[1]), Number(m[2])] : null; }
+  function checksKol(need, extra) {
+    return function (d) {
+      var out = [];
+      if (d.outlets != null && need != null) out.push(check(d.outlets >= need, 'Виходів ' + d.outlets + ', потрібно ' + need + '.' + (d.outlets > need ? ' Зайві закрийте заглушками.' : '')));
+      if (extra) out = out.concat(extra(d));
+      return out;
+    };
+  }
+  function kolWaterChecks() {
+    var rm = calcWaterManifold();
+    return checksKol(rm.nC, function (d) {
+      var o = [];
+      if (rm.nH) o.push(check(null, 'Для гарячої води потрібен ще один колектор на ' + rm.nH + ' виходів.'));
+      if (d.max_pressure_bar != null) o.push(check(num(S.water.p, 3) <= d.max_pressure_bar, 'Макс. тиск ' + d.max_pressure_bar + ' бар, у мережі ' + num(S.water.p, 3) + ' бар.'));
+      if (d.inlet && rm.mainC) o.push(check(null, 'Вхід ' + esc(d.inlet) + ' — труба до колектора ' + esc(dimName(waterMats().cold, rm.mainC.sz)) + '. Потрібен перехідник під цей вхід.'));
+      return o;
+    });
+  }
+  function kolHeatChecks() {
+    var r = calcHeat();
+    return checksKol(r.outs || 0, function (d) {
+      var o = [];
+      if (d.max_temp_c != null) o.push(check(d.max_temp_c >= num(S.heat.tf, 70), 'Макс. температура ' + d.max_temp_c + ' °C, подача ' + num(S.heat.tf, 70) + ' °C.'));
+      return o;
+    });
+  }
+  function kolFloorChecks() {
+    var f = calcFloor();
+    return checksKol(f.loops, function (d) {
+      var o = [], rg = parseRange(d.flowmeter_range_lmin);
+      var flows = f.rows.map(function (x) { return x.loopLs * 60; });   // л/хв на контур
+      if (rg && flows.length) {
+        var mx = Math.max.apply(null, flows), mn = Math.min.apply(null, flows);
+        o.push(check(mx <= rg[1], 'Витрата на контур ' + r2(mn) + '–' + r2(mx) + ' л/хв (при різниці 5 °C), витратоміри ' + rg[0] + '–' + rg[1] + ' л/хв.'));
+      }
+      if (d.flowmeters === false) o.push(check(null, 'Без витратомірів контури складніше налаштувати — краще колектор з витратомірами.'));
+      return o;
+    });
+  }
+  function checksRad(x) {
+    return function (d) {
+      var out = [], H = S.heat, dt = (num(H.tf, 70) + num(H.tr, 55)) / 2 - num(x.r.t, 20);
+      if (d.output_w_75_65_20 && dt > 5) {
+        var real = d.output_w_75_65_20 * Math.pow(dt / 50, d.exponent_n || 1.3), need = x.rad / x.n;
+        out.push(check(real >= need * 0.97, 'При ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C дає ≈ ' + Math.round(real) + ' Вт, кімнаті треба ' + Math.round(need) + ' Вт' + (x.n > 1 ? ' на кожен з ' + x.n : '') + '.' + (real < need * 0.97 ? ' Візьміть довший або тип 22/33.' : '')));
+      }
+      return out;
+    };
+  }
+  function checksPump(needKpa, flowM3h) {
+    return function (d) {
+      var out = [];
+      if (d.max_head_m != null) out.push(check(d.max_head_m >= needKpa / 9.81, 'Макс. напір ' + r1(d.max_head_m) + ' м, потрібно ≈ ' + r1(needKpa / 9.81) + ' м.'));
+      if (d.max_flow_m3h != null) out.push(check(d.max_flow_m3h >= flowM3h, 'Макс. витрата ' + r2(d.max_flow_m3h) + ' м³/год, потрібно ' + r2(flowM3h) + ' м³/год.'));
+      return out;
+    };
+  }
+  function modelActs() {
+    return {
+      mLookup: function (el) { return mLookup(el.dataset.slot, el.dataset.kind); },
+      mFresh: function (el) { return mLookup(el.dataset.slot, el.dataset.kind, true); },
+      mClear: function (el) { delete S.models[el.dataset.slot]; save(); draw(); },
+      mManual: function (el) { var M = S.models[el.dataset.slot] || {}; S.models[el.dataset.slot] = { query: M.query, data: { name: M.query || 'Моя модель', sources: [] } }; save(); draw(); },
+      mEdit: function (el) {
+        var d = model(el.dataset.slot), key = el.dataset.key, f = MFIELDS[el.dataset.kind].find(function (x) { return x[0] === key; });
+        VI.openDlg('<form><h2>' + esc(f[1]) + '</h2>' + fld('', 'v', d[key] == null ? '' : d[key]) + VI.dlgButtons('Готово') + '</form>', function (fd) {
+          var v = String(fd.get('v')).trim(), n = Number(v.replace(',', '.'));
+          d[key] = v === '' ? null : /^(так|ano|yes|true)$/i.test(v) ? true : /^(ні|ne|no|false)$/i.test(v) ? false : isFinite(n) && v !== '' ? n : v;
+          save(); draw();
+        });
+      }
+    };
+  }
+
+  // ======================================================================
+  // PLAN: будинок по поверхах, кімнати по порядку від котла / колектора → схема, перенесення в розрахунки, варіанти
+  // ======================================================================
+  function P() {
+    if (!S.plan) S.plan = { floors: 1, basement: false, h: 2.9, src: 0, layer: 'heat', heatStyle: 'manifold', waterStyle: 'manifold' };
+    return S.plan;
+  }
+  function levels() {
+    var p = P(), out = [];
+    if (p.basement) out.push(-1);
+    for (var i = 0; i < Math.max(1, num(p.floors, 1)); i++) out.push(i);
+    return out;
+  }
+  function levelName(l) { return l === -1 ? 'Підвал' : l === 0 ? '1-й поверх (přízemí)' : (l + 1) + '-й поверх'; }
+  function levelShort(l) { return l === -1 ? 'Підвал' : (l + 1) + ' пов.'; }
+  function rLevel(r) { return num(r.level, 0); }
+  function rDist(r, i) { return r.dist != null && r.dist !== '' ? num(r.dist, 3) : 3 * (i + 1); }
+  function vert(r) { return Math.abs(rLevel(r) - num(P().src, 0)) * num(P().h, 2.9); }
+  function plUa(n, one, few, many) { n = Math.abs(Math.round(n)) % 100; var d = n % 10; return n > 10 && n < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many; }
+  function roomsSorted() {
+    return S.heat.rooms.map(function (r, i) { return { r: r, i: i, d: rDist(r, i) }; })
+      .sort(function (a, b) { return rLevel(b.r) - rLevel(a.r) || a.d - b.d; });
+  }
+  function roomFx(r) { var o = {}; Object.keys(r.fx || {}).forEach(function (k) { if (num(r.fx[k], 0) > 0 && FXK[k]) o[k] = num(r.fx[k], 0); }); return o; }
+
+  // Перенести план у всі розрахунки
+  function applyPlan(heatStyle, waterStyle) {
+    var p = P(), h = num(p.h, 2.9), src = num(p.src, 0), lv = levels();
+    heatStyle = heatStyle || p.heatStyle; waterStyle = waterStyle || p.waterStyle;
+    var rooms = roomsSorted();
+    function lineLen(x, perFloor) { return Math.round((x.d + (perFloor ? 0 : vert(x.r)) + 1) * 10) / 10; }
+    rooms.forEach(function (x) { x.r.dist = x.d; x.r.line = lineLen(x, heatStyle === 'floor'); x.r.fdist = x.d; });
+    // ---- heating
+    if (heatStyle === 'manifold' || heatStyle === 'floor') { S.heat.input = 'manifold'; S.heat.mfMain = 2; S.heat.mfPer = heatStyle === 'floor'; S.heat.mfFeed = {}; }
+    else {
+      S.heat.input = 'sections';
+      var secs = [{ id: 'hm', name: 'Від котла до 1-го трійника', parent: '0', length: num(p.mainLen, 1), elbows: 2, rads: [] }], riser = {};
+      riser[src] = 'hm';
+      lv.filter(function (l) { return l > src; }).forEach(function (l) { var id = 'hr' + l; secs.push({ id: id, name: 'Стояк → ' + levelShort(l), parent: riser[l - 1] || '0', length: h, elbows: 0, rads: [] }); riser[l] = id; });
+      lv.filter(function (l) { return l < src; }).sort(function (a, b) { return b - a; }).forEach(function (l) { var id = 'hr' + l; secs.push({ id: id, name: 'Стояк → ' + levelShort(l), parent: riser[l + 1] || '0', length: h, elbows: 0, rads: [] }); riser[l] = id; });
+      lv.forEach(function (l) {
+        var prev = riser[l], pd = 0;
+        rooms.filter(function (x) { return rLevel(x.r) === l && split(x.r).rad > 0; }).forEach(function (x) {
+          var id = 'hs' + x.r.id;
+          secs.push({ id: id, name: 'До: ' + x.r.name, parent: prev, length: Math.max(0.5, x.d - pd), elbows: 2, rads: [x.r.id] });
+          prev = id; pd = x.d;
+        });
+      });
+      S.heat.sections = secs;
+    }
+    // ---- water
+    var anyFx = rooms.some(function (x) { return Object.keys(roomFx(x.r)).length; });
+    if (anyFx) {
+      if (waterStyle === 'manifold' || waterStyle === 'floor') {
+        var wpf = waterStyle === 'floor';
+        S.water.input = 'manifold'; S.water.mfMain = 2; S.water.mfPer = wpf; S.water.mfFeed = {};
+        S.water.lines = [];
+        rooms.forEach(function (x) { var fx = roomFx(x.r); Object.keys(fx).forEach(function (k) { for (var n = 0; n < fx[k]; n++) S.water.lines.push({ fx: k, len: lineLen(x, wpf), name: x.r.name, lv: rLevel(x.r) }); }); });
+      } else {
+        S.water.input = 'sections';
+        var ws = [{ id: 'wm', name: 'Від лічильника до 1-го трійника', parent: '0', length: num(p.mainLen, 1), rise: 0, elbows: 2, fx: {} }], wr = {};
+        wr[src] = 'wm';
+        lv.filter(function (l) { return l > src; }).forEach(function (l) { var id = 'wr' + l; ws.push({ id: id, name: 'Стояк → ' + levelShort(l), parent: wr[l - 1] || '0', length: h, rise: h, elbows: 0, fx: {} }); wr[l] = id; });
+        lv.filter(function (l) { return l < src; }).sort(function (a, b) { return b - a; }).forEach(function (l) { var id = 'wr' + l; ws.push({ id: id, name: 'Стояк → ' + levelShort(l), parent: wr[l + 1] || '0', length: h, rise: -h, elbows: 0, fx: {} }); wr[l] = id; });
+        lv.forEach(function (l) {
+          var prev = wr[l], pd = 0;
+          rooms.filter(function (x) { return rLevel(x.r) === l && Object.keys(roomFx(x.r)).length; }).forEach(function (x) {
+            var id = 'ws' + x.r.id;
+            ws.push({ id: id, name: 'До: ' + x.r.name, parent: prev, length: Math.max(0.5, x.d - pd), rise: 0, elbows: 2, fx: roomFx(x.r) });
+            prev = id; pd = x.d;
+          });
+        });
+        S.water.sections = ws;
+      }
+      // ---- sewer
+      var sfx = {};
+      var map = { umyv: 'umyv', wc: 'wc75', bidet: 'bidet', sprcha: 'sprcha', vana: 'vana', drez: 'drez', mycka: 'mycka', pracka: 'pracka', vylevka: 'vylevka', pisoar: 'pisoar' };
+      rooms.forEach(function (x) { var fx = roomFx(x.r); Object.keys(fx).forEach(function (k) { if (map[k]) sfx[map[k]] = (sfx[map[k]] || 0) + fx[k]; }); });
+      S.sewer.fx = sfx;
+      var wl = rooms.filter(function (x) { return Object.keys(roomFx(x.r)).length; }).map(function (x) { return rLevel(x.r); });
+      S.sewer.stack = Math.round(((Math.max.apply(null, wl) - Math.min(0, Math.min.apply(null, wl)) + 1) * h + 1) * 10) / 10;
+    }
+    S.tools.exp.h = Math.round(((Math.max.apply(null, lv) - src) * h + 1.5) * 10) / 10;
+    p.heatStyle = heatStyle; p.waterStyle = waterStyle;
+  }
+
+  // ---- variants: same house, different systems ----
+  var PRICES = null, PRICES_AT = 0, PRICE_LIST = [];
+  // supplier names differ from ours ("PPR trubka PN20 20x3,4 mm" vs "Trubka PPR PN20 20×3,4"): match by tokens
+  var NOISE = { mm: 1, ks: 1, m: 1, bm: 1, cena: 1, za: 1, 'с': 1 };
+  function toks(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/\b(pn|dn)\s+(\d)/g, '$1$2').replace(/(\d)\s*[x×*]\s*(\d)/g, '$1x$2').replace(/(\d),(\d)/g, '$1.$2').replace(/°/g, '')
+      .split(/[^a-z0-9.\u0400-\u04ff]+/).filter(function (w) { return w && !NOISE[w]; });
+  }
+  function fuzzyFind(list, it) {
+    var exact = list.find(function (c) { return c.name === it.name || (c.name_cz && (c.name_cz === it.name_cz || c.name_cz === it.name)); });
+    if (exact) return exact;
+    var T = toks(it.name_cz || it.name); if (T.length < 2) return null;
+    var nums = T.filter(function (w) { return /\d/.test(w); }), best = null, bs = 0;
+    list.forEach(function (c) {
+      var C = toks(c.name_cz || c.name), set = {};
+      C.forEach(function (w) { set[w] = 1; });
+      if (!nums.every(function (w) { return set[w]; })) return;
+      var hit = T.filter(function (w) { return set[w]; }).length / T.length;
+      if (hit >= 0.75 && (hit > bs || (hit === bs && best && C.length < toks(best.name_cz || best.name).length))) { best = c; bs = hit; }
+    });
+    return best;
+  }
+  function priceFor(it) { var c = fuzzyFind(PRICE_LIST, it); return c ? c.price : 0; }
+  function loadPrices() {
+    if (PRICES && Date.now() - PRICES_AT < 60000) return Promise.resolve(PRICES);
+    return Promise.all([VI.api('GET', 'catalog').catch(function () { return []; }), VI.api('GET', 'stock').catch(function () { return []; })]).then(function (r) {
+      PRICES = {}; PRICES_AT = Date.now();
+      PRICE_LIST = r[1].concat(r[0].filter(function (c) { return c.kind !== 'work'; })).filter(function (c) { return c.price; });
+      PRICE_LIST.forEach(function (c) { PRICES[c.name] = c.price; if (c.name_cz) PRICES[c.name_cz] = c.price; });
+      return PRICES;
+    });
+  }
+  function summarize(bag) {
+    var o = { pipe: 0, fit: 0, valve: 0, rad: 0, cost: 0, priced: 0, unpriced: 0 };
+    bag.list().forEach(function (it) {
+      var q = it.unit === 'м' ? Math.ceil(it.qty) : Math.round(it.qty);
+      if (it.group === 'pipe') o.pipe += q; else if (it.group === 'fit') o.fit += q; else if (it.group === 'valve') o.valve += q; else if (it.group === 'rad') o.rad += q;
+      var pr = PRICES && (PRICES[it.name] || PRICES[it.name_cz] || priceFor(it));
+      if (pr) { o.cost += pr * q; o.priced++; } else o.unpriced++;
+    });
+    return o;
+  }
+  var VARIANTS = [
+    { k: 'rt', ua: 'Радіатори, трійники (магістраль)', heat: 'tee', fl: 'none', pro: 'Найменше труби, звично', con: 'З’єднання в підлозі/стінах, складніше балансувати' },
+    { k: 'rm', ua: 'Радіатори через колектор', heat: 'manifold', fl: 'none', pro: 'Кожен радіатор окремо, без з’єднань у підлозі', con: 'Більше труби, потрібен колектор' },
+    { k: 'rf', ua: 'Радіатори, колектор на кожному поверсі', heat: 'floor', fl: 'none', multi: true, pro: 'Коротші лінії, на кожному поверсі все перекривається окремо', con: 'Кілька колекторів і шаф' },
+    { k: 'ff', ua: 'Тепла підлога всюди (радіатор догріває, де треба)', heat: 'manifold', fl: 'both', pro: 'Комфорт, низька температура — ідеально для теплового насоса', con: 'Дорожче, довше гріє, потрібна стяжка' },
+    { k: 'mix', ua: 'Підлога у ванних + радіатори', heat: 'manifold', fl: 'bath', pro: 'Тепла підлога там, де найприємніше', con: 'Потрібен змішувальний вузол при котлі 70 °C' }
+  ];
+  function computeVariant(v, waterStyle) {
+    var keep = JSON.stringify(S), out;
+    try {
+      S.heat.rooms.forEach(function (r) { r.floor = v.fl === 'none' ? false : v.fl === 'both' ? 'both' : (num(r.t, 20) >= 23 ? 'only' : false); });
+      applyPlan(v.heat, waterStyle);
+      var all = new Bag();
+      ['heat', 'floor', 'water'].forEach(function (m) { if (m === 'water' && !(S.water.lines || []).length && !S.water.sections.length) return; bagFor(m).list().forEach(function (it) { all.add(it.name, it.name_cz, it.unit, it.qty, it.group); }); });
+      var h = calcHeat(), f = calcFloor();
+      out = summarize(all);
+      out.pump = h.totalRad > 0 ? h.pumpKpa / 9.81 : 0; out.fl = f.totalQ || 0; out.loops = f.loops || 0; out.mix = f.mix;
+    } finally { S = JSON.parse(keep); }
+    return out;
+  }
+  function pickVariant(k) {
+    var v = VARIANTS.find(function (x) { return x.k === k; });
+    S.heat.rooms.forEach(function (r) { r.floor = v.fl === 'none' ? false : v.fl === 'both' ? 'both' : (num(r.t, 20) >= 23 ? 'only' : false); });
+    applyPlan(v.heat, P().waterStyle);
+  }
+
+  // ---- SVG schematic ----
+  var FXI = { umyv: 'Ум', wc: 'WC', bidet: 'Бд', sprcha: 'Душ', vana: 'Ван', drez: 'Мий', mycka: 'ПММ', pracka: 'Прк', vylevka: 'Вил', zahrada: 'Сад', pisoar: 'Пс' };
+  function planSvg() {
+    var p = P(), layer = p.layer || 'heat', lv = levels().slice().sort(function (a, b) { return b - a; });
+    var src = num(p.src, 0), rooms = roomsSorted();
+    var H = S.heat, hr = calcHeat(), fr = calcFloor();
+    var mHeat = MAT[H.mat] || MAT.multi;
+    var BAND = 164, X0 = 130, GAP = 18, PAD = 12, LY = 130;
+    // діаметри по ділянках (лише коли розведено трійниками)
+    var wsr = layer === 'water' && S.water.input === 'sections' && S.water.sections.length ? calcWaterSections() : null;
+    var hinfo = layer === 'heat' && S.heat.input === 'sections' ? hr.info : null;
+    var WM = waterMats();
+    function dLab(id) {
+      if (hinfo && hinfo[id]) return dShort(mHeat, hinfo[id].sz);
+      var i = wsr && wsr.info[id];
+      return i ? 'х' + dShort(WM.cold, i.c) + (i.h ? ' г' + dShort(WM.hot, i.h) : '') : null;
+    }
+    function rLab(id) {
+      if (hinfo && hinfo[id]) return hinfo[id].redIn ? redTxt(mHeat, hinfo[id].redIn) : null;
+      var i = wsr && wsr.info[id];
+      if (!i) return null;
+      if (i.redIn && i.redInH) return 'х' + redTxt(WM.cold, i.redIn) + ' г' + redTxt(WM.hot, i.redInH);
+      return i.redIn ? (i.h ? 'х' : '') + redTxt(WM.cold, i.redIn) : i.redInH ? 'г' + redTxt(WM.hot, i.redInH) : null;
+    }
+    var pre = layer === 'heat' ? 'h' : 'w';
+    function tx(x, y, s, o) { o = o || {}; return '<text x="' + x + '" y="' + y + '" font-size="' + (o.fs || 11) + '" font-weight="800" fill="' + (o.c || '#15202B') + '" text-anchor="' + (o.a || 'middle') + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(s) + '</text>'; }
+    var lastEnd = 0;
+    function redMark(x, y, s) {
+      var tx0 = Math.max(x - 4, lastEnd + 8); lastEnd = tx0 + (s.length + 2) * 6.4;
+      return '<rect x="' + (x - 5) + '" y="' + (y - 5) + '" width="10" height="10" transform="rotate(45 ' + x + ' ' + y + ')" fill="#F59E0B" stroke="#fff" stroke-width="1.5"/>' + tx(tx0, y + 20, '⇣ ' + s, { c: '#B45309', a: 'start', fs: 10.5 });
+    }
+    var bands = {}, maxW = X0 + 120;
+    lv.forEach(function (l, bi) {
+      var x = X0 + 24, list = rooms.filter(function (r) { return rLevel(r.r) === l; });
+      bands[l] = { y: PAD + bi * BAND, rooms: list.map(function (r) { var w = Math.max(96, Math.min(190, num(r.r.area, 10) * 6)); var o = { x: x, w: w, r: r }; x += w + GAP; return o; }) };
+      maxW = Math.max(maxW, x + 10);
+    });
+    var W = maxW, Ht = PAD * 2 + lv.length * BAND;
+    var col = layer === 'heat' ? ['#C2410C', '#1D5FA8'] : layer === 'water' ? ['#1D5FA8', '#C2410C'] : ['#7A5B3A', '#7A5B3A'];
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + Ht + '" width="' + W + '" height="' + Ht + '" role="img" aria-label="Схема будинку: ' + (layer === 'heat' ? 'опалення' : layer === 'water' ? 'вода' : 'каналізація') + '" style="font-family:Manrope,system-ui,sans-serif">';
+    // floors
+    lv.forEach(function (l) {
+      var y = bands[l].y;
+      svg += '<rect x="2" y="' + y + '" width="' + (W - 4) + '" height="' + (BAND - 8) + '" rx="12" fill="' + (l === src ? '#F7F8F5' : '#FFFFFF') + '" stroke="#E2E4E0"/>' +
+        '<text x="12" y="' + (y + 20) + '" font-size="12" font-weight="800" fill="#5B6470">' + esc(levelShort(l)) + '</text>';
+    });
+    // riser
+    var sy0 = (bands[num(p.src, 0)] ? bands[num(p.src, 0)].y : bands[lv[0]].y) + 66;
+    var top = Math.min(sy0, bands[lv[0]].y + LY), bot = Math.max(sy0, bands[lv[lv.length - 1]].y + LY);
+    if (lv.length) {
+      svg += '<line x1="' + (X0 - 6) + '" y1="' + top + '" x2="' + (X0 - 6) + '" y2="' + bot + '" stroke="' + col[0] + '" stroke-width="4"/>';
+      if (layer !== 'sewer') svg += '<line x1="' + (X0 + 2) + '" y1="' + top + '" x2="' + (X0 + 2) + '" y2="' + bot + '" stroke="' + col[1] + '" stroke-width="3" stroke-dasharray="' + (layer === 'water' ? '6 4' : '0') + '"/>';
+    }
+    // source
+    var sy = bands[src] ? bands[src].y : bands[lv[0]].y;
+    var mainD = dLab(pre + 'm');
+    var srcText = layer === 'heat' ? ['Котел', mainD ? 'вихід ' + mainD + ' мм' : S.heat.input === 'manifold' ? '+ колектор' : ''] : layer === 'water' ? ['Лічильник', mainD ? mainD + ' мм' : S.water.input === 'manifold' ? '+ колектор' : ''] : ['Стояк', 'HT/KG'];
+    svg += '<rect x="14" y="' + (sy + 34) + '" width="98" height="64" rx="10" fill="#15202B"/><text x="63" y="' + (sy + 60) + '" font-size="12" font-weight="800" fill="#fff" text-anchor="middle">' + srcText[0] + '</text><text x="63" y="' + (sy + 78) + '" font-size="11" fill="#C9CFD6" text-anchor="middle">' + srcText[1] + '</text>' +
+      '<line x1="112" y1="' + (sy + 66) + '" x2="' + (X0 - 6) + '" y2="' + (sy + 66) + '" stroke="' + col[0] + '" stroke-width="4"/>';
+    // rooms
+    lv.forEach(function (l) {
+      var b = bands[l], ly = b.y + LY;
+      if (b.rooms.length) {
+        var last = b.rooms[b.rooms.length - 1];
+        svg += '<line x1="' + (X0 - 6) + '" y1="' + ly + '" x2="' + (last.x + last.w / 2) + '" y2="' + ly + '" stroke="' + col[0] + '" stroke-width="3"/>';
+        if (layer !== 'sewer') svg += '<line x1="' + (X0 + 2) + '" y1="' + (ly + 7) + '" x2="' + (last.x + last.w / 2) + '" y2="' + (ly + 7) + '" stroke="' + col[1] + '" stroke-width="2.5" stroke-dasharray="' + (layer === 'water' ? '6 4' : '0') + '"/>';
+      }
+      b.rooms.forEach(function (o) {
+        var r = o.r.r, sp = split(r), fx = roomFx(r), fxs = Object.keys(fx), mode = fmode(r);
+        var hasLoad = layer === 'heat' ? sp.q > 0 : fxs.length > 0;
+        var onTrunk = layer === 'heat' ? sp.rad > 0 : hasLoad;   // підлога живиться від свого колектора
+        var fill = mode !== 'none' && layer === 'heat' ? '#FDF1E7' : '#FFFFFF';
+        svg += '<rect x="' + o.x + '" y="' + (b.y + 26) + '" width="' + o.w + '" height="80" rx="10" fill="' + fill + '" stroke="' + (hasLoad ? '#15202B' : '#C9CDC5') + '" stroke-width="1.5"/>' +
+          '<text x="' + (o.x + 8) + '" y="' + (b.y + 44) + '" font-size="12" font-weight="800" fill="#15202B">' + esc(r.name.slice(0, 18)) + '</text>' +
+          '<text x="' + (o.x + 8) + '" y="' + (b.y + 60) + '" font-size="10.5" fill="#5B6470">' + num(r.area, 0) + ' м² · ' + o.r.d + ' м від ' + (layer === 'heat' ? 'котла' : 'вводу') + '</text>';
+        var line2 = '', line3 = '';
+        if (layer === 'heat') {
+          line2 = Math.round(sp.q) + ' Вт';
+          var nH = Math.max(1, num(r.rads, 1)), hz = sp.rad > 0 ? pickHeater(r, sp.rad / nH) : sp.el > 0 ? pickHeater(r, sp.el / nH) : null;
+          var hs = hz ? (nH > 1 ? nH + '× ' : '') + hz.short : '';
+          line3 = mode === 'only' ? 'тепла підлога' : mode === 'both' ? (hz ? 'підл. + ' + hs : 'тепла підлога') : hs || 'радіатор';
+          var br = (hr.branches || []).find(function (x) { return x.name === r.name; });
+          if (br) line2 += ' · ' + dShort(mHeat, br.sz) + ' мм';
+        } else if (layer === 'water') {
+          line2 = fxs.map(function (k) { return (FXI[k] || k) + (fx[k] > 1 ? '×' + fx[k] : ''); }).join(' ') || '—';
+          var rw = (calcWaterManifold().rows || []).filter(function (x) { return x.l.name === r.name; });
+          if (rw.length) line3 = 'лінії: ' + rw.map(function (x) { return dShort(waterMats().cold, x.c); }).join(', ') + ' мм';
+        } else {
+          var dn = 0;
+          fxs.forEach(function (k) { var m = { wc: 100, vana: 50, sprcha: 50, drez: 50, mycka: 50, pracka: 50, umyv: 40, bidet: 40, vylevka: 70, pisoar: 50 }[k] || 50; dn = Math.max(dn, m); });
+          line2 = fxs.map(function (k) { return FXI[k] || k; }).join(' ') || '—';
+          line3 = dn ? 'до стояка ' + htName(dn) : '';
+        }
+        svg += '<text x="' + (o.x + 8) + '" y="' + (b.y + 78) + '" font-size="11" fill="#15202B">' + esc(line2) + '</text>' +
+          '<text x="' + (o.x + 8) + '" y="' + (b.y + 94) + '" font-size="10.5" fill="' + col[0] + '" font-weight="700">' + esc(line3) + '</text>';
+        if (onTrunk) svg += '<line x1="' + (o.x + o.w / 2) + '" y1="' + (b.y + 106) + '" x2="' + (o.x + o.w / 2) + '" y2="' + ly + '" stroke="' + col[0] + '" stroke-width="2.5"/><circle cx="' + (o.x + o.w / 2) + '" cy="' + ly + '" r="4" fill="' + col[0] + '"/>';
+      });
+      // діаметри на магістралі та редукції
+      if (layer !== 'sewer' && (hinfo || wsr)) {
+        var xp = X0 - 6; lastEnd = 0;
+        if (l !== num(p.src, 0)) {
+          var rd = dLab(pre + 'r' + l), rr = rLab(pre + 'r' + l);
+          if (rd) svg += tx(X0 - 12, b.y + 62, 'стояк', { a: 'end', fs: 10, c: '#5B6470' }) + tx(X0 - 12, b.y + 76, rd + (layer === 'heat' ? ' мм' : ''), { a: 'end', c: col[0] });
+          if (rr) svg += tx(X0 - 12, b.y + 92, '⇣ ' + rr, { a: 'end', fs: 10.5, c: '#B45309' });
+        }
+        b.rooms.forEach(function (o) {
+          var id = pre + 's' + o.r.r.id, d = dLab(id);
+          if (!d) return;
+          var cx = o.x + o.w / 2, r = rLab(id);
+          svg += tx((xp + cx) / 2, ly - 6, d, { c: col[0] });
+          if (r) svg += redMark(xp + (xp === X0 - 6 ? 14 : 0), ly + 3, r);
+          xp = cx;
+        });
+      }
+    });
+    return svg + '</svg>';
+  }
+
+  // список ділянок магістралі: діаметр і де ставити перехід
+  function pipeList(layer) {
+    var list, info, kind = layer, title;
+    if (layer === 'heat' && S.heat.input === 'sections' && S.heat.sections.length) { list = S.heat.sections; info = calcHeat().info; title = 'Труби опалення по ділянках'; }
+    else if (layer === 'water' && S.water.input === 'sections' && S.water.sections.length) { list = S.water.sections; info = calcWaterSections().info; title = 'Труби води по ділянках'; }
+    else {
+      if (layer === 'sewer') return '';
+      var man = layer === 'heat' ? S.heat.input === 'manifold' : S.water.input === 'manifold';
+      return man ? '<p class="hint" style="margin:0">Розведено через колектор: від колектора до кожного ' + (layer === 'heat' ? 'радіатора' : 'приладу') + ' своя труба без переходів у стінах. Діаметри — у вкладці «' + (layer === 'heat' ? 'Опалення' : 'Вода') + '».</p>' : '';
+    }
+    if (!info) return '';
+    var m = MAT[S.heat.mat] || MAT.multi, M = waterMats(), nRed = 0;
+    var rows = list.map(function (s) {
+      var i = info[s.id]; if (!i) return '';
+      var chips = kind === 'heat' ? chipD(m, i.sz, true) : chipD(M.cold, i.c) + (i.h ? chipD(M.hot, i.h, true) : '');
+      var red = secRedHtml(kind, i); if (red) nRed++;
+      return '<div class="li" style="flex-wrap:wrap;gap:6px"><span class="grow" style="min-width:60%"><span class="t">' + esc(s.name) + '</span><span class="s">' + num(s.length, 0) + ' м' + (kind === 'heat' ? ' · ' + Math.round(i.w) + ' Вт' : ' · ' + r2(i.qC) + ' л/с') + '</span></span><span class="chips">' + chips + '</span>' +
+        (red ? '<span style="display:flex;flex-direction:column;gap:2px;width:100%">' + red + '</span>' : '') + '</div>';
+    }).join('');
+    return '<section class="section"><span class="label">' + title + '</span><div class="list">' + rows + '</div>' +
+      '<span class="hint">Діаметр підібрано за витратою на кожній ділянці (' + (kind === 'heat' ? 'швидкість до ' + num(S.heat.vmax, 0.5) + ' м/с і тертя до 150 Па/м' : 'ČSN 75 5455, швидкість до ' + num(S.water.vmax, 2) + ' м/с') + '). ' +
+      (nRed ? 'Помаранчеве ⇣ — де ставити перехід (редукцію): у трійнику, одразу на початку тоншої ділянки.' : 'Переходів на магістралі немає — одна товщина труби.') + ' Довжину ділянки можна змінити у вкладці «' + (kind === 'heat' ? 'Опалення' : 'Вода') + '» → «Ділянки».</span></section>';
+  }
+
+  function planHtml() {
+    var p = P(), lv = levels(), rooms = roomsSorted();
+    var html = '<section class="card"><span class="label">Будинок</span><div class="grid3">' +
+      '<label class="f">Поверхів<select data-bind="plan.floors">' + [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (num(p.floors, 1) === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+      bindInput('Висота поверху, м', 'plan.h', num(p.h, 2.9)) +
+      '<label class="f">Котел / ввід води<select data-bind="plan.src">' + lv.map(function (l) { return '<option value="' + l + '"' + (num(p.src, 0) === l ? ' selected' : '') + '>' + esc(levelShort(l)) + '</option>'; }).join('') + '</select></label></div>' +
+      '<label class="check"><input type="checkbox" data-bind="plan.basement"' + (p.basement ? ' checked' : '') + '> Є підвал</label>' +
+      '<span class="hint">Котел і колектор стоять в одному місці (котельня). Кімнати вписуйте по порядку: перша — найближче до котла, далі — дальші. Відстань можна виправити.</span></section>';
+    html += '<section class="section"><div class="row-between"><span class="label">Кімнати по поверхах</span><button type="button" class="btn sm" data-act="roomAdd">' + icon('plus', 16) + 'Кімната</button></div>';
+    if (!rooms.length) html += '<div class="empty">Кімнат ще немає.<br><br><button type="button" class="btn" data-act="planExample">Показати приклад (будинок 2 поверхи)</button></div>';
+    lv.slice().sort(function (a, b) { return b - a; }).forEach(function (l) {
+      var list = rooms.filter(function (x) { return rLevel(x.r) === l; });
+      if (!list.length) return;
+      html += '<span class="small muted" style="font-weight:800">' + esc(levelName(l)) + '</span><div class="list">' + list.map(function (x, k) {
+        var fx = roomFx(x.r), mode = fmode(x.r);
+        return '<div class="li"><span style="width:26px;height:26px;flex:none;border-radius:50%;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px">' + (k + 1) + '</span>' +
+          '<button type="button" class="grow" style="border:0;background:none;text-align:left;padding:0" data-act="roomEdit" data-id="' + x.r.id + '"><span class="t">' + esc(x.r.name) + '</span><span class="s">' + x.d + ' м · ' + num(x.r.area, 0) + ' м² · ' + (mode === 'none' ? 'радіатор' : mode === 'only' ? 'підлога' : 'підлога + рад.') +
+          (Object.keys(fx).length ? ' · ' + Object.keys(fx).map(function (f) { return FXI[f] + (fx[f] > 1 ? '×' + fx[f] : ''); }).join(' ') : '') + '</span></button>' +
+          '<span class="qty"><button type="button" aria-label="Ближче до котла" data-act="pMove" data-id="' + x.r.id + '" data-v="-1">↑</button><button type="button" aria-label="Далі від котла" data-act="pMove" data-id="' + x.r.id + '" data-v="1">↓</button></span></div>';
+      }).join('') + '</div>';
+    });
+    html += '</section>';
+    if (!rooms.length) return html;
+    html += VI.seg([['heat', 'Опалення'], ['water', 'Вода'], ['sewer', 'Каналізація']], p.layer || 'heat', 'pLayer') +
+      '<div class="card" style="padding:8px;overflow-x:auto">' + planSvg() + '</div>' +
+      '<p class="hint" style="margin:0">Схема, не креслення: кімнати стоять по порядку від котла. ' + ((p.layer || 'heat') === 'heat' ? 'Червона — подача, синя — зворот.' : (p.layer === 'water' ? 'Синя — холодна, червона пунктирна — гаряча; «х25 г20» — діаметри холодної й гарячої, мм.' : 'Коричнева — стоки до стояка.')) + ' Розміри труб з’являються після «Застосувати».</p>' + pipeList(p.layer || 'heat') +
+      '<section class="card"><span class="label">Як розвести</span><div class="grid2">' +
+      '<label class="f">Опалення<select data-bind="plan.heatStyle"><option value="manifold"' + (p.heatStyle === 'manifold' ? ' selected' : '') + '>Колектор</option><option value="floor"' + (p.heatStyle === 'floor' ? ' selected' : '') + '>Колектор на кожному поверсі</option><option value="tee"' + (p.heatStyle === 'tee' ? ' selected' : '') + '>Трійники (магістраль)</option></select></label>' +
+      '<label class="f">Вода<select data-bind="plan.waterStyle"><option value="manifold"' + (p.waterStyle === 'manifold' ? ' selected' : '') + '>Колектор</option><option value="floor"' + (p.waterStyle === 'floor' ? ' selected' : '') + '>Колектор на кожному поверсі</option><option value="tee"' + (p.waterStyle === 'tee' ? ' selected' : '') + '>Трійники (магістраль)</option></select></label></div>' +
+      '<button type="button" class="btn primary big block" data-act="pApply">' + icon('check', 20) + 'Застосувати план до всіх розрахунків</button>' +
+      '<span class="hint">Заповнить «Вода», «Каналізація», «Опалення», «Тепла підлога» й бак: довжини з відстаней і поверхів, прилади з кімнат.</span></section>';
+    // variants
+    html += '<section class="section"><div class="row-between"><span class="label">Варіанти опалення для цього будинку</span><button type="button" class="btn sm" data-act="pVar">Порахувати</button></div>';
+    if (VAR_RES) {
+      html += VARIANTS.filter(function (v) { return VAR_RES[v.k]; }).map(function (v) {
+        var x = VAR_RES[v.k];
+        return '<div class="card" style="gap:8px"><b>' + esc(v.ua) + '</b>' +
+          '<div class="grid3"><span><span class="small muted">Труби</span><br><b>' + x.pipe + ' м</b></span><span><span class="small muted">Фітинги</span><br><b>' + x.fit + ' шт</b></span><span><span class="small muted">Радіатори</span><br><b>' + x.rad + '</b></span></div>' +
+          (x.fl ? '<span class="small">Тепла підлога ' + r1(x.fl / 1000) + ' кВт · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + (x.mix ? ' · потрібне змішування' : '') + '</span>' : '') +
+          (x.priced ? '<span class="small">Матеріал з цінами з прайсу ≈ <b>' + VI.kc(x.cost) + '</b> (' + x.unpriced + ' поз. без ціни)</span>' : '<span class="small muted">Ціни: заповніть «Прайс» — тоді тут буде сума.</span>') +
+          '<span class="small" style="color:var(--green)">+ ' + esc(v.pro) + '</span><span class="small" style="color:#9A3412">− ' + esc(v.con) + '</span>' +
+          '<button type="button" class="btn sm dark" data-act="pPick" data-v="' + v.k + '">Вибрати цей варіант</button></div>';
+      }).join('') + '<p class="hint">Порівняння за матеріалом. Вода в усіх варіантах — як вибрано вище («' + (p.waterStyle === 'tee' ? 'трійники' : p.waterStyle === 'floor' ? 'колектор на кожному поверсі' : 'колектор') + '»).</p>';
+    } else html += '<p class="hint" style="margin:0">Порахує 4 варіанти: радіатори на трійниках, радіатори через колектор, тепла підлога всюди, підлога у ванних + радіатори.</p>';
+    return html + '</section>';
+  }
+  var VAR_RES = null;
+
+  function planExample() {
+    var p = P();
+    p.floors = 2; p.basement = false; p.h = 2.9; p.src = 0;
+    function R(name, area, t, level, dist, fx, floor, rads) { return { id: uid(), name: name, area: area, h: 2.6, t: t, rads: rads || 1, level: level, dist: dist, fx: fx || {}, floor: floor || false }; }
+    S.heat.rooms = [
+      R('Технічна + котел', 6, 18, 0, 1, { pracka: 1, vylevka: 1 }),
+      R('Кухня + вітальня', 34, 20, 0, 4, { drez: 1, mycka: 1 }, false, 2),
+      R('Туалет', 3, 20, 0, 5, { wc: 1, umyv: 1 }),
+      R('Коридор', 8, 18, 0, 6),
+      R('Ванна', 8, 24, 1, 3, { vana: 1, sprcha: 1, umyv: 1, wc: 1 }, 'only'),
+      R('Спальня', 16, 20, 1, 5),
+      R('Дитяча 1', 13, 20, 1, 8),
+      R('Дитяча 2', 12, 20, 1, 11)
+    ];
+    S.heat.sections = [];
+  }
+
+  function planActs() {
+    return {
+      pLayer: function (el) { P().layer = el.dataset.v; save(); draw(); },
+      planExample: function () { planExample(); VAR_RES = null; save(); draw(); },
+      pMove: function (el) {
+        var list = roomsSorted(), x = list.find(function (y) { return y.r.id === el.dataset.id; });
+        var same = list.filter(function (y) { return rLevel(y.r) === rLevel(x.r); });
+        var i = same.indexOf(x), j = i + Number(el.dataset.v);
+        if (j < 0 || j >= same.length) return;
+        var a = same[i], b = same[j], da = a.d, db = b.d;
+        if (da === db) db = da + Number(el.dataset.v);
+        a.r.dist = db; b.r.dist = da; VAR_RES = null; save(); draw();
+      },
+      pApply: function () { applyPlan(); save(); VI.toast('План перенесено в усі розрахунки'); draw(); },
+      pVar: function () {
+        return loadPrices().then(function () {
+          VAR_RES = {};
+          VARIANTS.forEach(function (v) { if (!v.multi || levels().length > 1) VAR_RES[v.k] = computeVariant(v, P().waterStyle); });
+          draw();
+        });
+      },
+      pPick: function (el) { pickVariant(el.dataset.v); save(); VI.toast('Варіант застосовано до розрахунків'); draw(); }
+    };
+  }
+
+  var pendingBag = null;
+  // ---------- main view ----------
+  var curQ = null;
+  function draw() {
+    var jobId = curQ && curQ.get('job');
+    var html = VI.top('Розрахунок', jobId ? '#/job/' + jobId + '/estimate' : '#/more', 'Вода · каналізація · опалення · підлога · бойлер') +
+      '<div class="chips" role="group" aria-label="Що рахуємо">' + [['plan', 'План будинку'], ['water', 'Вода'], ['sewer', 'Каналізація'], ['heat', 'Опалення'], ['floor', 'Тепла підлога'], ['boiler', 'Бойлер'], ['tools', 'Ще: бак, ізоляція…']].map(function (m) {
+        return '<button type="button" class="pill' + (S.mode === m[0] ? ' on' : '') + '" data-act="mode" data-v="' + m[0] + '">' + m[1] + '</button>';
+      }).join('') + '</div>';
+    html += ({ plan: planHtml, water: waterHtml, sewer: sewerHtml, heat: heatHtml, floor: floorHtml, boiler: boilerHtml, tools: toolsHtml }[S.mode] || waterHtml)();
+    html += '<button type="button" class="btn dark big block" data-act="whole">' + icon('calc', 20) + 'Весь об’єкт у кошторис (усі розділи разом)</button>';
+    var y = window.scrollY;
+    VI.app.innerHTML = VI.page(html);
+    window.scrollTo(0, y);
+    VI.setAct(Object.assign(modelActs(), planActs(), {
+      mode: function (el) { S.mode = el.dataset.v; save(); draw(); },
+      winput: function (el) { S.water.input = el.dataset.v; save(); draw(); },
+      hinput: function (el) { S.heat.input = el.dataset.v; save(); draw(); },
+      cnt: function (el) { var v = Math.max(0, (getPath(el.dataset.path) || 0) + Number(el.dataset.v)); setPath(el.dataset.path, v); save(); draw(); },
+      wAdd: function () { sectionDlg('water'); },
+      wEdit: function (el) { sectionDlg('water', S.water.sections.find(function (s) { return s.id === el.dataset.id; })); },
+      hAdd: function () { sectionDlg('heat'); },
+      hEdit: function (el) { sectionDlg('heat', S.heat.sections.find(function (s) { return s.id === el.dataset.id; })); },
+      secDel: function (el) {
+        var list = el.dataset.kind === 'water' ? S.water.sections : S.heat.sections, id = el.dataset.id;
+        var s = list.find(function (x) { return x.id === id; });
+        list.forEach(function (x) { if (x.parent === id) x.parent = s.parent; });   // children move up
+        list.splice(list.indexOf(s), 1);
+        VI.dlg.close(); save(); draw();
+      },
+      wClear: function () { VI.confirmDlg('Видалити всі ділянки водопроводу?', 'Видалити', function () { S.water.sections = []; save(); draw(); }); },
+      wExample: function () { waterExample(); save(); draw(); },
+      mfAdd: function () { S.water.lines = S.water.lines || []; S.water.lines.push({ fx: 'umyv', len: 5 }); save(); draw(); },
+      mfDel: function (el) { S.water.lines.splice(Number(el.dataset.i), 1); save(); draw(); },
+      mfExample: function () {
+        S.water.lines = [{ fx: 'umyv', len: 6 }, { fx: 'wc', len: 5 }, { fx: 'vana', len: 7 }, { fx: 'pracka', len: 4 }, { fx: 'drez', len: 9 }, { fx: 'mycka', len: 9 }];
+        S.water.mfMain = 4; save(); draw();
+      },
+      hExample: function () { heatExample(); save(); draw(); },
+      roomAdd: function () { roomDlg(); },
+      roomEdit: function (el) { roomDlg(S.heat.rooms.find(function (r) { return r.id === el.dataset.id; })); },
+      roomDel: function (el) {
+        S.heat.rooms = S.heat.rooms.filter(function (r) { return r.id !== el.dataset.id; });
+        S.heat.sections.forEach(function (s) { s.rads = (s.rads || []).filter(function (x) { return x !== el.dataset.id; }); });
+        VI.dlg.close(); save(); draw();
+      },
+      toEstimate: function () { return toEstimate(jobId); },
+      boilerEst: function () { return toEstimate(jobId); },
+      ttab: function (el) { S.tools.tab = el.dataset.v; save(); draw(); },
+      toJob: function (el) { VI.dlg.close(); var b = pendingBag; pendingBag = null; return toEstimate(el.dataset.id, b); },
+      whole: function () { wholeDlg(jobId); },
+    }));
+  }
+
+  // inputs with data-bind update the state on change
+  document.addEventListener('change', function (e) {
+    var el = e.target.closest('[data-bind]');
+    if (!el || location.hash.indexOf('#/vypocet') !== 0) return;
+    var path = el.dataset.bind, v;
+    if (el.type === 'checkbox') v = el.checked;
+    else if (el.tagName === 'SELECT') v = el.value;
+    else v = num(el.value, getPath(path));
+    setPath(path, v);
+    save(); draw();
+  });
+
+  window.VI_CALC = function (q) {
+    curQ = q;
+    if (q.get('mode')) S.mode = q.get('mode');
+    draw();
+    return Promise.resolve();
+  };
+  // for tests
+  window.VI_CALC_TEST = { qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, state: function () { return S; } };
+})();

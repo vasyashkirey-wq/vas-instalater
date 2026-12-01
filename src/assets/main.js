@@ -1,11 +1,33 @@
 // Váš Instalatér — form sending.
-// Each request goes to email (Web3Forms, if a key is set) and to Telegram
-// (/api/lead on Cloudflare, if the TG_* secrets are set). It counts as sent if either works.
+// Each request goes to email (Web3Forms, if a key is set) and to /api/lead on Cloudflare,
+// which saves it in the staff app (with photos) and sends it to Telegram if set up. It counts as sent if either works.
 (function () {
   function post(url, data) {
     return fetch(url, { method: 'POST', headers: { 'Accept': 'application/json' }, body: data })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.success) throw new Error(); return true; }); });
   }
+
+  // Photos from a phone are huge: shrink each to max 1600 px JPEG before sending.
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      if (!/^image\//.test(file.type) || !window.createImageBitmap) return resolve(file);
+      createImageBitmap(file).then(function (img) {
+        var k = Math.min(1, 1600 / Math.max(img.width, img.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(function (b) { resolve(b ? new File([b], 'foto.jpg', { type: 'image/jpeg' }) : file); }, 'image/jpeg', 0.82);
+      }).catch(function () { resolve(file); });
+    });
+  }
+
+  // Show "3 photos chosen" under the photo button
+  document.querySelectorAll('form.js-form input[name=fotky]').forEach(function (inp) {
+    inp.addEventListener('change', function () {
+      var out = inp.closest('form').querySelector('.photo-count');
+      if (out) out.textContent = inp.files.length ? (out.dataset.label || '') + ' ' + Math.min(inp.files.length, 5) : '';
+    });
+  });
 
   document.querySelectorAll('form.js-form').forEach(function (form) {
     form.addEventListener('submit', function (e) {
@@ -13,18 +35,30 @@
       var status = form.querySelector('.form-status');
       var btn = form.querySelector('button[type=submit]');
       var key = form.querySelector('input[name=access_key]').value;
-      var data = new FormData(form);
-      var jobs = [post('/api/lead', data)];
-      if (key) jobs.push(post('https://api.web3forms.com/submit', data));
+      var fileInput = form.querySelector('input[name=fotky]');
+      var files = fileInput ? Array.prototype.slice.call(fileInput.files, 0, 5) : [];
 
       btn.disabled = true;
       status.className = 'form-status';
       status.textContent = form.dataset.sending;
 
-      Promise.allSettled(jobs).then(function (results) {
+      Promise.all(files.map(shrink)).then(function (small) {
+        var data = new FormData(form);
+        data.delete('fotky');
+        small.forEach(function (f) { data.append('fotky', f, 'foto.jpg'); });
+        // Email copy (Web3Forms) goes without files — the free plan does not accept them.
+        var mail = new FormData(form);
+        mail.delete('fotky');
+        if (files.length) mail.append('fotky', files.length + ' foto');
+        var jobs = [post('/api/lead', data)];
+        if (key) jobs.push(post('https://api.web3forms.com/submit', mail));
+        return Promise.allSettled(jobs);
+      }).then(function (results) {
         var ok = results.some(function (r) { return r.status === 'fulfilled'; });
         if (ok) {
           form.reset();
+          var pc = form.querySelector('.photo-count');
+          if (pc) pc.textContent = '';
           status.className = 'form-status ok';
           status.textContent = form.dataset.ok;
           if (window.umami) window.umami.track('lead-sent');

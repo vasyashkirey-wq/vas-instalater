@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#15202B">
+<title>Váš Instalatér — програма</title>
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/app/icon-192.png">
+<link rel="preload" href="/assets/fonts/manrope-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<div id="app" aria-live="polite"><div class="boot">Váš Instalatér…</div></div>
+<nav id="tabbar" class="tabbar" aria-label="Головне меню" hidden></nav>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg" class="dlg"></dialog>
+<script src="/app/vendor/qrcode.js"></script>
+<script src="/app/app.js"></script>
+<script src="/app/calc.js"></script>
+</body>
+</html>
