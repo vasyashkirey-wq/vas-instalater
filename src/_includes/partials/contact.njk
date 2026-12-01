@@ -32,7 +32,11 @@
       </div>
       <label>{{ tx.address }}<input type="text" name="adresa" placeholder="{{ tx.addressPh }}" autocomplete="street-address"></label>
       <label>{{ tx.task }}<textarea name="popis" rows="4" placeholder="{{ tx.taskPh }}"></textarea></label>
-      {%- if k.whatsapp %}<p class="muted" style="font-size:14px">{{ tx.photoHint }} <a href="https://wa.me/{{ wa }}">WhatsApp</a>.</p>{% endif %}
+      {%- if k.fotky_ve_formulari %}
+      <label class="photo-pick">{{ tx.photos }}<input type="file" name="fotky" accept="image/*" multiple></label>
+      <p class="muted photo-count" data-label="{{ tx.photosChosen }}" style="font-size:14px;margin-top:-6px" aria-live="polite"></p>
+      {%- if k.whatsapp %}<p class="muted" style="font-size:14px">{{ tx.photoHintAlt }} <a href="https://wa.me/{{ wa }}">WhatsApp</a>.</p>{% endif %}
+      {%- elif k.whatsapp %}<p class="muted" style="font-size:14px">{{ tx.photoHint }} <a href="https://wa.me/{{ wa }}">WhatsApp</a>.</p>{% endif %}
       <button type="submit" class="btn btn-primary">{{ tx.send }}</button>
       <p class="form-status" role="status" aria-live="polite"></p>
       <p class="muted" style="font-size:12px">{{ tx.consent }} <a href="/ochrana-osobnich-udaju/">{{ tx.consentLink }}</a>{{ tx.consentAfter }}</p>

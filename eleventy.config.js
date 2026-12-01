@@ -4,7 +4,7 @@ import markdownIt from "markdown-it";
 
 export default function (eleventyConfig) {
   // Static files copied as-is
-  ["src/assets", "src/favicon.svg", "src/apple-touch-icon.png", "src/og-image.png", "src/robots.txt", "src/_headers"]
+  ["src/assets", "src/app", "src/favicon.svg", "src/apple-touch-icon.png", "src/og-image.png", "src/robots.txt", "src/_headers"]
     .forEach((p) => eleventyConfig.addPassthroughCopy(p));
 
   // Photos uploaded through the CMS (src/uploads) are resized and converted

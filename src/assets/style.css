@@ -218,6 +218,8 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
 .footer a{color:#8FA9B2}.footer b{color:#fff}
 .footer .col{display:flex;flex-direction:column;gap:6px}
 .footer .links{display:flex;flex-wrap:wrap;gap:20px}
+.photo-count:empty{display:none}
+.photo-pick input[type=file]{padding:10px;font-size:15px}
 
 /* mobile call bar */
 .callbar{display:none}

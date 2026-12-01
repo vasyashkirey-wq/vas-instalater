@@ -7,6 +7,12 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
+# The staff app needs the microphone (voice input) and the camera (photos of the job)
+/app/*
+  ! Permissions-Policy
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=()
+  X-Robots-Tag: noindex
+
 # Fonts never change and resized photos get a new file name whenever the photo
 # changes, so browsers may keep them for a year instead of re-checking every visit.
 /assets/fonts/*
