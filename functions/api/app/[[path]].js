@@ -708,6 +708,28 @@ route("DELETE", "team/:id", async ({ env, user, params }) => {
 
 // --- settings (firm data for invoices, QR payment, review link) ---
 const SETTING_KEYS = ["firm", "owner_name", "ico", "address", "phone", "email", "iban", "account", "review_link", "dph", "warranty", "sms_lang", "logo", "brand", "tech_cert"];
+// --- backup (owner): all business data as one JSON file. Passwords, sessions, invite links
+// and server keys are left out; photo files stay in R2 (only their list is included).
+route("GET", "backup", async ({ env, user }) => {
+  if (user.role !== "owner") return fail(403, "Резервну копію може завантажити лише власник");
+  const tables = {
+    users: "SELECT id, name, phone, email, role, color, created_at FROM users",
+    clients: "SELECT * FROM clients", jobs: "SELECT * FROM jobs", photos: "SELECT * FROM photos",
+    catalog: "SELECT * FROM catalog", stock: "SELECT * FROM stock", equipment: "SELECT * FROM equipment",
+    notes: "SELECT * FROM notes", settings: "SELECT * FROM settings"
+  };
+  const data = { app: "Váš Instalatér", exported_at: new Date().toISOString(), tables: {} };
+  for (const [name, sql] of Object.entries(tables)) data.tables[name] = (await env.DB.prepare(sql).all()).results;
+  const day = data.exported_at.slice(0, 10);
+  return new Response(JSON.stringify(data, null, 1), {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="vas-instalater-zaloha-${day}.json"`,
+      "cache-control": "no-store"
+    }
+  });
+});
+
 route("GET", "settings", async ({ env, user }) => (canSeeMoney(user) ? json(await getSettings(env)) : fail(403, "Немає доступу")));
 route("PATCH", "settings", async ({ env, user, request }) => {
   if (!canSeeMoney(user)) return fail(403, "Немає доступу");

@@ -77,7 +77,8 @@
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-    out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>'
+    out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
   };
   function icon(n, size, color) {
     return '<svg width="' + (size || 22) + '" height="' + (size || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (color || 'currentColor') + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
@@ -1382,6 +1383,7 @@
       }
       html += '<div class="list"><a class="li" href="#/katalog">' + icon('calc', 20, '#1D5FA8') + '<span class="grow t">Прайс</span>' + icon('right', 18, '#5B6470') + '</a>' +
         '<a class="li" href="#/komanda">' + icon('users', 20, '#1D5FA8') + '<span class="grow t">Команда</span>' + icon('right', 18, '#5B6470') + '</a>' +
+        (ME.user.role === 'owner' ? '<a class="li" href="/api/app/backup" download>' + icon('download', 20, '#1D5FA8') + '<span class="grow t">Завантажити резервну копію<br><span class="small muted">Усі заявки, клієнти, прайс і склад одним файлом</span></span></a>' : '') +
         '<button type="button" class="li" style="width:100%;border:0;background:#fff;text-align:left" data-act="pass">' + icon('lock', 20, '#1D5FA8') + '<span class="grow t">Змінити пароль</span></button>' +
         '<button type="button" class="li" style="width:100%;border:0;background:#fff;text-align:left;color:#B42318" data-act="logout">' + icon('out', 20) + '<span class="grow t">Вийти</span></button></div>';
       app.innerHTML = page(html);
