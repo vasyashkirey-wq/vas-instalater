@@ -42,7 +42,8 @@
       status.className = 'form-status';
       status.textContent = form.dataset.sending;
 
-      Promise.all(files.map(shrink)).then(function (small) {
+      Promise.all([Promise.all(files.map(shrink)), captchaToken(form)]).then(function (r) {
+        var small = r[0];
         var data = new FormData(form);
         data.delete('fotky');
         small.forEach(function (f) { data.append('fotky', f, 'foto.jpg'); });
@@ -50,6 +51,7 @@
         var mail = new FormData(form);
         mail.delete('fotky');
         mail.delete('termin');
+        mail.delete('cf-turnstile-response');
         if (files.length) mail.append('fotky', files.length + ' foto');
         var jobs = [post('/api/lead', data)];
         if (key) jobs.push(post('https://api.web3forms.com/submit', mail));
@@ -70,9 +72,26 @@
           status.textContent = form.dataset.err;
         }
         btn.disabled = false;
+        // Each anti-spam token works once: get a fresh one for the next request
+        var w = form.querySelector('.cf-turnstile');
+        if (w && window.turnstile) { try { window.turnstile.reset(w); } catch (err) { /* widget not ready */ } }
       });
     });
   });
+
+  // Cloudflare Turnstile puts its token into the form; usually it is ready before the visitor
+  // finishes typing. If not, wait for it a few seconds (the server rejects requests without it).
+  function captchaToken(form) {
+    if (!form.querySelector('.cf-turnstile')) return Promise.resolve();
+    return new Promise(function (resolve) {
+      var tries = 0;
+      (function check() {
+        var t = form.querySelector('input[name="cf-turnstile-response"]');
+        if ((t && t.value) || tries++ > 40) return resolve();
+        setTimeout(check, 200);
+      })();
+    });
+  }
 
   // Online booking and the «Dnes ještě přijedeme» badge. Data: /api/slots (from the staff app's calendar).
   // Without JavaScript or when booking is off, the form simply has no time picker.

@@ -48,6 +48,7 @@ content:
       - { name: adresa_sidla, label: "Адреса сідла", type: string }
       - { name: platce_dph, label: "Я платник ПДВ (DPH)", type: boolean, default: false }
       - { name: fotky_ve_formulari, label: "Фото у формі заявки", type: boolean, default: false, description: "Вмикайте лише після підключення сховища фото R2 (див. README, «Програма для працівників»). Фото потрапляють у програму" }
+      - { name: turnstile_site_key, label: "Turnstile Site Key (захист форм від спаму)", type: string, description: "З Cloudflare → Turnstile. Спершу вставте сюди, потім додайте секрет TURNSTILE_SECRET у Cloudflare. Порожньо — перевірка вимкнена" }
       - { name: web3forms_klic, label: "Ключ Web3Forms (заявки на email)", type: string, description: "З сайту web3forms.com" }
       - { name: profily, label: "Посилання на ваші профілі", type: string, list: true, description: "Google (профіль компанії), Firmy.cz, Facebook… Повна адреса з https://. На сторінці не показуються — їх бачить Google" }
       - { name: umami_id, label: "Umami Website ID (статистика)", type: string, description: "З cloud.umami.is. Порожньо — статистика вимкнена" }

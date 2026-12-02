@@ -60,6 +60,9 @@
 {{ faqLd | jsonld | safe }}
 </script>
 {%- endif %}{% endif %}
+{%- if k.turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{%- endif %}
 {%- if k.umami_id %}
 <script defer src="https://cloud.umami.is/script.js" data-website-id="{{ k.umami_id }}"></script>
 {%- endif %}
