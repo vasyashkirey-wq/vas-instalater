@@ -12,6 +12,7 @@ isHome: true
   <div class="wrap">
     <div class="hero-text">
       <div class="chips">
+        <a class="chip chip-live" href="tel:+{{ tel }}" data-today hidden data-umami-event="tel-today">{{ tx.todayFree }}</a>
         {%- if k.google_hodnoceni %}<span class="chip">{{ tx.ratingChip(k.google_hodnoceni, k.pocet_recenzi) }}</span>{% endif %}
         <span class="chip">{{ tx.langsChip(k.mluvim_anglicky) }}</span>
       </div>
@@ -51,6 +52,7 @@ isHome: true
         </select>
       </label>
       <button type="submit" class="btn btn-dark">{{ tx.callMeBack }}</button>
+      <a class="pick-term" href="#kontakt" data-pick hidden>{{ tx.pickTerm }}</a>
       <p class="form-status" role="status" aria-live="polite"></p>
       <p class="muted" style="font-size:12px">{{ tx.consent }} <a href="/ochrana-osobnich-udaju/">{{ tx.consentLink }}</a>{{ tx.consentAfter }}</p>
     </form>

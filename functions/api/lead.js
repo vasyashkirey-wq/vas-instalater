@@ -6,6 +6,7 @@
 // Anything not configured is simply skipped. The request counts as received
 // if it was saved to the database or delivered to Telegram.
 import { pushAll } from "../../shared/push.js";
+import { slotStillFree } from "../../shared/booking.js";
 
 const FIELDS = [
   ["jmeno", "👤 Jméno"],
@@ -13,6 +14,7 @@ const FIELDS = [
   ["problem", "🔧 Problém"],
   ["adresa", "📍 Adresa"],
   ["popis", "📝 Popis"],
+  ["termin_text", "🗓 Termín"],
   ["stranka", "🌐 Stránka"]
 ];
 
@@ -28,7 +30,7 @@ function langOf(page) {
   return "cz";
 }
 
-async function saveToDb(env, form, photos) {
+async function saveToDb(env, form, photos, slot) {
   const name = clean(form.get("jmeno"), 120) || "Klient z webu";
   const phone = clean(form.get("telefon"), 40);
   const digits = phone.replace(/\D/g, "");
@@ -50,9 +52,9 @@ async function saveToDb(env, form, photos) {
 
   const urgent = /havári|únik|аварі|протік|leak|emergency/i.test(problem + " " + popis) ? 1 : 0;
   const job = await env.DB.prepare(
-    `INSERT INTO jobs(client_id, source, status, title, description, address, urgent, page)
-     VALUES (?, 'web', 'new', ?, ?, ?, ?, ?) RETURNING id`
-  ).bind(client.id, problem || popis.slice(0, 80) || "Poptávka z webu", popis, address, urgent, page).first();
+    `INSERT INTO jobs(client_id, source, status, title, description, address, urgent, page, start_at, preferred)
+     VALUES (?, 'web', 'new', ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(client.id, problem || popis.slice(0, 80) || "Poptávka z webu", popis, address, urgent, page, slot.start, slot.text).first();
 
   let saved = 0;
   if (env.PHOTOS) {
@@ -67,13 +69,14 @@ async function saveToDb(env, form, photos) {
   return { jobId: job.id, photos: saved };
 }
 
-async function sendTelegram(env, form, photoCount) {
+async function sendTelegram(env, form, photoCount, slot) {
   const lines = [`<b>${clean(form.get("subject"), 120) || "Nová poptávka"}</b>`];
   for (const [key, label] of FIELDS) {
     const v = clean(form.get(key), key === "popis" ? 1500 : 200);
     if (v) lines.push(`${label}: ${v}`);
   }
   if (photoCount) lines.push(`📷 Fotky: ${photoCount} (v aplikaci)`);
+  if (slot && slot.taken) lines.push("⚠️ Vybraný termín byl mezitím obsazen — domluvit jiný");
   const res = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -108,9 +111,21 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
   let dbOk = false, tgOk = false, photoCount = 0;
 
+  // Preferred window picked on the website: it goes into the calendar only if it is still free
+  // (the request is "new" — the time is confirmed by phone). A window taken meanwhile is kept as a note.
+  const termin = clean(form.get("termin"), 16);
+  const terminText = clean(form.get("termin_text"), 80);
+  const slot = { start: null, text: terminText || null, taken: false };
+  if (termin && env.DB) {
+    try {
+      if (await slotStillFree(env.DB, termin)) slot.start = termin;
+      else { slot.taken = true; slot.text = `${terminText || termin} — obsazeno, domluvit jiný`; }
+    } catch (e) { console.log("slot check failed", e && e.message); }
+  }
+
   if (env.DB) {
     try {
-      const r = await saveToDb(env, form, photos);
+      const r = await saveToDb(env, form, photos, slot);
       dbOk = true;
       photoCount = r.photos;
       waitUntil(pushAll(env));
@@ -120,8 +135,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
   }
 
   if (hasTg) {
-    try { tgOk = await sendTelegram(env, form, photoCount); } catch { tgOk = false; }
+    try { tgOk = await sendTelegram(env, form, photoCount, slot); } catch { tgOk = false; }
   }
 
-  return dbOk || tgOk ? json({ success: true }) : json({ success: false, reason: "not-saved" }, 502);
+  return dbOk || tgOk ? json({ success: true, slot: slot.taken ? "taken" : slot.start ? "booked" : null }) : json({ success: false, reason: "not-saved" }, 502);
 }

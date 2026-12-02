@@ -20,7 +20,7 @@
         <span>{{ k["hodiny_" + lang] or k.hodiny_cz }}</span>
       </address>
     </div>
-    <form class="js-form" data-sending="{{ tx.sending }}" data-ok="{{ tx.ok }}" data-err="{{ tx.err(k.telefon) }}">
+    <form class="js-form" data-sending="{{ tx.sending }}" data-ok="{{ tx.ok }}" data-err="{{ tx.err(k.telefon) }}" data-taken="{{ tx.termTaken }}" data-booked="{{ tx.termBooked }}">
       <h3 style="font-size:22px">{{ tx.formH }}</h3>
       <input type="hidden" name="access_key" value="{{ k.web3forms_klic }}">
       <input type="hidden" name="subject" value="{{ tx.subjFull }}{% if svc %}: {{ svc.nazev_cz }}{% endif %}">
@@ -32,6 +32,14 @@
       </div>
       <label>{{ tx.address }}<input type="text" name="adresa" placeholder="{{ tx.addressPh }}" autocomplete="street-address"></label>
       <label>{{ tx.task }}<textarea name="popis" rows="4" placeholder="{{ tx.taskPh }}"></textarea></label>
+      {#- Filled in by main.js from /api/slots when online booking is on; hidden otherwise #}
+      <fieldset class="term" data-term data-locale="{{ tx.dateLocale }}" data-today="{{ tx.termToday }}" data-tomorrow="{{ tx.termTomorrow }}" data-full="{{ tx.termFull }}" data-any="{{ tx.termAny }}" data-chosen="{{ tx.termChosen }}" hidden>
+        <legend>{{ tx.termH }}</legend>
+        <p class="muted term-note">{{ tx.termNote }}</p>
+        <div class="term-days" role="radiogroup" aria-label="{{ tx.termH }}"></div>
+        <div class="term-wins" role="radiogroup" aria-label="{{ tx.termH }}"></div>
+        <input type="hidden" name="termin"><input type="hidden" name="termin_text">
+      </fieldset>
       {%- if k.fotky_ve_formulari %}
       <label class="photo-pick">{{ tx.photos }}<input type="file" name="fotky" accept="image/*" multiple></label>
       <p class="muted photo-count" data-label="{{ tx.photosChosen }}" style="font-size:14px;margin-top:-6px" aria-live="polite"></p>

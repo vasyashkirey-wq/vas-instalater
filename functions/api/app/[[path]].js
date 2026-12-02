@@ -4,6 +4,7 @@
 // Push keys are generated automatically (shared/push.js); VAPID_PUBLIC / VAPID_PRIVATE may override them.
 import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
+import { pragueNow, todayFree } from "../../../shared/booking.js";
 
 const DAY = 86400000;
 const SESSION_DAYS = 60;
@@ -204,7 +205,16 @@ route("GET", "dashboard", async ({ env, user, url }) => {
   const fresh = (await env.DB.prepare(`${JOB_LIST} AND j.status = 'new' ORDER BY j.id DESC LIMIT 20`).all()).results;
   const low = (await env.DB.prepare("SELECT id, name, qty, min_qty, unit FROM stock WHERE qty <= min_qty ORDER BY name LIMIT 10").all()).results;
   const due = (await env.DB.prepare("SELECT COUNT(*) AS n FROM equipment WHERE next_service IS NOT NULL AND next_service <= date('now', '+30 days') AND (reminded_at IS NULL OR reminded_at < date('now', '-60 days'))").first()).n;
-  return json({ today, fresh, low, due });
+  const tf = await env.DB.prepare("SELECT value FROM settings WHERE key = 'today_free'").first();
+  return json({ today, fresh, low, due, today_free: todayFree({ today_free: tf && tf.value }) });
+});
+
+// «Dnes ještě přijedeme» on the website: anyone in the team can switch it for today; it turns off by itself at midnight
+route("POST", "today-free", async ({ env, request }) => {
+  const b = await body(request);
+  const v = b.on ? pragueNow().date : "";
+  await env.DB.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('today_free', ?)").bind(v).run();
+  return json({ today_free: !!b.on });
 });
 
 // --- jobs ---
@@ -707,7 +717,8 @@ route("DELETE", "team/:id", async ({ env, user, params }) => {
 });
 
 // --- settings (firm data for invoices, QR payment, review link) ---
-const SETTING_KEYS = ["firm", "owner_name", "ico", "address", "phone", "email", "iban", "account", "review_link", "dph", "warranty", "sms_lang", "logo", "brand", "tech_cert"];
+const SETTING_KEYS = ["firm", "owner_name", "ico", "address", "phone", "email", "iban", "account", "review_link", "dph", "warranty", "sms_lang", "logo", "brand", "tech_cert",
+  "booking_on", "booking_days", "booking_windows", "booking_ahead", "booking_capacity", "booking_lead"];
 // --- backup (owner): all business data as one JSON file. Passwords, sessions, invite links
 // and server keys are left out; photo files stay in R2 (only their list is included).
 route("GET", "backup", async ({ env, user }) => {
