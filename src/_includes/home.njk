@@ -51,6 +51,7 @@ isHome: true
           {%- for p in tx.problems %}<option>{{ p }}</option>{% endfor %}
         </select>
       </label>
+      {%- if k.turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ k.turnstile_site_key }}" data-language="{{ tx.htmlLang }}" data-appearance="interaction-only" data-size="flexible"></div>{% endif %}
       <button type="submit" class="btn btn-dark">{{ tx.callMeBack }}</button>
       <a class="pick-term" href="#kontakt" data-pick hidden>{{ tx.pickTerm }}</a>
       <p class="form-status" role="status" aria-live="polite"></p>

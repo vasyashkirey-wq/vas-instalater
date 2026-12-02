@@ -4,7 +4,7 @@
   "zpracovatele": [
     "Web3Forms — přenos zpráv z webového formuláře na náš e-mail",
     "Telegram — upozornění na nové poptávky z formuláře",
-    "Cloudflare — hosting webových stránek, uložení poptávek a fotografií z formuláře",
+    "Cloudflare — hosting webových stránek, uložení poptávek a fotografií z formuláře, ochrana formuláře před spamem (Turnstile)",
     "GitHub — úložiště zdrojových souborů webu",
     "Seznam.cz — e-mailová schránka"
   ]

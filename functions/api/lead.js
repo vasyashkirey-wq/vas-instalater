@@ -7,6 +7,7 @@
 // if it was saved to the database or delivered to Telegram.
 import { pushAll } from "../../shared/push.js";
 import { slotStillFree } from "../../shared/booking.js";
+import { clientIp, allow } from "../../shared/ratelimit.js";
 
 const FIELDS = [
   ["jmeno", "👤 Jméno"],
@@ -20,6 +21,23 @@ const FIELDS = [
 
 const MAX_PHOTOS = 5;
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+
+// Cloudflare Turnstile (anti-spam check in the form). Checked only when the TURNSTILE_SECRET secret is set.
+async function turnstileOk(env, token, ip) {
+  if (!token) return false;
+  const body = new FormData();
+  body.append("secret", env.TURNSTILE_SECRET);
+  body.append("response", token);
+  if (ip) body.append("remoteip", ip);
+  try {
+    const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body });
+    const j = await r.json();
+    return !!j.success;
+  } catch (e) {
+    console.log("turnstile check failed", e && e.message);
+    return false;
+  }
+}
 
 const clean = (v, max) => String(v ?? "").replace(/[<>&]/g, "").trim().slice(0, max);
 const rand = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -76,7 +94,7 @@ async function sendTelegram(env, form, photoCount, slot) {
     if (v) lines.push(`${label}: ${v}`);
   }
   if (photoCount) lines.push(`📷 Fotky: ${photoCount} (v aplikaci)`);
-  if (slot && slot.taken) lines.push("⚠️ Vybraný termín byl mezitím obsazen — domluvit jiný");
+  if (slot && slot.taken) lines.push(`⚠️ Termín nezapsán: ${slot.text}`);
   const res = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -105,6 +123,17 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const phone = clean(form.get("telefon"), 40);
   if (!/\d{6,}/.test(phone.replace(/\D/g, ""))) return json({ success: false, reason: "phone" }, 400);
 
+  const ip = clientIp(request);
+  if (env.TURNSTILE_SECRET && !(await turnstileOk(env, String(form.get("cf-turnstile-response") || ""), ip))) {
+    return json({ success: false, reason: "captcha" }, 403);
+  }
+  // At most 5 requests per hour from one address: real customers never need more
+  if (env.DB) {
+    try {
+      if (!(await allow(env.DB, `lead:ip:${ip}`, 5, 3600))) return json({ success: false, reason: "rate" }, 429);
+    } catch (e) { console.log("rate limit failed", e && e.message); }
+  }
+
   const photos = form.getAll("fotky")
     .filter((f) => f && typeof f === "object" && f.size > 0 && f.size <= MAX_PHOTO_BYTES && /^image\//.test(f.type || "image/"))
     .slice(0, MAX_PHOTOS);
@@ -118,7 +147,15 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const slot = { start: null, text: terminText || null, taken: false };
   if (termin && env.DB) {
     try {
-      if (await slotStillFree(env.DB, termin)) slot.start = termin;
+      // So nobody can fill the calendar: one upcoming booked time per phone number, two bookings a day per address
+      const digits9 = phone.replace(/\D/g, "").slice(-9);
+      const already = await env.DB.prepare(
+        `SELECT 1 FROM jobs j JOIN clients c ON c.id = j.client_id
+         WHERE substr(c.phone_digits, -9) = ? AND j.source = 'web' AND j.status IN ('new', 'planned') AND j.start_at >= ? LIMIT 1`
+      ).bind(digits9, new Date().toISOString().slice(0, 10)).first();
+      if (already) { slot.taken = true; slot.text = `${terminText || termin} — klient už má jiný termín z webu`; }
+      else if (!(await allow(env.DB, `book:ip:${ip}`, 2, 86400))) { slot.taken = true; slot.text = `${terminText || termin} — limit rezervací, domluvit telefonem`; }
+      else if (await slotStillFree(env.DB, termin)) slot.start = termin;
       else { slot.taken = true; slot.text = `${terminText || termin} — obsazeno, domluvit jiný`; }
     } catch (e) { console.log("slot check failed", e && e.message); }
   }

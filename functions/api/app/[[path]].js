@@ -5,6 +5,7 @@
 import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
 import { pragueNow, todayFree } from "../../../shared/booking.js";
+import { clientIp, used, add, allow } from "../../../shared/ratelimit.js";
 
 const DAY = 86400000;
 const SESSION_DAYS = 60;
@@ -117,6 +118,8 @@ route("GET", "auth/invite/:token", async ({ env, params }) => {
 }, { public: true });
 
 route("POST", "auth/register", async ({ env, request }) => {
+  // At most 10 attempts per hour from one address (protects the owner code and invite links)
+  if (!(await allow(env.DB, `register:ip:${clientIp(request)}`, 10, 3600))) return fail(429, "Забагато спроб. Спробуйте за годину.");
   const b = await body(request);
   const name = str(b.name, 80), phone = str(b.phone, 40), email = str(b.email, 120)?.toLowerCase() || null;
   const password = String(b.password || "");
@@ -157,12 +160,18 @@ route("POST", "auth/register", async ({ env, request }) => {
 route("POST", "auth/login", async ({ env, request }) => {
   const b = await body(request);
   const id = String(b.login || "").trim().toLowerCase();
+  // Password guessing: after 5 wrong passwords for one login, or 20 from one address, wait 15 minutes
+  const WIN = 15 * 60, kLogin = `login:user:${id.includes("@") ? id : last9(id)}`, kIp = `login:ip:${clientIp(request)}`;
+  if ((await used(env.DB, kLogin, WIN)) >= 5 || (await used(env.DB, kIp, WIN)) >= 20) {
+    return fail(429, "Забагато невдалих спроб. Спробуйте через 15 хвилин.");
+  }
+  const wrong = async () => { await add(env.DB, kLogin, WIN); await add(env.DB, kIp, WIN); return fail(401, "Невірний телефон або пароль"); };
   const user = id.includes("@")
     ? await env.DB.prepare("SELECT * FROM users WHERE lower(email) = ?").bind(id).first()
     : await env.DB.prepare("SELECT * FROM users WHERE login = ?").bind(last9(id)).first();
-  if (!user) return fail(401, "Невірний телефон або пароль");
+  if (!user) return wrong();
   const { hash } = await hashPassword(String(b.password || ""), user.salt);
-  if (hash !== user.pass_hash) return fail(401, "Невірний телефон або пароль");
+  if (hash !== user.pass_hash) return wrong();
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < datetime('now')").run();
   return json({ ok: true }, 200, { "set-cookie": await startSession(env, user.id) });
 }, { public: true });
