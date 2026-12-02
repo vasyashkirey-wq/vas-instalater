@@ -12,6 +12,7 @@ layout: base.njk
     <div class="hero-text">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="{{ tx.url }}">{{ tx.homeCrumb }}</a> / <a href="{{ tx.url }}#sluzby">{{ tx.servicesEyebrow }}</a></nav>
       <h1>{{ name }} {{ tx.inCity }}</h1>
+      <a class="chip chip-live" href="tel:+{{ tel }}" data-today hidden data-umami-event="tel-today">{{ tx.todayFree }}</a>
       <p class="lead">{{ svc | loc("popis", lang) }}</p>
       <div class="btns">
         <a class="btn btn-primary" href="tel:+{{ tel }}" data-umami-event="tel-service">{{ tx.call }}</a>

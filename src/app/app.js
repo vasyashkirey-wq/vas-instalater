@@ -395,11 +395,20 @@
       var hello = h < 11 ? 'Доброго ранку' : h < 18 ? 'Добрий день' : 'Добрий вечір';
       var planned = d.today.filter(function (j) { return j.status === 'planned'; });
       var first = planned[0];
-      ACT = {};
+      ACT = {
+        todayFree: function () {
+          return api('POST', 'today-free', { on: !d.today_free }).then(function (r) {
+            toast(r.today_free ? 'На сайті: «Dnes ještě přijedeme»' : 'Позначку на сайті прибрано'); viewHome();
+          });
+        }
+      };
       var html = '<header class="top"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(DAYS_FULL[now.getDay()].replace(/^./, function (c) { return c.toUpperCase(); }) + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</div></div></div>' +
         '<a class="icon-btn" href="#/settings" aria-label="Налаштування">' + icon('gear', 20) + '</a></header>' +
         '<section class="section" style="gap:6px"><h1 style="font-size:28px">' + hello + ', ' + esc(u.name.split(' ')[0]) + '</h1>' +
         '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', перший о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p></section>' +
+        '<section class="card"><div class="row-between" style="align-items:center;gap:12px"><span><b>Сьогодні ще є вільний час</b><br><span class="small muted">' +
+        (d.today_free ? 'На сайті видно «Dnes ještě přijedeme». Вимкнеться саме опівночі.' : 'Увімкніть — і на сайті зʼявиться «Dnes ještě přijedeme»') + '</span></span>' +
+        '<button type="button" class="switch" role="switch" aria-checked="' + !!d.today_free + '" aria-label="Сьогодні ще є вільний час" data-act="todayFree"></button></div></section>' +
         '<section class="grid2">' +
         '<a class="tile accent" href="#/job/new">' + icon('plus', 24) + 'Нова заявка</a>' +
         '<a class="tile" href="#/job/new?then=estimate">' + icon('calc', 24, '#1D5FA8') + 'Кошторис</a>' +
@@ -1380,6 +1389,17 @@
           '<label class="f">Колір фірми<input type="color" id="brandIn" value="' + esc(s.brand || '#C2410C') + '" style="height:48px;padding:4px"></label>' +
           '<button type="button" class="btn" data-act="brand">Зберегти колір</button>' +
           '<span class="hint">Логотип зменшую до 400×160 пікселів. Колір — для заголовків і кнопок у документах для клієнта.</span></section>';
+        var bDays = String(s.booking_days == null ? '1,2,3,4,5,6' : s.booking_days).split(',');
+        html += '<form id="bk" class="section"><span class="label">Онлайн-запис на сайті</span>' +
+          '<label class="check"><input type="checkbox" name="booking_on"' + (s.booking_on === '0' ? '' : ' checked') + '> Клієнт може вибрати час у формі на сайті</label>' +
+          '<span class="small muted">Робочі дні</span><div class="wdays">' +
+          ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map(function (n, i) { return '<label class="check"><input type="checkbox" name="bday" value="' + (i + 1) + '"' + (bDays.indexOf(String(i + 1)) >= 0 ? ' checked' : '') + '> ' + n + '</label>'; }).join('') + '</div>' +
+          fld('Часові вікна (години)', 'booking_windows', s.booking_windows == null ? '8-10, 10-12, 13-15, 15-17' : s.booking_windows, 'text', 'placeholder="8-10, 10-12, 13-15, 15-17"') +
+          '<div class="grid2">' + fld('Днів наперед', 'booking_ahead', s.booking_ahead || '7', 'number', 'inputmode="numeric" min="1" max="30"') +
+          fld('Заявок на одне вікно', 'booking_capacity', s.booking_capacity || '1', 'number', 'inputmode="numeric" min="1" max="10"') + '</div>' +
+          fld('Мінімум годин до початку вікна', 'booking_lead', s.booking_lead == null ? '2' : s.booking_lead, 'number', 'inputmode="numeric" min="0" max="48"') +
+          '<span class="hint">Вікно зайняте, якщо в календарі вже є виклик у цей час, тож плануйте виклики в програмі. Час із сайту — це побажання клієнта: заявка приходить як нова, і час ви підтверджуєте дзвінком.</span>' +
+          '<p class="err" id="be"></p><button class="btn dark big">Зберегти запис</button></form>';
       }
       html += '<div class="list"><a class="li" href="#/katalog">' + icon('calc', 20, '#1D5FA8') + '<span class="grow t">Прайс</span>' + icon('right', 18, '#5B6470') + '</a>' +
         '<a class="li" href="#/komanda">' + icon('users', 20, '#1D5FA8') + '<span class="grow t">Команда</span>' + icon('right', 18, '#5B6470') + '</a>' +
@@ -1408,6 +1428,23 @@
         fd.forEach(function (v, k) { b[k] = v; });
         b.dph = fd.get('dph') ? '1' : '0';
         api('PATCH', 'settings', b).then(function (ns) { ME.settings = ns; toast('Збережено'); }).catch(function (err) { $('#e').textContent = err.message; });
+      };
+      var bk = $('#bk');
+      if (bk) bk.onsubmit = function (e) {
+        e.preventDefault();
+        var fd = new FormData(bk);
+        var b = {
+          booking_on: fd.get('booking_on') ? '1' : '0',
+          booking_days: fd.getAll('bday').join(','),
+          booking_windows: String(fd.get('booking_windows') || '').trim(),
+          booking_ahead: String(fd.get('booking_ahead') || '7'),
+          booking_capacity: String(fd.get('booking_capacity') || '1'),
+          booking_lead: String(fd.get('booking_lead') || '0')
+        };
+        if (b.booking_on === '1' && !/\d\s*[-–]\s*\d/.test(b.booking_windows)) { $('#be').textContent = 'Вкажіть вікна у форматі 8-10, 10-12'; return; }
+        if (b.booking_on === '1' && !b.booking_days) { $('#be').textContent = 'Виберіть хоча б один робочий день'; return; }
+        $('#be').textContent = '';
+        api('PATCH', 'settings', b).then(function (ns) { ME.settings = ns; toast('Запис збережено'); }).catch(function (err) { $('#be').textContent = err.message; });
       };
     });
   }

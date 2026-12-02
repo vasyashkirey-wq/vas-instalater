@@ -105,6 +105,7 @@ input:not([type=checkbox]):not([type=file]),select,textarea{width:100%;min-heigh
 textarea{padding:12px 14px;resize:vertical;min-height:90px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:1px}
 .check{display:flex;align-items:center;gap:10px;font-weight:700;min-height:44px}
+.wdays{display:flex;flex-wrap:wrap;gap:0 18px}
 .check input{width:22px;height:22px}
 .err{color:#B42318;font-weight:700;font-size:14px}
 

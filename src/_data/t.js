@@ -53,7 +53,8 @@ const base = {
     inCity: "v Praze", svcWhat: "Co pro vás uděláme", svcPrice: "Cena", svcOther: "Další služby", svcCta: "Potřebujete s tím pomoct?", svcCtaText: "Pošlete fotku nebo zavolejte — orientační cenu řekneme hned.",
     nfTitle: "Stránka nenalezena – Váš Instalatér", nfEyebrow: "Chyba 404", nfH: "Tuhle stránku jsme nenašli", nfText: "Možná byla přesunuta, nebo je v adrese překlep. Pokud spěcháte, zavolejte — poradíme hned.", nfHome: "Na úvodní stránku", nfServices: "Naše služby",
     tipsPath: "/poradna/", tipsNav: "Poradna", tipsH: "Poradna instalatéra", tipsLead: "Praktické rady, co dělat při běžných potížích s vodou a odpadem — a kdy už je lepší zavolat instalatéra.", tipsHomeEyebrow: "Poradna", tipsHomeH: "Rady z praxe", tipsMore: "Číst dál", tipsAll: "Všechny rady →", tipsPublished: "Publikováno", tipsRelated: "Související služba", tipsOther: "Další rady", tipsCrumb: "Poradna", dateLocale: "cs-CZ",
-    zoom: "Zvětšit fotku", close: "Zavřít", prevPhoto: "Předchozí fotka", nextPhoto: "Další fotka", reviewsAll: "Všechny recenze na Googlu →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "osobně" }
+    zoom: "Zvětšit fotku", close: "Zavřít", prevPhoto: "Předchozí fotka", nextPhoto: "Další fotka", reviewsAll: "Všechny recenze na Googlu →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "osobně" },
+    termH: "Kdy se vám to hodí?", termNote: "Vyberte den a čas. Termín potvrdíme telefonem.", termAny: "Je mi to jedno, zavolejte mi", termToday: "Dnes", termTomorrow: "Zítra", termFull: "obsazeno", termChosen: "Vybráno:", termTaken: "Děkujeme! Vybraný čas se mezitím obsadil — zavoláme vám a domluvíme jiný.", termBooked: "Děkujeme! Termín máme zapsaný, potvrdíme ho telefonem.", todayFree: "Dnes ještě přijedeme", pickTerm: "Vybrat termín online →"
   },
   ua: {
     code: "ua", htmlLang: "uk", ogLocale: "uk_UA", url: "/uk/", servicesPath: "/uk/posluhy/", hreflang: "uk",
@@ -104,7 +105,8 @@ const base = {
     inCity: "у Празі", svcWhat: "Що ми зробимо", svcPrice: "Ціна", svcOther: "Інші послуги", svcCta: "Потрібна допомога?", svcCtaText: "Надішліть фото або зателефонуйте — орієнтовну ціну скажемо одразу.",
     nfTitle: "Сторінку не знайдено – Váš Instalatér", nfEyebrow: "Помилка 404", nfH: "Такої сторінки немає", nfText: "Можливо, її перенесли або в адресі помилка. Якщо справа термінова — зателефонуйте, підкажемо одразу.", nfHome: "На головну", nfServices: "Наші послуги",
     tipsPath: "/uk/porady/", tipsNav: "Поради", tipsH: "Поради сантехніка", tipsLead: "Практичні поради: що робити при звичайних проблемах з водою та каналізацією — і коли краще викликати сантехніка.", tipsHomeEyebrow: "Поради", tipsHomeH: "Поради з практики", tipsMore: "Читати далі", tipsAll: "Усі поради →", tipsPublished: "Опубліковано", tipsRelated: "Повʼязана послуга", tipsOther: "Інші поради", tipsCrumb: "Поради", dateLocale: "uk-UA",
-    zoom: "Збільшити фото", close: "Закрити", prevPhoto: "Попереднє фото", nextPhoto: "Наступне фото", reviewsAll: "Усі відгуки в Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "особисто" }
+    zoom: "Збільшити фото", close: "Закрити", prevPhoto: "Попереднє фото", nextPhoto: "Наступне фото", reviewsAll: "Усі відгуки в Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "особисто" },
+    termH: "Коли вам зручно?", termNote: "Виберіть день і час. Ми підтвердимо його дзвінком.", termAny: "Неважливо, зателефонуйте мені", termToday: "Сьогодні", termTomorrow: "Завтра", termFull: "зайнято", termChosen: "Вибрано:", termTaken: "Дякуємо! Вибраний час тим часом зайняли — ми зателефонуємо й домовимося про інший.", termBooked: "Дякуємо! Час записали, підтвердимо його дзвінком.", todayFree: "Сьогодні ще приїдемо", pickTerm: "Вибрати час онлайн →"
   },
   en: {
     code: "en", htmlLang: "en", ogLocale: "en_GB", url: "/en/", servicesPath: "/en/services/", hreflang: "en",
@@ -155,7 +157,8 @@ const base = {
     inCity: "in Prague", svcWhat: "What we do", svcPrice: "Price", svcOther: "Other services", svcCta: "Need help with this?", svcCtaText: "Send a photo or call us — we'll give you a rough price straight away.",
     nfTitle: "Page not found – Váš Instalatér", nfEyebrow: "Error 404", nfH: "We couldn't find this page", nfText: "It may have moved, or there's a typo in the address. If it's urgent, give us a call — we'll help straight away.", nfHome: "Back to the home page", nfServices: "Our services",
     tipsPath: "/en/tips/", tipsNav: "Tips", tipsH: "Plumbing tips", tipsLead: "Practical advice on everyday water and drain problems — and when it's time to call a plumber.", tipsHomeEyebrow: "Tips", tipsHomeH: "Advice from the job", tipsMore: "Read more", tipsAll: "All tips →", tipsPublished: "Published", tipsRelated: "Related service", tipsOther: "More tips", tipsCrumb: "Tips", dateLocale: "en-GB",
-    zoom: "Enlarge photo", close: "Close", prevPhoto: "Previous photo", nextPhoto: "Next photo", reviewsAll: "All reviews on Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "in person" }
+    zoom: "Enlarge photo", close: "Close", prevPhoto: "Previous photo", nextPhoto: "Next photo", reviewsAll: "All reviews on Google →", reviewSrc: { google: "Google", firmy: "Firmy.cz", osobne: "in person" },
+    termH: "When suits you?", termNote: "Pick a day and time. We will confirm it by phone.", termAny: "Any time, just call me", termToday: "Today", termTomorrow: "Tomorrow", termFull: "booked", termChosen: "Selected:", termTaken: "Thank you! That time was just taken — we will call you to agree another one.", termBooked: "Thank you! We have noted your time and will confirm it by phone.", todayFree: "We can still come today", pickTerm: "Pick a time online →"
   }
 };
 

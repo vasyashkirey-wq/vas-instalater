@@ -4,7 +4,7 @@
 (function () {
   function post(url, data) {
     return fetch(url, { method: 'POST', headers: { 'Accept': 'application/json' }, body: data })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.success) throw new Error(); return true; }); });
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok || !j.success) throw new Error(); return j; }); });
   }
 
   // Photos from a phone are huge: shrink each to max 1600 px JPEG before sending.
@@ -49,18 +49,21 @@
         // Email copy (Web3Forms) goes without files — the free plan does not accept them.
         var mail = new FormData(form);
         mail.delete('fotky');
+        mail.delete('termin');
         if (files.length) mail.append('fotky', files.length + ' foto');
         var jobs = [post('/api/lead', data)];
         if (key) jobs.push(post('https://api.web3forms.com/submit', mail));
         return Promise.allSettled(jobs);
       }).then(function (results) {
         var ok = results.some(function (r) { return r.status === 'fulfilled'; });
+        var lead = results[0].status === 'fulfilled' ? results[0].value : null;
         if (ok) {
           form.reset();
+          if (form.termReset) form.termReset(true);
           var pc = form.querySelector('.photo-count');
           if (pc) pc.textContent = '';
           status.className = 'form-status ok';
-          status.textContent = form.dataset.ok;
+          status.textContent = lead && lead.slot === 'taken' ? form.dataset.taken : lead && lead.slot === 'booked' ? form.dataset.booked : form.dataset.ok;
           if (window.umami) window.umami.track('lead-sent');
         } else {
           status.className = 'form-status err';
@@ -70,6 +73,80 @@
       });
     });
   });
+
+  // Online booking and the «Dnes ještě přijedeme» badge. Data: /api/slots (from the staff app's calendar).
+  // Without JavaScript or when booking is off, the form simply has no time picker.
+  var pickers = document.querySelectorAll('[data-term]');
+  var badges = document.querySelectorAll('[data-today]');
+  if (pickers.length || badges.length) loadSlots();
+
+  function loadSlots() {
+    return fetch('/api/slots', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        badges.forEach(function (b) { b.hidden = !d.today_free; });
+        var days = (d.days || []).filter(function (day) { return day.windows.some(function (w) { return w.free; }); });
+        var on = !!(d.booking && days.length);
+        document.querySelectorAll('[data-pick]').forEach(function (a) { a.hidden = !on; });
+        pickers.forEach(function (fs) { fs.hidden = !on; if (on) setupPicker(fs, days, d.today); });
+      })
+      .catch(function () { /* booking is optional: the form works without it */ });
+  }
+
+  function setupPicker(fs, days, today) {
+    var ds = fs.dataset, loc = ds.locale || 'cs-CZ';
+    var dayBox = fs.querySelector('.term-days'), winBox = fs.querySelector('.term-wins');
+    var form = fs.closest('form');
+    var inStart = fs.querySelector('input[name=termin]'), inText = fs.querySelector('input[name=termin_text]');
+    var tomorrow = (function () { var t = new Date(today + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); })();
+    var fmt = function (date, opts) { return new Intl.DateTimeFormat(loc, Object.assign({ timeZone: 'UTC' }, opts)).format(new Date(date + 'T12:00:00Z')); };
+    var cap = function (t) { return t.charAt(0).toUpperCase() + t.slice(1); };
+    var dayName = function (date) { return date === today ? ds.today : date === tomorrow ? ds.tomorrow : cap(fmt(date, { weekday: 'short' }).replace(/\.$/, '')); };
+    var dayDate = function (date) { return fmt(date, { day: 'numeric', month: 'numeric' }); };
+    var chosen = null;
+
+    function btn(top, small, checked, disabled) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'slot'; b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', checked ? 'true' : 'false');
+      b.innerHTML = '<span class="t"></span>' + (small ? '<small></small>' : '');
+      b.querySelector('.t').textContent = top;
+      if (small) b.querySelector('small').textContent = small;
+      if (disabled) b.disabled = true;
+      return b;
+    }
+    function mark(box, b) { box.querySelectorAll('.slot').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); }); }
+    function set(day, w) {
+      chosen = day && w ? { date: day.date, start: w.start } : null;
+      inStart.value = chosen ? day.date + 'T' + w.start : '';
+      inText.value = chosen ? dayName(day.date) + ' ' + dayDate(day.date) + ', ' + w.label : '';
+    }
+    function showWindows(day) {
+      winBox.innerHTML = '';
+      if (!day) return;
+      day.windows.forEach(function (w) {
+        var b = btn(w.label, w.free ? '' : ds.full, false, !w.free);
+        b.addEventListener('click', function () { mark(winBox, b); set(day, w); });
+        winBox.appendChild(b);
+      });
+    }
+    function render() {
+      dayBox.innerHTML = ''; winBox.innerHTML = '';
+      var any = btn(ds.any, '', true, false);
+      any.addEventListener('click', function () { mark(dayBox, any); set(null); showWindows(null); });
+      dayBox.appendChild(any);
+      days.forEach(function (day) {
+        var b = btn(dayName(day.date), dayDate(day.date), false, false);
+        b.addEventListener('click', function () { mark(dayBox, b); set(null); showWindows(day); });
+        dayBox.appendChild(b);
+      });
+      set(null);
+    }
+    render();
+    // After a successful request: start again, with fresh availability
+    form.termReset = function (reload) { render(); if (reload) loadSlots(); };
+  }
 
   var y = document.getElementById('year');
   if (y) y.textContent = new Date().getFullYear();
