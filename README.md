@@ -11,7 +11,7 @@
 | Сторінки | Адреса |
 |---|---|
 | Головна чеською / українською / англійською | `/`, `/uk/`, `/en/` |
-| 6 сторінок послуг × 3 мови (18 сторінок) | `/sluzby/…`, `/uk/posluhy/…`, `/en/services/…` |
+| 12 сторінок послуг × 3 мови (36 сторінок) | `/sluzby/…`, `/uk/posluhy/…`, `/en/services/…` |
 | Ochrana osobních údajů (GDPR) | `/ochrana-osobnich-udaju/` |
 | Reklamační řád (з інформацією про ČOI) | `/reklamacni-rad/` |
 | Поради (статті) — список і статті трьома мовами | `/poradna/…`, `/uk/porady/…`, `/en/tips/…` |
