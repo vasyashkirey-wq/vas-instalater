@@ -36,6 +36,7 @@
   function firm() { return (ME && ME.settings && ME.settings.firm) || 'Váš Instalatér'; }
   function mapsUrl(addr) { return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(addr || ''); }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
+  function desk() { return window.matchMedia('(min-width: 1024px)').matches; }   // same breakpoint as app.css
 
   function toast(msg) {
     toastEl.textContent = msg;
@@ -121,11 +122,22 @@
     }).join('') + '</div>';
   }
 
-  function renderTabbar(tab) {
+  // Phone: bottom tab bar with 5 tabs. Computer (≥1024px, see app.css): the same <nav> becomes a left
+  // sidebar that also shows the brand, a "new request" button and every tool from the "Ще" screen.
+  function renderTabbar(tab, path) {
     var t = [['home', '#/', 'home', 'Головна'], ['zayavky', '#/zayavky', 'cal', 'Заявки'], ['klienty', '#/klienty', 'users', 'Клієнти'], ['sklad', '#/sklad', 'box', 'Склад'], ['more', '#/more', 'more', 'Ще']];
-    tabbar.innerHTML = t.map(function (x) {
-      return '<a href="' + x[1] + '" class="' + (x[0] === tab ? 'on' : '') + '"' + (x[0] === tab ? ' aria-current="page"' : '') + '>' + icon(x[2]) + x[3] + '</a>';
-    }).join('');
+    var tools = [['#/vypocet', 'calc', 'Розрахунок'], ['#/karta', 'pin', 'Карта'], ['#/servis', 'bell', 'Сервіс']];
+    if (money()) tools.push(['#/zvit', 'chart', 'Звіт']);
+    tools.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'doc', 'Прайс'], ['#/komanda', 'users', 'Команда']);
+    var link = function (href, ic, label, on, cls) {
+      return '<a href="' + href + '" class="' + (cls || '') + (on ? ' on' : '') + '"' + (on ? ' aria-current="page"' : '') + '>' + icon(ic) + label + '</a>';
+    };
+    tabbar.innerHTML =
+      '<div class="sb-brand"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><span>' + esc(ME.user.name) + '</span></div></div>' +
+      '<a class="sb-new" href="#/job/new">' + icon('plus', 20) + 'Нова заявка</a>' +
+      t.map(function (x) { return link(x[1], x[2], x[3], x[0] === tab, x[0] === 'more' ? 't-more' : ''); }).join('') +
+      '<div class="sb-extra"><span class="sb-label">Інструменти</span>' + tools.map(function (x) { return link(x[0], x[1], x[2], path === x[0]); }).join('') + '</div>' +
+      link('#/settings', 'gear', 'Налаштування', path === '#/settings', 'sb-set');
   }
 
   // ---------- dialogs ----------
@@ -402,27 +414,22 @@
           });
         }
       };
-      var html = '<header class="top"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(DAYS_FULL[now.getDay()].replace(/^./, function (c) { return c.toUpperCase(); }) + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</div></div></div>' +
+      // Phone: one column in the original order (each block carries its CSS order).
+      // Computer: requests on the left, the toggle, shortcuts and tools in a side column on the right.
+      var o = function (n) { return ' style="order:' + n + '"'; };
+      var html = '<header class="top m-only"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(DAYS_FULL[now.getDay()].replace(/^./, function (c) { return c.toUpperCase(); }) + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</div></div></div>' +
         '<a class="icon-btn" href="#/settings" aria-label="Налаштування">' + icon('gear', 20) + '</a></header>' +
-        '<section class="section" style="gap:6px"><h1 style="font-size:28px">' + hello + ', ' + esc(u.name.split(' ')[0]) + '</h1>' +
-        '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', перший о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p></section>' +
-        '<section class="card"><div class="row-between" style="align-items:center;gap:12px"><span><b>Сьогодні ще є вільний час</b><br><span class="small muted">' +
-        (d.today_free ? 'На сайті видно «Dnes ještě přijedeme». Вимкнеться саме опівночі.' : 'Увімкніть — і на сайті зʼявиться «Dnes ještě přijedeme»') + '</span></span>' +
-        '<button type="button" class="switch" role="switch" aria-checked="' + !!d.today_free + '" aria-label="Сьогодні ще є вільний час" data-act="todayFree"></button></div></section>' +
-        '<section class="grid2">' +
-        '<a class="tile accent" href="#/job/new">' + icon('plus', 24) + 'Нова заявка</a>' +
-        '<a class="tile" href="#/job/new?then=estimate">' + icon('calc', 24, '#1D5FA8') + 'Кошторис</a>' +
-        '<a class="tile" href="' + (first ? '#/job/' + first.id + '/akt' : '#/zayavky') + '">' + icon('doc', 24, '#1D5FA8') + 'Акт / рахунок</a>' +
-        '<a class="tile" href="#/sklad">' + icon('box', 24, '#1D5FA8') + 'Склад</a></section>';
+        '<section class="section" style="gap:6px"><span class="label d-only">' + esc(DAYS_FULL[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</span><h1 style="font-size:28px">' + hello + ', ' + esc(u.name.split(' ')[0]) + '</h1>' +
+        '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', перший о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p></section>';
 
+      var main = '';
       if (d.fresh.length) {
-        html += '<section class="section"><h2>Нові заявки <span class="chip new">' + d.fresh.length + '</span></h2>' + d.fresh.slice(0, 3).map(freshCard).join('') +
-          (d.fresh.length > 3 ? '<a class="btn" href="#/zayavky">Усі нові заявки</a>' : '') + '</section>';
+        main += '<section class="section"' + o(3) + '><h2>Нові заявки <span class="chip new">' + d.fresh.length + '</span></h2><div class="cards">' + d.fresh.slice(0, desk() ? 4 : 3).map(freshCard).join('') + '</div>' +
+          (d.fresh.length > (desk() ? 4 : 3) ? '<a class="btn" href="#/zayavky">Усі нові заявки</a>' : '') + '</section>';
       }
-
-      html += '<section class="section"><div class="row-between"><h2>Сьогодні</h2><a href="#/zayavky" style="font-weight:700;text-decoration:none">Календар</a></div>';
+      main += '<section class="section"' + o(4) + '><div class="row-between"><h2>Сьогодні</h2><a href="#/zayavky" style="font-weight:700;text-decoration:none">Календар</a></div>';
       if (first) {
-        html += '<article class="card"><div class="row-between"><span style="font-weight:800;font-size:20px">' + timeOf(first.start_at) + '</span>' + (first.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + '</div>' +
+        main += '<article class="card"><div class="row-between"><span style="font-weight:800;font-size:20px">' + timeOf(first.start_at) + '</span>' + (first.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + '</div>' +
           '<div><a href="#/klient/' + first.client_id + '" style="font-weight:800;font-size:16px;color:var(--ink);text-decoration:none">' + esc(first.client_name || '') + '</a><div class="small muted">' + esc(first.address || '') + '</div></div>' +
           '<div>' + esc(first.title || '') + '</div><div class="btns">' +
           '<a class="btn sm" target="_blank" rel="noopener" href="' + mapsUrl(first.address) + '">' + icon('pin', 18) + 'Маршрут</a>' +
@@ -430,19 +437,29 @@
           '<a class="btn sm dark" href="#/job/' + first.id + '">Почати</a></div></article>';
       }
       var rest = d.today.filter(function (j) { return j !== first; });
-      if (rest.length) html += '<div class="list">' + rest.map(function (j) { return jobRow(j); }).join('') + '</div>';
-      if (!d.today.length) html += '<div class="empty">Вільний день. Нові заявки з сайту зʼявляться тут.</div>';
-      html += '</section>';
+      if (rest.length) main += '<div class="list">' + rest.map(function (j) { return jobRow(j); }).join('') + '</div>';
+      if (!d.today.length) main += '<div class="empty">Вільний день. Нові заявки з сайту зʼявляться тут.</div>';
+      main += '</section>';
 
+      var side = '<section class="card"' + o(1) + '><div class="row-between" style="align-items:center;gap:12px"><span><b>Сьогодні ще є вільний час</b><br><span class="small muted">' +
+        (d.today_free ? 'На сайті видно «Dnes ještě přijedeme». Вимкнеться саме опівночі.' : 'Увімкніть — і на сайті зʼявиться «Dnes ještě přijedeme»') + '</span></span>' +
+        '<button type="button" class="switch" role="switch" aria-checked="' + !!d.today_free + '" aria-label="Сьогодні ще є вільний час" data-act="todayFree"></button></div></section>' +
+        '<section class="grid2"' + o(2) + '>' +
+        '<a class="tile accent" href="#/job/new">' + icon('plus', 24) + 'Нова заявка</a>' +
+        '<a class="tile" href="#/job/new?then=estimate">' + icon('calc', 24, '#1D5FA8') + 'Кошторис</a>' +
+        '<a class="tile" href="' + (first ? '#/job/' + first.id + '/akt' : '#/zayavky') + '">' + icon('doc', 24, '#1D5FA8') + 'Акт / рахунок</a>' +
+        '<a class="tile" href="#/sklad">' + icon('box', 24, '#1D5FA8') + 'Склад</a></section>';
       if (d.low.length) {
-        html += '<a class="banner" href="#/sklad">' + icon('alert', 22, '#1D5FA8') + '<span style="flex:1;font-size:14px"><b>Докупити:</b> ' + esc(d.low.map(function (s) { return s.name; }).join(', ')) + '</span>' + icon('right', 18, '#5B6470') + '</a>';
+        side += '<a class="banner"' + o(5) + ' href="#/sklad">' + icon('alert', 22, '#1D5FA8') + '<span style="flex:1;font-size:14px"><b>Докупити:</b> ' + esc(d.low.map(function (s) { return s.name; }).join(', ')) + '</span>' + icon('right', 18, '#5B6470') + '</a>';
       }
-      html += '<section class="grid4">' +
+      side += '<section class="grid4"' + o(6) + '>' +
         '<a class="tool" href="#/karta">' + icon('pin', 22, '#1D5FA8') + 'Карта</a>' +
         '<a class="tool" href="#/servis">' + icon('bell', 22, '#1D5FA8') + 'Сервіс' + (d.due ? '<span class="badge">' + d.due + '</span>' : '') + '</a>' +
         (money() ? '<a class="tool" href="#/zvit">' + icon('chart', 22, '#1D5FA8') + 'Звіт</a>' : '<a class="tool" href="#/komanda">' + icon('users', 22, '#1D5FA8') + 'Команда</a>') +
         '<a class="tool" href="#/dovidnyk">' + icon('book', 22, '#1D5FA8') + 'Довідник</a></section>';
-      app.innerHTML = page(html);
+
+      html += '<div class="dash"><div class="col">' + main + '</div><div class="col side">' + side + '</div></div>';
+      app.innerHTML = page(html, 'wide');
     });
   }
 
@@ -456,7 +473,8 @@
       ACT = {
         day: function (el) { selDate = el.dataset.d; viewZayavky(); },
         week: function (el) { selDate = ymd(addDays(sel, Number(el.dataset.v) * 7)); viewZayavky(); },
-        today: function () { selDate = today; viewZayavky(); }
+        today: function () { selDate = today; viewZayavky(); },
+        newOn: function (el) { selDate = el.dataset.d; go('#/job/new'); }
       };
       var days = '';
       for (var i = 0; i < 7; i++) {
@@ -465,14 +483,29 @@
         days += '<button type="button" class="day' + (s === selDate ? ' sel' : '') + (s === today ? ' today' : '') + '" data-act="day" data-d="' + s + '"><small>' + DAYS[d.getDay()] + '</small><b>' + d.getDate() + '</b><i class="' + (has ? 'on' : '') + '"></i></button>';
       }
       var dayJobs = jobs.filter(function (j) { return (j.start_at || '').slice(0, 10) === selDate; });
+      // Computer: the whole week as seven columns (phone keeps the day strip + one day's list)
+      var board = '';
+      for (var k = 0; k < 7; k++) {
+        var dd = addDays(mon, k), ds = ymd(dd);
+        var list = jobs.filter(function (j) { return (j.start_at || '').slice(0, 10) === ds; })
+          .sort(function (x, y) { return String(x.start_at).localeCompare(String(y.start_at)); });
+        board += '<div class="wk-col' + (ds === today ? ' today' : '') + (ds === selDate ? ' sel' : '') + '"><div class="wk-h"><span><small>' + DAYS[dd.getDay()] + '</small><b>' + dd.getDate() + '</b></span>' +
+          '<button type="button" class="wk-add" data-act="newOn" data-d="' + ds + '" aria-label="Нова заявка на ' + esc(dayLabel(ds)) + '">' + icon('plus', 16) + '</button></div>' +
+          (list.length ? list.map(function (j) {
+            var w = j.worker_id && worker(j.worker_id);
+            return '<a class="wk-job' + (j.status === 'cancel' ? ' cancel' : '') + '" href="#/job/' + j.id + '" style="border-left-color:' + (w ? w.color : 'var(--line)') + '"><span class="wk-t"><b>' + (timeOf(j.start_at) || '—') + '</b>' + (j.status !== 'planned' ? chip(j.status) : j.urgent ? '<span class="chip new">!</span>' : '') + '</span>' +
+              '<span class="wk-title">' + esc(j.title || 'Виклик') + '</span><span class="wk-s">' + esc(j.client_name || '') + '</span></a>';
+          }).join('') : '<span class="wk-free">вільно</span>') + '</div>';
+      }
       var html = '<header class="top"><h1 class="grow">Заявки</h1><a class="btn primary" href="#/job/new">' + icon('plus', 18) + 'Нова</a></header>' +
-        '<section class="section"><div class="row-between"><button type="button" class="icon-btn" data-act="week" data-v="-1" aria-label="Попередній тиждень">' + icon('back', 20) + '</button>' +
+        '<section class="section"><div class="row-between wk-nav"><button type="button" class="icon-btn" data-act="week" data-v="-1" aria-label="Попередній тиждень">' + icon('back', 20) + '</button>' +
         '<button type="button" class="btn sm" data-act="today">' + MONTHS_NOM[sel.getMonth()] + ' ' + sel.getFullYear() + '</button>' +
-        '<button type="button" class="icon-btn" data-act="week" data-v="1" aria-label="Наступний тиждень">' + icon('right', 20) + '</button></div><div class="week">' + days + '</div></section>';
-      if (fresh.length) html += '<section class="section"><h2>Нові заявки <span class="chip new">' + fresh.length + '</span></h2>' + fresh.map(freshCard).join('') + '</section>';
-      html += '<section class="section"><h2>' + (selDate === today ? 'Сьогодні, ' : '') + dayLabel(selDate) + '</h2>' +
-        (dayJobs.length ? '<div class="list">' + dayJobs.map(function (j) { return jobRow(j); }).join('') + '</div>' : '<div class="empty">Вільний день — можна записувати клієнтів</div>') + '</section>';
-      app.innerHTML = page(html);
+        '<button type="button" class="icon-btn" data-act="week" data-v="1" aria-label="Наступний тиждень">' + icon('right', 20) + '</button></div><div class="week wk-alt">' + days + '</div></section>';
+      if (fresh.length) html += '<section class="section"><h2>Нові заявки <span class="chip new">' + fresh.length + '</span></h2><div class="cards">' + fresh.map(freshCard).join('') + '</div></section>';
+      html += '<section class="section wk-alt"><h2>' + (selDate === today ? 'Сьогодні, ' : '') + dayLabel(selDate) + '</h2>' +
+        (dayJobs.length ? '<div class="list">' + dayJobs.map(function (j) { return jobRow(j); }).join('') + '</div>' : '<div class="empty">Вільний день — можна записувати клієнтів</div>') + '</section>' +
+        '<section class="wk" aria-label="Тиждень">' + board + '</section>';
+      app.innerHTML = page(html, 'wide');
     });
   }
 
@@ -928,6 +961,7 @@
     var term = q.get('q') || '';
     return api('GET', 'clients?q=' + encodeURIComponent(term)).then(function (list) {
       ACT = {
+        open: function (el) { go(el.dataset.h); },
         add: function () {
           openDlg('<form><h2>Новий клієнт</h2>' + fld('Імʼя', 'name', '', 'text', 'required') + fld('Телефон', 'phone', '', 'tel', 'placeholder="+420"') + fld('E-mail', 'email', '', 'email') + fld('Адреса', 'address', '') + dlgButtons() + '</form>', function (fd) {
             var b = {}; fd.forEach(function (v, k) { b[k] = v; });
@@ -936,10 +970,14 @@
         }
       };
       app.innerHTML = page('<header class="top"><h1 class="grow">Клієнти</h1><button type="button" class="btn primary" data-act="add">' + icon('plus', 18) + 'Новий</button></header>' +
-        '<form id="sf" role="search"><input type="search" name="q" value="' + esc(term) + '" placeholder="Імʼя, телефон або адреса" aria-label="Пошук клієнта"></form>' +
-        (list.length ? '<div class="list">' + list.map(function (c) {
+        '<form id="sf" class="search" role="search"><input type="search" name="q" value="' + esc(term) + '" placeholder="Імʼя, телефон або адреса" aria-label="Пошук клієнта"></form>' +
+        (list.length ? '<div class="list m-only">' + list.map(function (c) {
           return '<a class="li" href="#/klient/' + c.id + '"><span class="grow"><span class="t">' + esc(c.name) + '</span><span class="s">' + esc([c.phone, c.address].filter(Boolean).join(' · ')) + '</span></span><span class="chip">' + c.jobs_count + '</span>' + icon('right', 18, '#5B6470') + '</a>';
-        }).join('') + '</div>' : '<div class="empty">' + (term ? 'Нікого не знайдено' : 'Клієнти зʼявляться самі з заявок на сайті') + '</div>'));
+        }).join('') + '</div>' +
+          // Computer: a table (the whole row opens the client; the name stays a real link for the keyboard)
+          '<table class="tbl rows d-only"><thead><tr><th>Клієнт</th><th>Телефон</th><th>Адреса</th><th style="text-align:right">Викликів</th></tr></thead><tbody>' + list.map(function (c) {
+            return '<tr data-act="open" data-h="#/klient/' + c.id + '"><td><a href="#/klient/' + c.id + '">' + esc(c.name) + '</a></td><td class="nowrap">' + esc(c.phone || '') + '</td><td class="muted">' + esc(c.address || '') + '</td><td style="text-align:right"><span class="chip">' + c.jobs_count + '</span></td></tr>';
+          }).join('') + '</tbody></table>' : '<div class="empty">' + (term ? 'Нікого не знайдено' : 'Клієнти зʼявляться самі з заявок на сайті') + '</div>'), 'wide');
       var f = $('#sf'), t;
       f.q.oninput = function () { clearTimeout(t); t = setTimeout(function () { history.replaceState(null, '', '#/klienty?q=' + encodeURIComponent(f.q.value)); viewClients(new URLSearchParams('q=' + encodeURIComponent(f.q.value))).then(function () { var i = $('#sf').q; i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 350); };
       f.onsubmit = function (e) { e.preventDefault(); };
@@ -1024,19 +1062,19 @@
       var low = all.filter(function (s) { return s.qty <= s.min_qty && s.min_qty > 0; });
       var list = all.filter(function (s) { return s.place === stockPlace && s.name.toLowerCase().indexOf(stockTerm.toLowerCase()) >= 0; });
       var html = '<header class="top"><h1 class="grow">Склад</h1><button type="button" class="btn primary" data-act="add">' + icon('plus', 18) + 'Додати</button></header>' +
-        '<input type="search" id="st" value="' + esc(stockTerm) + '" placeholder="Пошук: змішувач, фітинг…" aria-label="Пошук матеріалу">' +
-        seg([['car', 'У машині'], ['store', 'На складі']], stockPlace, 'place');
+        '<div class="toolbar"><input type="search" id="st" value="' + esc(stockTerm) + '" placeholder="Пошук: змішувач, фітинг…" aria-label="Пошук матеріалу">' +
+        seg([['car', 'У машині'], ['store', 'На складі']], stockPlace, 'place') + '</div>';
       if (low.length) {
         html += '<section class="card" style="background:var(--accent-soft);border-color:#F4B48A;color:#7C2D12"><b style="display:flex;gap:8px;align-items:center">' + icon('alert', 20) + 'Закінчується — ' + low.length + '</b>' +
           '<span class="small">' + esc(low.map(function (s) { return s.name; }).join(', ')) + '</span><button type="button" class="btn sm dark" style="align-self:flex-start" data-act="shop">Список покупок</button></section>';
       }
-      html += list.length ? '<div class="list">' + list.map(function (s) {
+      html += list.length ? '<div class="list cols">' + list.map(function (s) {
         var max = Math.max(s.min_qty * 2, s.qty, 1), isLow = s.qty <= s.min_qty && s.min_qty > 0;
         return '<div class="li"><button type="button" class="grow" style="border:0;background:none;text-align:left;padding:0;gap:6px" data-act="edit" data-id="' + s.id + '"><span class="row-between"><span class="t">' + esc(s.name) + '</span><b style="color:' + (isLow ? '#B42318' : 'var(--ink)') + '">' + String(s.qty).replace('.', ',') + ' ' + esc(s.unit) + '</b></span>' +
           '<span class="meter"><span class="' + (isLow ? 'low' : '') + '" style="width:' + Math.round(Math.min(1, s.qty / max) * 100) + '%"></span></span></button>' +
           '<span class="qty"><button type="button" aria-label="Мінус один" data-act="d" data-v="-1" data-id="' + s.id + '">−</button><button type="button" aria-label="Плюс один" data-act="d" data-v="1" data-id="' + s.id + '">+</button></span></div>';
       }).join('') + '</div>' : '<div class="empty">' + (all.length ? 'Нічого не знайдено' : 'Додайте, що возите в машині й тримаєте на складі. Матеріали з кошторису списуються самі, коли завершуєте роботу.') + '</div>';
-      app.innerHTML = page(html);
+      app.innerHTML = page(html, 'wide');
       var st = $('#st'), t;
       st.oninput = function () { clearTimeout(t); t = setTimeout(function () { stockTerm = st.value; viewSklad().then(function () { var i = $('#st'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 300); };
     });
@@ -1489,7 +1527,8 @@
     return ready.then(function () {
       if (id !== renderId) return;
       tabbar.hidden = opts.auth === false;
-      if (opts.auth !== false) renderTabbar(opts.tab);
+      document.body.classList.toggle('nav', opts.auth !== false);
+      if (opts.auth !== false) renderTabbar(opts.tab, path);
       var m = path.match(r[0]);
       return r[1].apply(null, [q].concat(m.slice(1))).then(function () { if (id === renderId) window.scrollTo(0, 0); });
     }).catch(function (err) {
