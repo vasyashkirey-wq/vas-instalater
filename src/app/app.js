@@ -37,6 +37,23 @@
   function mapsUrl(addr) { return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(addr || ''); }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
   function desk() { return window.matchMedia('(min-width: 1024px)').matches; }   // same breakpoint as app.css
+  // Times the server writes itself are UTC ("2026-12-05 13:30:00" or ISO with Z); show them in this device's time.
+  // Planned times (start_at "2026-12-05T14:30") are already local and are never passed here.
+  function utcDate(s) { if (!s) return null; var t = String(s); if (!/(Z|[+-]\d\d:?\d\d)$/.test(t)) t = t.replace(' ', 'T') + 'Z'; var d = new Date(t); return isNaN(d) ? null : d; }
+  function hhmm(s) { var d = utcDate(s); return d ? pad(d.getHours()) + ':' + pad(d.getMinutes()) : ''; }
+  function whenLocal(s) {
+    var d = utcDate(s); if (!d) return '';
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + (d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() : '') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function mins(s) { return s && s.length >= 16 ? Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16)) : null; }
+  function firstName(n) { return String(n || '').trim().split(/\s+/)[0]; }
+  function plural(n, one, few, many) { var a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; }
+  // Google Maps directions through several addresses (from where the phone is now; at most 9 stops on the way)
+  function routeUrl(addrs) {
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(addrs[addrs.length - 1]) +
+      (addrs.length > 1 ? '&waypoints=' + encodeURIComponent(addrs.slice(0, -1).slice(0, 9).join('|')) : '');
+  }
+  function av(name, color) { return '<span class="av" style="background:' + esc(color || '#9AA1A9') + '">' + esc((String(name || '?').trim()[0] || '?').toUpperCase()) + '</span>'; }
 
   function toast(msg) {
     toastEl.textContent = msg;
@@ -79,7 +96,11 @@
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
-    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    wallet: '<rect x="3" y="6.5" width="18" height="13.5" rx="2"/><path d="M3 10.5h18M15.5 15h2M6 6.5 15 3.5l1.5 3"/>',
+    car: '<path d="M3.5 16.5V12l2.2-5.2A1.5 1.5 0 0 1 7.1 6h9.8a1.5 1.5 0 0 1 1.4.8l2.2 5.2v4.5z"/><path d="M3.5 12h17M6.5 16.5V19M17.5 16.5V19"/><circle cx="7.5" cy="14.2" r=".6"/><circle cx="16.5" cy="14.2" r=".6"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'
   };
   function icon(n, size, color) {
     return '<svg width="' + (size || 22) + '" height="' + (size || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (color || 'currentColor') + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
@@ -133,9 +154,10 @@
   // sidebar that also shows the brand, a "new request" button and every tool from the "Ще" screen.
   function renderTabbar(tab, path) {
     var t = [['home', '#/', 'home', 'Головна'], ['zayavky', '#/zayavky', 'cal', 'Заявки'], ['klienty', '#/klienty', 'users', 'Клієнти'], ['sklad', '#/sklad', 'box', 'Склад'], ['more', '#/more', 'more', 'Ще']];
-    var tools = [['#/vypocet', 'calc', 'Розрахунок'], ['#/karta', 'pin', 'Карта'], ['#/servis', 'bell', 'Сервіс']];
-    if (money()) tools.push(['#/zvit', 'chart', 'Звіт']);
-    tools.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'doc', 'Прайс'], ['#/komanda', 'users', 'Команда']);
+    var tools = [['#/vypocet', 'calc', 'Розрахунок'], ['#/karta', 'pin', 'Карта'], ['#/servis', 'bell', 'Сервіс і відгуки']];
+    if (money()) tools.push(['#/zvit', 'chart', 'Гроші', MONEY_PATHS], ['#/zhurnal', 'clock', 'Журнал і кошик', ['#/zhurnal', '#/koshyk']]);
+    else tools.push(['#/kasa', 'wallet', 'Каса й заробіток', ['#/kasa', '#/zarplata']]);
+    tools.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'doc', 'Прайс'], ['#/komanda', 'users', 'Команда й вихідні']);
     var link = function (href, ic, label, on, cls) {
       return '<a href="' + href + '" class="' + (cls || '') + (on ? ' on' : '') + '"' + (on ? ' aria-current="page"' : '') + '>' + icon(ic) + label + '</a>';
     };
@@ -143,7 +165,7 @@
       '<div class="sb-brand"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><span>' + esc(ME.user.name) + '</span></div></div>' +
       '<a class="sb-new" href="#/job/new">' + icon('plus', 20) + 'Нова заявка</a>' +
       t.map(function (x) { return link(x[1], x[2], x[3], x[0] === tab, x[0] === 'more' ? 't-more' : ''); }).join('') +
-      '<div class="sb-extra"><span class="sb-label">Інструменти</span>' + tools.map(function (x) { return link(x[0], x[1], x[2], path === x[0]); }).join('') + '</div>' +
+      '<div class="sb-extra"><span class="sb-label">Інструменти</span>' + tools.map(function (x) { return link(x[0], x[1], x[2], (x[3] || [x[0]]).indexOf(path) >= 0); }).join('') + '</div>' +
       link('#/settings', 'gear', 'Налаштування', path === '#/settings', 'sb-set');
   }
 
@@ -186,6 +208,33 @@
       (navigator.share ? '<button type="button" class="btn" data-act="shareText" data-text="' + esc(full) + '">' + icon('link', 18) + 'Поділитись</button>' : '') +
       '</div><button type="button" class="btn dark" data-close>Готово</button></div>');
   }
+  // Warnings from the server after planning: the same person twice within 2 hours, or on a day off
+  var pendingWarn = null;
+  function warnDlg(list) {
+    if (!list || !list.length) return;
+    openDlg('<div class="in"><h2 class="h-ic">' + icon('alert', 22, '#B45309') + 'Зверніть увагу</h2><ul class="warn-list">' +
+      list.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>' +
+      '<p class="hint" style="margin:0">Зміни збережено. Якщо так і задумано — нічого робити не треба.</p><button type="button" class="btn dark" data-close>Зрозуміло</button></div>');
+  }
+  function flushWarn() { if (pendingWarn) { var w = pendingWarn; pendingWarn = null; warnDlg(w); } }
+
+  // Money screens share one sub-menu and one month (a worker sees only his own cash and pay)
+  var MONEY_PATHS = ['#/zvit', '#/kasa', '#/borhy', '#/vytraty', '#/zarplata'];
+  var repMonth = ymd(new Date()).slice(0, 7);
+  function moneyNav(cur) {
+    var items = money() ? [['#/zvit', 'Звіт'], ['#/kasa', 'Каса'], ['#/borhy', 'Борги'], ['#/vytraty', 'Витрати'], ['#/zarplata', 'Зарплата']]
+      : [['#/kasa', 'Моя каса'], ['#/zarplata', 'Мій заробіток']];
+    return '<nav class="subnav" aria-label="Гроші">' + items.map(function (x) {
+      return '<a href="' + x[0] + '"' + (x[0] === cur ? ' class="on" aria-current="page"' : '') + '>' + x[1] + '</a>';
+    }).join('') + '</nav>';
+  }
+  function monthBar() {
+    var y = Number(repMonth.slice(0, 4)), m = Number(repMonth.slice(5, 7));
+    return '<div class="row-between card" style="flex-direction:row;padding:4px;align-items:center"><button type="button" class="icon-btn" style="border:0" data-act="mon" data-v="-1" aria-label="Попередній місяць">' + icon('back', 20) + '</button>' +
+      '<b>' + MONTHS_NOM[m - 1] + ' ' + y + '</b><button type="button" class="icon-btn" style="border:0" data-act="mon" data-v="1" aria-label="Наступний місяць">' + icon('right', 20) + '</button></div>';
+  }
+  function shiftMonth(n) { var d = new Date(Number(repMonth.slice(0, 4)), Number(repMonth.slice(5, 7)) - 1 + n, 15); repMonth = d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+
   // send to a specific client phone
   function smsLinks(phone, text) {
     return '<div class="btns"><a class="btn" href="sms:+' + phoneIntl(phone) + '?body=' + encodeURIComponent(text) + '">' + icon('send', 18) + 'SMS</a>' +
@@ -302,10 +351,22 @@
         ua: 'Добрий день! Ваше замовлення прийнято. Час: ' + czWhen(when) + '. ' + firm(),
         en: 'Hello, we have received your order. Appointment: ' + czWhen(when) + '. ' + firm() }[l];
     },
-    onway: function (l) {
+    onway: function (l, eta) {
+      if (eta) return { cz: 'Dobrý den, jsem na cestě, u Vás budu asi v ' + eta + '. ' + firm(),
+        ua: 'Добрий день! Я вже їду, буду у Вас приблизно о ' + eta + '. ' + firm(),
+        en: 'Hello, I am on my way and will be with you at about ' + eta + '. ' + firm() }[l];
       return { cz: 'Dobrý den, jsem na cestě, budu u Vás asi za 20 minut. ' + firm(),
         ua: 'Добрий день! Я вже їду, буду приблизно за 20 хвилин. ' + firm(),
         en: 'Hello, I am on my way and will be there in about 20 minutes. ' + firm() }[l];
+    },
+    // A polite payment reminder with the invoice link (the page has the QR payment)
+    payRemind: function (l, no, total, due, link) {
+      return { cz: 'Dobrý den, dovolujeme si připomenout úhradu ' + (no ? 'faktury č. ' + no : 'za provedenou práci') + ' ve výši ' + kc(total) + ' (splatnost ' + czWhen(due) + ').' +
+          (link ? ' Fakturu a QR platbu najdete zde: ' + link : '') + ' Pokud jste již zaplatili, děkujeme a zprávu prosím ignorujte. ' + firm(),
+        ua: 'Добрий день! Нагадуємо про оплату ' + (no ? 'рахунку (faktura) № ' + no : 'виконаної роботи') + ' на ' + kc(total) + ' (термін оплати ' + czWhen(due) + ').' +
+          (link ? ' Рахунок і QR для оплати: ' + link : '') + ' Якщо Ви вже оплатили — дякуємо, просто не зважайте на це повідомлення. ' + firm(),
+        en: 'Hello, a friendly reminder of the payment ' + (no ? 'of invoice no. ' + no : 'for the work done') + ', ' + kc(total) + ' (due ' + czWhen(due) + ').' +
+          (link ? ' Invoice and QR payment: ' + link : '') + ' If you have already paid, thank you, and please ignore this message. ' + firm() }[l];
     },
     remind: function (l, when) {
       return { cz: 'Dobrý den, připomínáme návštěvu instalatéra: ' + czWhen(when) + '. ' + firm(),
@@ -394,16 +455,36 @@
   }
 
   // ---------- home ----------
+  // On the way / on site (buttons on the job page)
+  function progChip(j) {
+    if (j.status !== 'planned' && j.status !== 'new') return '';
+    if (j.arrived_at) return '<span class="chip here">на місці</span>';
+    if (j.onway_at) return '<span class="chip go">їде' + (j.eta ? ' · ' + esc(j.eta) : '') + '</span>';
+    return '';
+  }
+  // The same person twice within 2 hours, or a job on their day off (the server warns about the same when saving)
+  function markClashes(jobs, absences) {
+    jobs.forEach(function (j) { j._clash = ''; });
+    jobs.forEach(function (j) {
+      if (!j.worker_id || !j.start_at || (j.status !== 'new' && j.status !== 'planned')) return;
+      var day = j.start_at.slice(0, 10), t = mins(j.start_at), w = worker(j.worker_id), who = w ? firstName(w.name) : 'Майстер';
+      var o = jobs.find(function (x) { return x !== j && x.worker_id === j.worker_id && x.status !== 'cancel' && x.start_at && x.start_at.slice(0, 10) === day && Math.abs(mins(x.start_at) - t) < 120; });
+      if (o) { j._clash = who + ': ще виклик о ' + timeOf(o.start_at); return; }
+      var a = (absences || []).find(function (x) { return x.user_id === j.worker_id && x.date_from <= day && x.date_to >= day; });
+      if (a) j._clash = who + ' цього дня не працює' + (a.note ? ' (' + a.note + ')' : '');
+    });
+  }
   function jobRow(j, showDate) {
     var w = j.worker_id && worker(j.worker_id);
     return '<a class="li" href="#/job/' + j.id + '"><span class="bar" style="background:' + (j.status === 'new' ? 'var(--accent)' : w ? w.color : 'var(--line)') + '"></span>' +
       '<span class="time">' + (timeOf(j.start_at) || '—') + '</span><span class="grow"><span class="t">' + esc(j.title || 'Виклик') + '</span>' +
-      '<span class="s">' + esc([j.client_name, j.address].filter(Boolean).join(' · ')) + (showDate && j.start_at ? ' · ' + shortDate(j.start_at) : '') + (w ? ' · ' + esc(w.name) : '') + '</span></span>' +
-      (j.status !== 'planned' ? chip(j.status) : '') + icon('right', 18, '#5B6470') + '</a>';
+      '<span class="s">' + esc([j.client_name, j.address].filter(Boolean).join(' · ')) + (showDate && j.start_at ? ' · ' + shortDate(j.start_at) : '') + (w ? ' · ' + esc(w.name) : '') + '</span>' +
+      (j._clash ? '<span class="s warn-t">' + icon('alert', 14) + esc(j._clash) + '</span>' : '') + '</span>' +
+      progChip(j) + (j.status !== 'planned' ? chip(j.status) : '') + icon('right', 18, '#5B6470') + '</a>';
   }
 
-  function freshCard(j) {
-    return '<a class="card alert" style="text-decoration:none;color:inherit" href="#/job/' + j.id + '"><div class="row-between"><b style="font-size:16px">' + esc(j.client_name || 'Клієнт') + '</b>' +
+  function freshCard(j, drag) {
+    return '<a class="card alert" style="text-decoration:none;color:inherit" href="#/job/' + j.id + '"' + (drag ? ' draggable="true" data-drag="' + j.id + '"' : '') + '><div class="row-between"><b style="font-size:16px">' + esc(j.client_name || 'Клієнт') + '</b>' +
       (j.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '<span class="chip new">' + (j.source === 'web' ? 'З САЙТУ' : 'НОВА') + '</span>') + '</div>' +
       '<div><div>' + esc(j.title || '') + '</div><div class="small muted">' + esc(j.address || '') + (j.client_photos ? ' · ' + j.client_photos + ' фото' : '') + '</div></div></a>';
   }
@@ -413,7 +494,8 @@
       var u = ME.user, now = new Date(), h = now.getHours();
       var hello = h < 11 ? 'Доброго ранку' : h < 18 ? 'Добрий день' : 'Добрий вечір';
       var planned = d.today.filter(function (j) { return j.status === 'planned'; });
-      var first = planned[0];
+      var first = planned.find(function (j) { return j.worker_id === u.id; }) || planned[0];
+      var off = d.off || [];
       ACT = {
         todayFree: function () {
           return api('POST', 'today-free', { on: !d.today_free }).then(function (r) {
@@ -426,17 +508,37 @@
       var o = function (n) { return ' style="order:' + n + '"'; };
       var html = '<header class="top m-only"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(DAYS_FULL[now.getDay()].replace(/^./, function (c) { return c.toUpperCase(); }) + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</div></div></div>' +
         '<a class="icon-btn" href="#/settings" aria-label="Налаштування">' + icon('gear', 20) + '</a></header>' +
-        '<section class="section" style="gap:6px"><span class="label d-only">' + esc(DAYS_FULL[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</span><h1 style="font-size:28px">' + hello + ', ' + esc(u.name.split(' ')[0]) + '</h1>' +
-        '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', перший о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p></section>';
+        '<section class="section" style="gap:6px"><span class="label d-only">' + esc(DAYS_FULL[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</span><h1 style="font-size:28px">' + hello + ', ' + esc(firstName(u.name)) + '</h1>' +
+        '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', ' + (first.worker_id === u.id ? 'ваш перший' : 'перший') + ' о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p>' +
+        (off.length ? '<p class="small muted" style="margin:0">Сьогодні не працює: ' + esc(off.map(function (a) { return firstName(a.name) + (a.note ? ' (' + a.note + ')' : ''); }).join(', ')) + '</p>' : '') + '</section>';
 
-      var main = '';
+      // What needs attention: cash on hand, late payments, estimates the clients confirmed
+      var alerts = '';
+      if (d.cash_mine > 0) {
+        alerts += '<a class="banner warn" href="#/kasa">' + icon('wallet', 22) + '<span class="grow"><b>У вас готівка: ' + kc(d.cash_mine) + '</b><br><span class="small">' +
+          d.cash_mine_jobs + ' ' + plural(d.cash_mine_jobs, 'оплата', 'оплати', 'оплат') + ' — здайте власнику</span></span>' + icon('right', 18) + '</a>';
+      }
+      if (money()) {
+        var other = (d.cash_total || 0) - (d.cash_mine || 0);
+        if (other > 0) alerts += '<a class="banner" href="#/kasa">' + icon('wallet', 22, '#1D5FA8') + '<span class="grow"><b>Готівка в команди: ' + kc(other) + '</b><br><span class="small muted">Ще не здана — прийміть у «Каса»</span></span>' + icon('right', 18, '#5B6470') + '</a>';
+        if (d.debt && d.debt.late) {
+          alerts += '<a class="banner warn" href="#/borhy">' + icon('alert', 22) + '<span class="grow"><b>Прострочені оплати: ' + kc(d.debt.late_sum) + '</b><br><span class="small">' +
+            d.debt.late + ' ' + plural(d.debt.late, 'рахунок', 'рахунки', 'рахунків') + ' після терміну оплати</span></span>' + icon('right', 18) + '</a>';
+        }
+        (d.quotes || []).forEach(function (x) {
+          alerts += '<a class="banner ok" href="#/job/' + x.id + '">' + icon('check', 22, '#2F7D4F') + '<span class="grow"><b>Клієнт підтвердив кошторис</b><br><span class="small">' +
+            esc([x.client_name, x.title, kc(x.quote_accepted_total)].filter(Boolean).join(' · ')) + '</span></span>' + icon('right', 18, '#5B6470') + '</a>';
+        });
+      }
+
+      var main = alerts ? '<section class="section"' + o(1) + '>' + alerts + '</section>' : '';
       if (d.fresh.length) {
-        main += '<section class="section"' + o(3) + '><h2>Нові заявки <span class="chip new">' + d.fresh.length + '</span></h2><div class="cards">' + d.fresh.slice(0, desk() ? 4 : 3).map(freshCard).join('') + '</div>' +
+        main += '<section class="section"' + o(4) + '><h2>Нові заявки <span class="chip new">' + d.fresh.length + '</span></h2><div class="cards">' + d.fresh.slice(0, desk() ? 4 : 3).map(function (j) { return freshCard(j); }).join('') + '</div>' +
           (d.fresh.length > (desk() ? 4 : 3) ? '<a class="btn" href="#/zayavky">Усі нові заявки</a>' : '') + '</section>';
       }
-      main += '<section class="section"' + o(4) + '><div class="row-between"><h2>Сьогодні</h2><a href="#/zayavky" style="font-weight:700;text-decoration:none">Календар</a></div>';
+      main += '<section class="section"' + o(5) + '><div class="row-between"><h2>Сьогодні</h2><a href="#/zayavky" style="font-weight:700;text-decoration:none">Календар</a></div>';
       if (first) {
-        main += '<article class="card"><div class="row-between"><span style="font-weight:800;font-size:20px">' + timeOf(first.start_at) + '</span>' + (first.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + '</div>' +
+        main += '<article class="card"><div class="row-between"><span style="font-weight:800;font-size:20px">' + timeOf(first.start_at) + '</span><span class="chips">' + progChip(first) + (first.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + '</span></div>' +
           '<div><a href="#/klient/' + first.client_id + '" style="font-weight:800;font-size:16px;color:var(--ink);text-decoration:none">' + esc(first.client_name || '') + '</a><div class="small muted">' + esc(first.address || '') + '</div></div>' +
           '<div>' + esc(first.title || '') + '</div><div class="btns">' +
           '<a class="btn sm" target="_blank" rel="noopener" href="' + mapsUrl(first.address) + '">' + icon('pin', 18) + 'Маршрут</a>' +
@@ -445,24 +547,28 @@
       }
       var rest = d.today.filter(function (j) { return j !== first; });
       if (rest.length) main += '<div class="list">' + rest.map(function (j) { return jobRow(j); }).join('') + '</div>';
+      // My day's stops in one Google Maps route
+      var mine = planned.filter(function (j) { return j.worker_id === u.id && j.address && !j.arrived_at; });
+      if (mine.length > 1) main += '<a class="btn" target="_blank" rel="noopener" href="' + routeUrl(mine.map(function (j) { return j.address; })) + '">' + icon('pin', 18) + 'Маршрут дня: ' + mine.length + ' ' + plural(mine.length, 'адреса', 'адреси', 'адрес') + '</a>';
       if (!d.today.length) main += '<div class="empty">Вільний день. Нові заявки з сайту зʼявляться тут.</div>';
       main += '</section>';
 
-      var side = '<section class="card"' + o(1) + '><div class="row-between" style="align-items:center;gap:12px"><span><b>Сьогодні ще є вільний час</b><br><span class="small muted">' +
+      var side = '<section class="card"' + o(2) + '><div class="row-between" style="align-items:center;gap:12px"><span><b>Сьогодні ще є вільний час</b><br><span class="small muted">' +
         (d.today_free ? 'На сайті видно «Dnes ještě přijedeme». Вимкнеться саме опівночі.' : 'Увімкніть — і на сайті зʼявиться «Dnes ještě přijedeme»') + '</span></span>' +
         '<button type="button" class="switch" role="switch" aria-checked="' + !!d.today_free + '" aria-label="Сьогодні ще є вільний час" data-act="todayFree"></button></div></section>' +
-        '<section class="grid2"' + o(2) + '>' +
+        '<section class="grid2"' + o(3) + '>' +
         '<a class="tile accent" href="#/job/new">' + icon('plus', 24) + 'Нова заявка</a>' +
         '<a class="tile" href="#/job/new?then=estimate">' + icon('calc', 24, '#1D5FA8') + 'Кошторис</a>' +
         '<a class="tile" href="' + (first ? '#/job/' + first.id + '/akt' : '#/zayavky') + '">' + icon('doc', 24, '#1D5FA8') + 'Акт / рахунок</a>' +
         '<a class="tile" href="#/sklad">' + icon('box', 24, '#1D5FA8') + 'Склад</a></section>';
+      if (d.team_now && d.team_now.length) side += teamNow(d.team_now, o(6));
       if (d.low.length) {
-        side += '<a class="banner"' + o(5) + ' href="#/sklad">' + icon('alert', 22, '#1D5FA8') + '<span style="flex:1;font-size:14px"><b>Докупити:</b> ' + esc(d.low.map(function (s) { return s.name; }).join(', ')) + '</span>' + icon('right', 18, '#5B6470') + '</a>';
+        side += '<a class="banner"' + o(7) + ' href="#/sklad">' + icon('alert', 22, '#1D5FA8') + '<span style="flex:1;font-size:14px"><b>Докупити:</b> ' + esc(d.low.map(function (s) { return s.name; }).join(', ')) + '</span>' + icon('right', 18, '#5B6470') + '</a>';
       }
-      side += '<section class="grid4"' + o(6) + '>' +
+      side += '<section class="grid4"' + o(8) + '>' +
         '<a class="tool" href="#/karta">' + icon('pin', 22, '#1D5FA8') + 'Карта</a>' +
-        '<a class="tool" href="#/servis">' + icon('bell', 22, '#1D5FA8') + 'Сервіс' + (d.due ? '<span class="badge">' + d.due + '</span>' : '') + '</a>' +
-        (money() ? '<a class="tool" href="#/zvit">' + icon('chart', 22, '#1D5FA8') + 'Звіт</a>' : '<a class="tool" href="#/komanda">' + icon('users', 22, '#1D5FA8') + 'Команда</a>') +
+        '<a class="tool" href="#/servis">' + icon('bell', 22, '#1D5FA8') + 'Сервіс' + (d.due + d.reviews ? '<span class="badge">' + (d.due + d.reviews) + '</span>' : '') + '</a>' +
+        (money() ? '<a class="tool" href="#/zvit">' + icon('chart', 22, '#1D5FA8') + 'Гроші</a>' : '<a class="tool" href="#/kasa">' + icon('wallet', 22, '#1D5FA8') + 'Каса</a>') +
         '<a class="tool" href="#/dovidnyk">' + icon('book', 22, '#1D5FA8') + 'Довідник</a></section>';
 
       html += '<div class="dash"><div class="col">' + main + '</div><div class="col side">' + side + '</div></div>';
@@ -470,13 +576,32 @@
     });
   }
 
+  // Who is where right now (owner / partner): on site, on the way, next job, free or off today
+  function teamNow(list, style) {
+    var nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    return '<section class="section"' + style + '><div class="row-between"><h2>Команда зараз</h2><a href="#/karta" style="font-weight:700;text-decoration:none">Карта</a></div><div class="list">' + list.map(function (p) {
+      var j = p.job, txt, tag = '';
+      if (p.state === 'onsite') { txt = 'На місці з ' + hhmm(j.arrived_at) + ' · ' + (j.title || 'Виклик'); tag = '<span class="chip here">на місці</span>'; }
+      else if (p.state === 'onway') { txt = (j.eta ? 'Буде о ' + j.eta : 'Виїхав о ' + hhmm(j.onway_at)) + ' · ' + (j.title || 'Виклик'); tag = '<span class="chip go">їде</span>'; }
+      else if (p.state === 'next') { txt = (mins(j.start_at) < nowMin ? 'За планом о ' : 'Далі о ') + timeOf(j.start_at) + ' · ' + (j.title || 'Виклик'); }
+      else if (p.state === 'off') { txt = 'Не працює' + (p.off_note ? ' — ' + p.off_note : ''); tag = '<span class="chip">вихідний</span>'; }
+      else txt = p.done ? 'Усе на сьогодні зробив' : 'Сьогодні викликів немає';
+      var sub = [j && j.address, p.done + p.left ? 'виконано ' + p.done + ' з ' + (p.done + p.left) : ''].filter(Boolean).join(' · ');
+      var inner = av(p.name, p.color) + '<span class="grow"><span class="t">' + esc(p.name) + '</span><span class="s" style="color:var(--ink)">' + esc(txt) + '</span>' + (sub ? '<span class="s">' + esc(sub) + '</span>' : '') + '</span>' + tag;
+      return j ? '<a class="li" href="#/job/' + j.id + '">' + inner + '</a>' : '<div class="li">' + inner + '</div>';
+    }).join('') + '</div></section>';
+  }
+
   // ---------- requests & calendar ----------
   var selDate = ymd(new Date());
 
   function viewZayavky() {
     var sel = parseYmd(selDate), mon = monday(sel), end = addDays(mon, 7);
-    return Promise.all([api('GET', 'jobs?from=' + ymd(mon) + '&to=' + ymd(end)), api('GET', 'jobs?status=new')]).then(function (r) {
-      var jobs = r[0], fresh = r[1], today = ymd(new Date());
+    return Promise.all([api('GET', 'jobs?from=' + ymd(mon) + '&to=' + ymd(end)), api('GET', 'jobs?status=new'),
+      api('GET', 'absences?from=' + ymd(mon) + '&to=' + ymd(addDays(mon, 6))).catch(function () { return []; })]).then(function (r) {
+      var jobs = r[0], fresh = r[1], abs = r[2], today = ymd(new Date());
+      markClashes(jobs, abs);
+      function offOn(ds) { return abs.filter(function (a) { return a.date_from <= ds && a.date_to >= ds; }); }
       ACT = {
         day: function (el) { selDate = el.dataset.d; viewZayavky(); },
         week: function (el) { selDate = ymd(addDays(sel, Number(el.dataset.v) * 7)); viewZayavky(); },
@@ -490,29 +615,70 @@
         days += '<button type="button" class="day' + (s === selDate ? ' sel' : '') + (s === today ? ' today' : '') + '" data-act="day" data-d="' + s + '"><small>' + DAYS[d.getDay()] + '</small><b>' + d.getDate() + '</b><i class="' + (has ? 'on' : '') + '"></i></button>';
       }
       var dayJobs = jobs.filter(function (j) { return (j.start_at || '').slice(0, 10) === selDate; });
-      // Computer: the whole week as seven columns (phone keeps the day strip + one day's list)
+      var dayOff = offOn(selDate);
+      // Computer: the whole week as seven columns; a job can be dragged to another day (phone keeps the day strip + one day's list)
       var board = '';
       for (var k = 0; k < 7; k++) {
         var dd = addDays(mon, k), ds = ymd(dd);
         var list = jobs.filter(function (j) { return (j.start_at || '').slice(0, 10) === ds; })
           .sort(function (x, y) { return String(x.start_at).localeCompare(String(y.start_at)); });
-        board += '<div class="wk-col' + (ds === today ? ' today' : '') + (ds === selDate ? ' sel' : '') + '"><div class="wk-h"><span><small>' + DAYS[dd.getDay()] + '</small><b>' + dd.getDate() + '</b></span>' +
+        var offs = offOn(ds);
+        board += '<div class="wk-col' + (ds === today ? ' today' : '') + (ds === selDate ? ' sel' : '') + '" data-d="' + ds + '"><div class="wk-h"><span><small>' + DAYS[dd.getDay()] + '</small><b>' + dd.getDate() + '</b></span>' +
           '<button type="button" class="wk-add" data-act="newOn" data-d="' + ds + '" aria-label="Нова заявка на ' + esc(dayLabel(ds)) + '">' + icon('plus', 16) + '</button></div>' +
+          (offs.length ? '<div class="wk-offs">' + offs.map(function (a) { return '<span class="wk-off" title="' + esc(a.name + ' не працює' + (a.note ? ': ' + a.note : '')) + '"><i style="background:' + esc(a.color) + '"></i>' + esc(firstName(a.name)) + ' — вихідний</span>'; }).join('') + '</div>' : '') +
           (list.length ? list.map(function (j) {
-            var w = j.worker_id && worker(j.worker_id);
-            return '<a class="wk-job' + (j.status === 'cancel' ? ' cancel' : '') + '" href="#/job/' + j.id + '" style="border-left-color:' + (w ? w.color : 'var(--line)') + '"><span class="wk-t"><b>' + (timeOf(j.start_at) || '—') + '</b>' + (j.status !== 'planned' ? chip(j.status) : j.urgent ? '<span class="chip new">!</span>' : '') + '</span>' +
-              '<span class="wk-title">' + esc(j.title || 'Виклик') + '</span><span class="wk-s">' + esc(j.client_name || '') + '</span></a>';
+            var w = j.worker_id && worker(j.worker_id), movable = j.status === 'new' || j.status === 'planned';
+            return '<a class="wk-job' + (j.status === 'cancel' ? ' cancel' : '') + (j._clash ? ' clash' : '') + '" href="#/job/' + j.id + '" style="border-left-color:' + (w ? w.color : 'var(--line)') + '"' +
+              (movable ? ' draggable="true" data-drag="' + j.id + '"' : ' draggable="false"') + (j._clash ? ' title="' + esc(j._clash) + '"' : '') + '>' +
+              '<span class="wk-t"><b>' + (timeOf(j.start_at) || '—') + '</b>' + (j.status !== 'planned' ? chip(j.status) : j.arrived_at ? '<span class="chip here">тут</span>' : j.onway_at ? '<span class="chip go">їде</span>' : j.urgent ? '<span class="chip new">!</span>' : '') + '</span>' +
+              '<span class="wk-title">' + esc(j.title || 'Виклик') + '</span><span class="wk-s">' + esc(j.client_name || '') + (w ? ' · ' + esc(firstName(w.name)) : '') + '</span>' +
+              (j._clash ? '<span class="wk-clash">' + icon('alert', 12) + esc(j._clash) + '</span>' : '') + '</a>';
           }).join('') : '<span class="wk-free">вільно</span>') + '</div>';
       }
       var html = '<header class="top"><h1 class="grow">Заявки</h1><a class="btn primary" href="#/job/new">' + icon('plus', 18) + 'Нова</a></header>' +
         '<section class="section"><div class="row-between wk-nav"><button type="button" class="icon-btn" data-act="week" data-v="-1" aria-label="Попередній тиждень">' + icon('back', 20) + '</button>' +
         '<button type="button" class="btn sm" data-act="today">' + MONTHS_NOM[sel.getMonth()] + ' ' + sel.getFullYear() + '</button>' +
         '<button type="button" class="icon-btn" data-act="week" data-v="1" aria-label="Наступний тиждень">' + icon('right', 20) + '</button></div><div class="week wk-alt">' + days + '</div></section>';
-      if (fresh.length) html += '<section class="section"><h2>Нові заявки <span class="chip new">' + fresh.length + '</span></h2><div class="cards">' + fresh.map(freshCard).join('') + '</div></section>';
+      if (fresh.length) html += '<section class="section"><h2>Нові заявки <span class="chip new">' + fresh.length + '</span></h2><div class="cards">' + fresh.map(function (j) { return freshCard(j, true); }).join('') + '</div></section>';
       html += '<section class="section wk-alt"><h2>' + (selDate === today ? 'Сьогодні, ' : '') + dayLabel(selDate) + '</h2>' +
+        (dayOff.length ? '<p class="small muted" style="margin:0">Не працює: ' + esc(dayOff.map(function (a) { return firstName(a.name) + (a.note ? ' (' + a.note + ')' : ''); }).join(', ')) + '</p>' : '') +
         (dayJobs.length ? '<div class="list">' + dayJobs.map(function (j) { return jobRow(j); }).join('') + '</div>' : '<div class="empty">Вільний день — можна записувати клієнтів</div>') + '</section>' +
-        '<section class="wk" aria-label="Тиждень">' + board + '</section>';
+        '<section class="wk" aria-label="Тиждень">' + board + '</section>' +
+        '<p class="hint wk-hint">Перетягніть заявку на інший день — час лишиться той самий. Нову заявку зверху можна перетягнути на день: її буде записано на 8:00. Помаранчевим позначено накладки.</p>';
       app.innerHTML = page(html, 'wide');
+      bindBoardDrag(jobs.concat(fresh));
+    });
+  }
+
+  // Drag & drop on the week board: drop a job on a day column → same time on that day (a new request → 8:00)
+  function bindBoardDrag(all) {
+    var dragId = null;
+    app.querySelectorAll('[data-drag]').forEach(function (el) {
+      el.addEventListener('dragstart', function (e) {
+        dragId = el.dataset.drag;
+        e.dataTransfer.setData('text/plain', dragId);
+        e.dataTransfer.effectAllowed = 'move';
+        el.classList.add('dragging');
+      });
+      el.addEventListener('dragend', function () {
+        el.classList.remove('dragging'); dragId = null;
+        app.querySelectorAll('.wk-col.over').forEach(function (c) { c.classList.remove('over'); });
+      });
+    });
+    app.querySelectorAll('.wk-col').forEach(function (col) {
+      col.addEventListener('dragover', function (e) { if (!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('over'); });
+      col.addEventListener('dragleave', function (e) { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+      col.addEventListener('drop', function (e) {
+        e.preventDefault(); col.classList.remove('over');
+        var id = Number(e.dataTransfer.getData('text/plain') || dragId); dragId = null;
+        var j = all.find(function (x) { return x.id === id; }), day = col.dataset.d;
+        if (!j || (j.start_at || '').slice(0, 10) === day) return;
+        var t = timeOf(j.start_at) || '08:00';
+        api('PATCH', 'jobs/' + id, { start_at: day + 'T' + t }).then(function (r) {
+          toast('Перенесено: ' + dayLabel(day) + ', ' + t);
+          return viewZayavky().then(function () { warnDlg(r.warnings); });
+        }).catch(function (err) { toast(err.message); });
+      });
     });
   }
 
@@ -524,7 +690,7 @@
   }
 
   function viewJobNew(q) {
-    var then = q.get('then'), clientId = q.get('client');
+    var then = q.get('then'), clientId = q.get('client'), eqId = q.get('eq');
     return (clientId ? api('GET', 'clients/' + clientId) : Promise.resolve(null)).then(function (c) {
       ACT = {};
       app.innerHTML = page(top(then === 'estimate' ? 'Новий кошторис' : 'Нова заявка', 'javascript:history.back()') +
@@ -532,7 +698,7 @@
         (c ? '<input type="hidden" name="client_id" value="' + c.id + '"><div class="card"><b>' + esc(c.name) + '</b><span class="small muted">' + esc([c.phone, c.address].filter(Boolean).join(' · ')) + '</span></div>' :
           '<div class="grid2">' + fld('Імʼя клієнта', 'client_name', '', 'text', 'required') + fld('Телефон', 'client_phone', '', 'tel', 'placeholder="+420"') + '</div>') +
         fld('Адреса', 'address', c ? c.address : '', 'text', 'placeholder="Вулиця, номер, Praha"') +
-        fld('Що сталося', 'title', '', 'text', 'required placeholder="Напр.: тече змішувач"') +
+        fld('Що сталося', 'title', q.get('title') || '', 'text', 'required placeholder="Напр.: тече змішувач"') +
         fld('Подробиці', 'description', '', 'textarea', 'id="desc" rows="3"') + micBtn('#desc') +
         '<div class="grid2">' + fld('Дата', 'date', then === 'estimate' ? '' : selDate, 'date') + fld('Час', 'time', '', 'time') + '</div>' +
         workerSelect(ME.user.role === 'master' ? ME.user.id : null) +
@@ -545,9 +711,14 @@
         b.urgent = !!fd.get('urgent');
         if (b.date && b.time) b.start_at = b.date + 'T' + b.time;
         else if (b.date) b.start_at = b.date + 'T08:00';
+        var btn = e.target.querySelector('button.primary'); btn.disabled = true;
         api('POST', 'jobs', b).then(function (r) {
+          pendingWarn = r.warnings && r.warnings.length ? r.warnings : null;
+          // A job made from a service reminder: the reminder is done, the next one is planned
+          return eqId ? api('POST', 'equipment/' + eqId + '/reminded').catch(function () {}).then(function () { return r; }) : r;
+        }).then(function (r) {
           location.replace('#/job/' + r.id + (then === 'estimate' ? '/estimate' : ''));
-        }).catch(function (err) { $('#e').textContent = err.message; });
+        }).catch(function (err) { btn.disabled = false; $('#e').textContent = err.message; });
       };
     });
   }
@@ -555,24 +726,84 @@
   // ---------- job detail ----------
   var smsTpl = 'accepted';
 
+  // Change log of one job (owner / partner)
+  function histBlock(list) {
+    if (!list || !list.length) return '';
+    return '<section class="card"><details class="hist"><summary><span class="label" style="margin:0">Історія змін</span><span class="chip">' + list.length + (list.length >= 100 ? '+' : '') + '</span></summary><div class="hist-list">' +
+      list.map(function (a) { return '<div class="hist-row"><span class="small muted nowrap">' + whenLocal(a.at) + '</span><span class="small"><b>' + esc(a.user_name || '—') + '</b> ' + esc(a.text) + '</span></div>'; }).join('') +
+      '</div></details></section>';
+  }
+
   function viewJob(q, id) {
-    return api('GET', 'jobs/' + id).then(function (j) {
+    return Promise.all([api('GET', 'jobs/' + id), money() ? api('GET', 'audit?job=' + id).catch(function () { return null; }) : Promise.resolve(null)]).then(function (res) {
+      var j = res[0], hist = res[1] && res[1].list;
       var c = j.client || {}, l = lang(c);
       var d = j.start_at ? j.start_at.slice(0, 10) : '', t = timeOf(j.start_at);
       var total = j.work_total + j.mat_total;
-      function msgText() { return smsTpl === 'onway' ? MSG.onway(l) : smsTpl === 'remind' ? MSG.remind(l, j.start_at) : MSG.accepted(l, j.start_at || (d ? d + 'T' + (t || '08:00') : '')); }
+      var open = j.status === 'new' || j.status === 'planned';
+      function msgText() { return smsTpl === 'onway' ? MSG.onway(l, j.eta) : smsTpl === 'remind' ? MSG.remind(l, j.start_at) : MSG.accepted(l, j.start_at || (d ? d + 'T' + (t || '08:00') : '')); }
+      function onwayDlg(eta) {
+        var txt = MSG.onway(l, eta);
+        openDlg('<div class="in"><h2>Написати клієнту</h2><div class="bubble">' + esc(txt) + '</div>' + smsLinks(c.phone, txt) + '<button type="button" class="btn dark" data-close>Готово</button></div>');
+      }
+      function toTrash() {
+        confirmDlg('Перенести заявку в кошик? Протягом 30 днів її можна відновити (Ще → Кошик).', 'У кошик', function () {
+          return api('DELETE', 'jobs/' + id).then(function () { toast('Заявку перенесено в кошик'); go('#/zayavky'); });
+        });
+      }
+
+      // In the trash: read-only, restore or delete for good
+      if (j.deleted_at) {
+        ACT = {
+          undel: function () { return api('POST', 'jobs/' + id + '/restore').then(function () { toast('Заявку відновлено'); viewJob(q, id); }); },
+          purge: function () {
+            confirmDlg('Видалити заявку назавжди разом із фото? Це не можна скасувати.', 'Видалити назавжди', function () {
+              return api('DELETE', 'jobs/' + id + '?forever=1').then(function () { toast('Видалено назавжди'); go('#/koshyk'); });
+            });
+          }
+        };
+        var gone = utcDate(j.deleted_at); if (gone) gone.setDate(gone.getDate() + 30);
+        app.innerHTML = page(top(c.name || 'Заявка', '#/koshyk', [j.address, '№ ' + j.id].filter(Boolean).join(' · ')) +
+          '<section class="card warn"><b class="h-ic">' + icon('trash', 20, '#B45309') + 'Заявка в кошику</b><span class="small">Видалив ' + esc(j.deleted_by_name || '—') + ' · ' + whenLocal(j.deleted_at) +
+          (gone ? '. Остаточно зникне ' + shortDate(ymd(gone)) + '.' : '') + '</span><div class="btns"><button type="button" class="btn dark" data-act="undel">Відновити</button><button type="button" class="btn danger" data-act="purge">Видалити назавжди</button></div></section>' +
+          '<div class="chips">' + chip(j.status) + (total ? '<span class="chip">' + kc(total) + '</span>' : '') + (j.invoice_no ? '<span class="chip">faktura ' + esc(j.invoice_no) + '</span>' : '') + '</div>' +
+          '<section class="card"><span class="label">Що сталося</span><b style="font-size:16px">' + esc(j.title || '') + '</b>' + (j.description ? '<p style="margin:0;white-space:pre-line">' + esc(j.description) + '</p>' : '') + '</section>' + histBlock(hist));
+        return;
+      }
 
       ACT = {
         tpl: function (el) { smsTpl = el.dataset.v; viewJob(q, id); },
         schedule: function () {
           var f = $('#sched'), date = f.date.value, time = f.time.value || '08:00';
           if (!date) throw new Error('Вкажіть дату');
-          return api('PATCH', 'jobs/' + id, { start_at: date + 'T' + time, worker_id: f.worker_id.value || null }).then(function () { toast('Записано'); selDate = date; viewJob(q, id); });
+          return api('PATCH', 'jobs/' + id, { start_at: date + 'T' + time, worker_id: f.worker_id.value || null }).then(function (r) {
+            toast('Записано'); selDate = date;
+            return viewJob(q, id).then(function () { warnDlg(r.warnings); });
+          });
         },
+        // On the way: when will I be there → the client gets the time by SMS / WhatsApp; the owner sees it on the home screen
+        pGo: function () {
+          var soon = function (m) { var n = new Date(Date.now() + m * 60000); n.setMinutes(Math.ceil(n.getMinutes() / 5) * 5); return pad(n.getHours()) + ':' + pad(n.getMinutes()); };
+          openDlg('<form><h2>Коли будете на місці?</h2><div class="chips">' + [15, 30, 45, 60].map(function (m) { return '<button type="button" class="pill' + (m === 30 ? ' on' : '') + '" data-act="etaPick" data-m="' + m + '">за ' + m + ' хв</button>'; }).join('') + '</div>' +
+            fld('Буду о', 'eta', soon(30), 'time', 'required') + dlgButtons('Їду') + '</form>', function (fd) {
+            var eta = String(fd.get('eta') || '');
+            return api('POST', 'jobs/' + id + '/progress', { step: 'onway', eta: eta }).then(function () {
+              viewJob(q, id);
+              if (c.phone) { onwayDlg(eta); return 'keep'; }
+              toast('Позначено: їду, буду о ' + eta);
+            });
+          });
+          ACT.etaPick = function (el) {
+            dlg.querySelector('[name=eta]').value = soon(Number(el.dataset.m));
+            dlg.querySelectorAll('.pill').forEach(function (p) { p.classList.toggle('on', p === el); });
+          };
+        },
+        pMsg: function () { onwayDlg(j.eta); },
+        pArrive: function () { return api('POST', 'jobs/' + id + '/progress', { step: 'arrived' }).then(function () { toast('На місці — час роботи пішов'); viewJob(q, id); }); },
+        pReset: function () { return api('POST', 'jobs/' + id + '/progress', { step: 'reset' }).then(function () { toast('Позначку знято'); viewJob(q, id); }); },
         saveVoice: function () { return api('PATCH', 'jobs/' + id, { voice_note: $('#vn').value }).then(function () { toast('Нотатку збережено'); }); },
         cancel: function () { confirmDlg('Скасувати цей виклик?', 'Скасувати виклик', function () { return api('PATCH', 'jobs/' + id, { status: 'cancel' }).then(function () { viewJob(q, id); }); }); },
         restore: function () { return api('PATCH', 'jobs/' + id, { status: j.start_at ? 'planned' : 'new' }).then(function () { viewJob(q, id); }); },
-        del: function () { confirmDlg('Видалити заявку назавжди разом із фото?', 'Видалити', function () { return api('DELETE', 'jobs/' + id).then(function () { go('#/zayavky'); }); }); },
         delPhoto: function (el) { confirmDlg('Видалити фото?', 'Видалити', function () { return api('DELETE', 'photos/' + el.dataset.id).then(function () { viewJob(q, id); }); }); },
         tStart: function () { var tl = (j.time_log || []).concat([{ start: new Date().toISOString(), who: ME.user.id }]); return api('PATCH', 'jobs/' + id, { time_log: tl }).then(function () { toast('Час пішов'); viewJob(q, id); }); },
         tStop: function () { var tl = (j.time_log || []).map(function (x) { return x.end ? x : { start: x.start, end: new Date().toISOString(), who: x.who }; }); return api('PATCH', 'jobs/' + id, { time_log: tl }).then(function () { toast('Зупинено'); viewJob(q, id); }); },
@@ -595,15 +826,19 @@
         cDel: function (el) { var cs = (j.costs || []).filter(function (x, i) { return i !== Number(el.dataset.i); }); return api('PATCH', 'jobs/' + id, { costs: cs }).then(function () { viewJob(q, id); }); },
         edit: function () {
           openDlg('<form><h2>Змінити заявку</h2>' + fld('Що сталося', 'title', j.title) + fld('Адреса', 'address', j.address) + fld('Подробиці', 'description', j.description, 'textarea') +
-            '<label class="check"><input type="checkbox" name="urgent"' + (j.urgent ? ' checked' : '') + '> Терміново</label>' + dlgButtons() + '</form>', function (fd) {
+            '<label class="check"><input type="checkbox" name="urgent"' + (j.urgent ? ' checked' : '') + '> Терміново</label>' +
+            dlgButtons('Зберегти', money() ? '<button type="button" class="btn danger" data-act="trash">' + icon('trash', 18) + 'У кошик</button>' : '') + '</form>', function (fd) {
             return api('PATCH', 'jobs/' + id, { title: fd.get('title'), address: fd.get('address'), description: fd.get('description'), urgent: !!fd.get('urgent') }).then(function () { viewJob(q, id); });
           });
-        }
+        },
+        trash: toTrash
       };
 
       var clientPhotos = j.photos.filter(function (p) { return p.kind === 'client'; });
+      var cashOut = j.status === 'paid' && j.paid_method === 'cash' && !j.cash_handed_at;
       var html = top(c.name || 'Заявка', '#/zayavky', [j.address, '№ ' + j.id].filter(Boolean).join(' · '), '<button type="button" class="icon-btn" data-act="edit" aria-label="Змінити">' + icon('edit', 20) + '</button>') +
-        '<div class="chips">' + chip(j.status) + (j.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + (j.source === 'web' ? '<span class="chip">З сайту</span>' : '') + (total ? '<span class="chip">' + kc(total) + '</span>' : '') + '</div>' +
+        '<div class="chips">' + chip(j.status) + progChip(j) + (j.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + (j.source === 'web' ? '<span class="chip">З сайту</span>' : '') + (total ? '<span class="chip">' + kc(total) + '</span>' : '') +
+        (cashOut ? '<span class="chip warn">готівка в ' + esc(firstName(j.paid_by_name) || '—') + '</span>' : '') + '</div>' +
         '<div class="grid3">' +
         (c.phone ? '<a class="btn" href="tel:+' + phoneIntl(c.phone) + '">' + icon('phone', 18) + 'Дзвінок</a>' : '<span></span>') +
         '<a class="btn" target="_blank" rel="noopener" href="' + mapsUrl(j.address || c.address) + '">' + icon('pin', 18) + 'Маршрут</a>' +
@@ -612,13 +847,39 @@
         (j.description ? '<p style="margin:0;white-space:pre-line">' + esc(j.description) + '</p>' : '') +
         (clientPhotos.length ? photoGrid(j.photos, 'client', j.id, false, false) : '') + '</section>';
 
-      if (j.status === 'new' || j.status === 'planned') {
+      // The client confirmed the estimate online (name, time, signature); warn when it changed afterwards
+      if (j.quote_accepted_at) {
+        var changed = j.quote_accepted_total !== total;
+        html += '<section class="card ' + (changed ? 'warn' : 'ok') + '"><b class="h-ic">' + icon(changed ? 'alert' : 'check', 20, changed ? '#B45309' : '#2F7D4F') + 'Клієнт підтвердив кошторис</b>' +
+          '<span class="small">' + esc(j.quote_accepted_name || '') + ' · ' + whenLocal(j.quote_accepted_at) + ' · ' + kc(j.quote_accepted_total) + '</span>' +
+          (j.quote_signature ? '<img class="sig" src="' + esc(j.quote_signature) + '" alt="Підпис клієнта">' : '') +
+          (changed ? '<span class="small"><b>Після підтвердження кошторис змінився: тепер ' + kc(total) + '.</b> Надішліть клієнту новий — він підтвердить ще раз.</span><a class="btn sm" style="align-self:flex-start" href="#/job/' + j.id + '/estimate">' + icon('calc', 18) + 'Кошторис</a>' : '') + '</section>';
+      }
+
+      // On the way → on site
+      if (open) {
+        html += '<section class="card"><div class="row-between" style="align-items:center"><span class="label" style="margin:0">Виїзд</span>' + progChip(j) + '</div>';
+        if (j.arrived_at) {
+          html += '<span>На місці з <b>' + hhmm(j.arrived_at) + '</b>' + (j.onway_at && j.onway_at !== j.arrived_at ? ' · виїхав о ' + hhmm(j.onway_at) : '') + '. Час роботи рахується нижче, а зупиниться сам, коли натиснете «Завершити».</span>' +
+            '<button type="button" class="btn sm" style="align-self:flex-start" data-act="pReset">' + icon('undo', 16) + 'Скасувати позначку</button>';
+        } else if (j.onway_at) {
+          html += '<span>Виїхав о <b>' + hhmm(j.onway_at) + '</b>' + (j.eta ? ', буде о <b>' + esc(j.eta) + '</b>' : '') + '</span>' +
+            '<div class="btns"><button type="button" class="btn primary" data-act="pArrive">' + icon('pin', 18) + 'Я на місці</button>' + (c.phone ? '<button type="button" class="btn" data-act="pMsg">' + icon('send', 18) + 'SMS клієнту</button>' : '') + '</div>' +
+            '<button type="button" class="btn sm" style="align-self:flex-start" data-act="pReset">' + icon('undo', 16) + 'Скасувати «Їду»</button>';
+        } else {
+          html += '<div class="btns"><button type="button" class="btn dark" data-act="pGo">' + icon('car', 18) + 'Їду</button><button type="button" class="btn" data-act="pArrive">' + icon('pin', 18) + 'На місці</button></div>' +
+            '<span class="hint">«Їду» — вкажіть, коли будете, і надішліть клієнту готове SMS. «На місці» запускає таймер роботи. Власник бачить, хто де, на головній.</span>';
+        }
+        html += '</section>';
+      }
+
+      if (open) {
         html += '<section class="card"><span class="label">Записати</span><form id="sched" class="section" onsubmit="return false"><div class="grid2">' +
           fld('Дата', 'date', d || selDate, 'date') + fld('Час', 'time', t, 'time') + '</div>' + workerSelect(j.worker_id) +
           '<button type="button" class="btn dark" data-act="schedule">' + (j.start_at ? 'Змінити час' : 'Записати') + '</button></form></section>';
       }
 
-      if (c.phone && (j.status === 'new' || j.status === 'planned')) {
+      if (c.phone && open) {
         html += '<section class="section"><span class="label">SMS клієнту</span><div class="chips">' +
           [['accepted', 'Прийнято'], ['onway', 'Їду'], ['remind', 'Нагадування']].map(function (x) { return '<button type="button" class="pill' + (smsTpl === x[0] ? ' on' : '') + '" data-act="tpl" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') +
           '</div><div class="bubble">' + esc(msgText()) + '</div>' + smsLinks(c.phone, msgText()) +
@@ -636,9 +897,11 @@
           (j.status === 'done' || j.status === 'paid' ? '<a class="btn big dark block" href="#/job/' + j.id + '/pay">' + (j.status === 'paid' ? 'Оплачено ✓' : 'До оплати') + '</a>' : '') + '</section>';
         html += '<button type="button" class="btn danger" data-act="cancel">Скасувати виклик</button>';
       } else {
-        html += '<div class="btns"><button type="button" class="btn" data-act="restore">Відновити</button>' + (money() ? '<button type="button" class="btn danger" data-act="del">Видалити</button>' : '') + '</div>';
+        html += '<div class="btns"><button type="button" class="btn" data-act="restore">Відновити</button>' + (money() ? '<button type="button" class="btn danger" data-act="trash">' + icon('trash', 18) + 'У кошик</button>' : '') + '</div>';
       }
+      html += histBlock(hist);
       app.innerHTML = page(html);
+      flushWarn();
     });
   }
 
@@ -852,6 +1115,7 @@
       };
       window.onbeforeunload = function () { return dirty ? 'unsaved' : undefined; };
       draw();
+      flushWarn();
     });
   }
 
@@ -934,8 +1198,10 @@
       ACT = {
         m: function (el) { payMethod = el.dataset.v; viewPay(q, id); },
         paid: function () { return api('POST', 'jobs/' + id + '/paid', { method: payMethod }).then(function () { toast('Оплату записано'); viewPay(q, id); }); },
-        undo: function () { return api('POST', 'jobs/' + id + '/paid', { undo: true }).then(function () { viewPay(q, id); }); }
+        undo: function () { return api('POST', 'jobs/' + id + '/paid', { undo: true }).then(function () { viewPay(q, id); }); },
+        asked: function () { return api('POST', 'jobs/' + id + '/review-asked').then(function () { toast('Записано: відгук попрошено'); viewPay(q, id); }); }
       };
+      var PAY_UA = { qr: 'QR', cash: 'готівкою', card: 'карткою', transfer: 'переказом' };
       var body = '';
       if (payMethod === 'qr') {
         body = !(total > 0) ? '<div class="empty">Сума 0 Kč — спершу заповніть <a href="#/job/' + id + '/estimate">кошторис</a>, тоді зʼявиться QR.</div>'
@@ -949,11 +1215,18 @@
         seg([['qr', 'QR'], ['cash', 'Готівка'], ['card', 'Картка'], ['transfer', 'Переказ']], payMethod, 'm') +
         '<section class="card" style="align-items:center;text-align:center"><span class="muted">До сплати</span><span style="font-weight:800;font-size:40px">' + kc(total) + '</span>' + body +
         (paid ? '<button type="button" class="btn block" style="background:var(--green-soft);color:var(--green-ink);border-color:var(--green)" data-act="undo">✓ Оплачено — скасувати позначку</button>'
-          : '<button type="button" class="btn dark big block" data-act="paid">Позначити як оплачено</button>') + '</section>';
+          : '<button type="button" class="btn dark big block" data-act="paid">Позначити як оплачено</button>') +
+        (paid ? '<span class="small muted">Оплату записав ' + esc(j.paid_by_name || '—') + ' · ' + whenLocal(j.paid_at) + ' · ' + (PAY_UA[j.paid_method] || '') + '</span>' : '') +
+        (paid && j.paid_method === 'cash' ? '<span class="small" style="font-weight:700;color:' + (j.cash_handed_at ? 'var(--green-ink)' : 'var(--accent-ink)') + '">' +
+          (j.cash_handed_at ? '✓ Готівка в касі' + (j.cash_handed_at !== j.paid_at ? ' (здано ' + whenLocal(j.cash_handed_at) + ')' : '')
+            : j.paid_by === ME.user.id ? 'Готівка у вас — здайте власнику (Гроші → Каса)' : 'Готівка в ' + esc(firstName(j.paid_by_name)) + ' — ще не здана') + '</span>' : '') + '</section>';
       if (paid) {
         if (s.review_link) {
           var t = MSG.review(lang(c), s.review_link);
-          html += '<section class="card alert"><div style="display:flex;gap:8px;align-items:center">' + icon('star', 22, '#B7791F') + '<b style="font-size:16px">Попросити відгук у Google</b></div><div class="bubble">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') + '</section>';
+          html += '<section class="card alert"><div style="display:flex;gap:8px;align-items:center">' + icon('star', 22, '#B7791F') + '<b style="font-size:16px">Попросити відгук у Google</b></div>' +
+            (j.review_asked_at ? '<span class="small" style="color:var(--green-ink);font-weight:700">✓ Відгук попрошено ' + whenLocal(j.review_asked_at) + '</span>' : '') +
+            '<div class="bubble">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') +
+            (j.review_asked_at ? '' : '<button type="button" class="btn" data-act="asked">' + icon('check', 18) + 'Я попросив</button>') + '</section>';
         } else if (money()) {
           html += '<div class="empty">Додайте посилання на відгуки Google у <a href="#/settings">Налаштуваннях</a> — і тут зʼявиться кнопка «Попросити відгук».</div>';
         }
@@ -1090,10 +1363,10 @@
   // ---------- more ----------
   function viewMore() {
     ACT = {};
-    var items = [['#/karta', 'pin', 'Карта: хто куди їде'], ['#/servis', 'bell', 'Нагадування про сервіс']];
-    if (money()) items.push(['#/zvit', 'chart', 'Звіт за місяць']);
-    items.unshift(['#/vypocet', 'calc', 'Розрахунок: вода, каналізація, опалення']);
-    items.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'calc', 'Прайс (роботи й матеріали)'], ['#/komanda', 'users', 'Команда'], ['#/settings', 'gear', 'Налаштування']);
+    var items = [['#/vypocet', 'calc', 'Розрахунок: вода, каналізація, опалення'], ['#/karta', 'pin', 'Карта: хто куди їде'], ['#/servis', 'bell', 'Сервіс і відгуки']];
+    if (money()) items.push(['#/zvit', 'chart', 'Гроші: звіт, каса, борги, витрати, зарплата'], ['#/zhurnal', 'clock', 'Журнал змін'], ['#/koshyk', 'trash', 'Кошик']);
+    else items.push(['#/kasa', 'wallet', 'Моя каса й заробіток']);
+    items.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'calc', 'Прайс (роботи й матеріали)'], ['#/komanda', 'users', 'Команда, вихідні й відпустки'], ['#/settings', 'gear', 'Налаштування']);
     app.innerHTML = page('<h1>Ще</h1><div class="list">' + items.map(function (x) {
       return '<a class="li" href="' + x[0] + '">' + icon(x[1], 22, '#1D5FA8') + '<span class="grow t">' + x[2] + '</span>' + icon('right', 18, '#5B6470') + '</a>';
     }).join('') + '</div>');
@@ -1119,7 +1392,7 @@
       };
       var shown = jobs.filter(function (j) { return mapWho === 'all' || String(j.worker_id || 'none') === mapWho; });
       var addrs = shown.map(function (j) { return j.address; }).filter(Boolean);
-      var route = addrs.length ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(addrs[addrs.length - 1]) + (addrs.length > 1 ? '&waypoints=' + encodeURIComponent(addrs.slice(0, -1).slice(0, 9).join('|')) : '') : '';
+      var route = addrs.length ? routeUrl(addrs) : '';
       var who = [['all', 'Всі']].concat(ME.team.map(function (u) { return [u.id, u.name.split(' ')[0]]; }));
       if (jobs.some(function (j) { return !j.worker_id; })) who.push(['none', 'Без майстра']);
       var html = top('Хто куди їде', '#/more', dayLabel(mapDate)) +
@@ -1128,7 +1401,8 @@
         (shown.length ? '<div class="list">' + shown.map(function (j, i) {
           var w = j.worker_id && worker(j.worker_id);
           return '<div class="li"><span style="width:30px;height:30px;flex:none;border-radius:50%;background:' + (w ? w.color : '#9AA1A9') + ';color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + (i + 1) + '</span>' +
-            '<a class="grow" href="#/job/' + j.id + '" style="color:inherit;text-decoration:none"><span class="t">' + timeOf(j.start_at) + ' · ' + esc(j.title || '') + '</span><span class="s">' + esc(j.address || '—') + ' · ' + esc(w ? w.name : 'без майстра') + '</span></a>' +
+            '<a class="grow" href="#/job/' + j.id + '" style="color:inherit;text-decoration:none"><span class="t">' + timeOf(j.start_at) + ' · ' + esc(j.title || '') + '</span><span class="s">' + esc(j.address || '—') + ' · ' + esc(w ? w.name : 'без майстра') + '</span>' +
+              (j.arrived_at ? '<span class="s" style="color:var(--green-ink);font-weight:700">На місці з ' + hhmm(j.arrived_at) + '</span>' : j.onway_at ? '<span class="s" style="color:var(--blue);font-weight:700">Їде' + (j.eta ? ', буде о ' + esc(j.eta) : '') + '</span>' : '') + '</a>' +
             '<a class="icon-btn" target="_blank" rel="noopener" href="' + mapsUrl(j.address) + '" aria-label="Маршрут">' + icon('pin', 18) + '</a>' +
             (canAssign || !j.worker_id ? '<button type="button" class="icon-btn" data-act="swap" data-id="' + j.id + '" aria-label="' + (canAssign ? 'Передати іншому' : 'Взяти собі') + '">' + icon('swap', 18) + '</button>' : '') + '</div>';
         }).join('') + '</div>' : '<div class="empty">Викликів на цей день немає</div>') +
@@ -1140,60 +1414,304 @@
 
   // ---------- service reminders ----------
   function viewServis() {
-    return api('GET', 'reminders').then(function (list) {
-      var today = ymd(new Date());
+    return Promise.all([api('GET', 'reminders'), api('GET', 'reviews')]).then(function (r) {
+      var list = r[0], reviews = r[1], today = ymd(new Date()), link = (ME.settings || {}).review_link;
       ACT = {
-        done: function (el) { if (dlg.open) dlg.close(); return api('POST', 'equipment/' + el.dataset.id + '/reminded').then(function (r) { toast(r.next_service ? 'Наступне нагадування: ' + shortDate(r.next_service) : 'Готово'); viewServis(); }); },
+        done: function (el) { if (dlg.open) dlg.close(); return api('POST', 'equipment/' + el.dataset.id + '/reminded').then(function (x) { toast(x.next_service ? 'Наступне нагадування: ' + shortDate(x.next_service) : 'Готово'); viewServis(); }); },
         sms: function (el) {
           var e = list.find(function (x) { return x.id === Number(el.dataset.id); });
           var t = MSG.service(e.client_lang || 'cz', e.name);
           openDlg('<div class="in"><h2>' + esc(e.client_name) + '</h2><div class="bubble">' + esc(t) + '</div>' + smsLinks(e.client_phone, t) +
-            '<button type="button" class="btn dark" data-act="done" data-id="' + e.id + '">Позначити: нагадав</button></div>');
-        }
+            '<div class="btns"><a class="btn" href="' + jobFrom(e) + '" data-close>' + icon('plus', 18) + 'Заявка</a><button type="button" class="btn dark" data-act="done" data-id="' + e.id + '">Позначити: нагадав</button></div></div>');
+        },
+        review: function (el) {
+          var j = reviews.find(function (x) { return x.id === Number(el.dataset.id); });
+          var t = MSG.review(j.client_lang || 'cz', link);
+          openDlg('<div class="in"><h2>' + esc(j.client_name || 'Клієнт') + '</h2><div class="bubble">' + esc(t) + '</div>' + (j.client_phone ? smsLinks(j.client_phone, t) : '<button type="button" class="btn" data-act="copyText" data-text="' + esc(t) + '">' + icon('copy', 18) + 'Копіювати</button>') +
+            '<button type="button" class="btn dark" data-act="asked" data-id="' + j.id + '">' + icon('check', 18) + 'Я попросив</button></div>');
+        },
+        asked: function (el) { if (dlg.open) dlg.close(); return api('POST', 'jobs/' + el.dataset.id + '/review-asked').then(function () { toast('Записано'); viewServis(); }); },
+        skip: function (el) { return api('POST', 'jobs/' + el.dataset.id + '/review-asked').then(function () { viewServis(); }); }
       };
-      app.innerHTML = page(top('Сервіс', '#/more', 'Повторні замовлення без реклами') +
+      function jobFrom(e) { return '#/job/new?client=' + e.client_id + '&eq=' + e.id + '&title=' + encodeURIComponent('Сервіс: ' + e.name); }
+      var html = top('Сервіс і відгуки', '#/more', 'Повторні замовлення й відгуки без реклами') +
+        '<section class="section"><span class="label">Кому нагадати про сервіс</span>' +
         (list.length ? '<div class="list">' + list.map(function (e) {
           var late = e.next_service < today;
           return '<div class="li"><span class="grow"><span class="t">' + esc(e.name) + '</span><span class="s"><a href="#/klient/' + e.client_id + '" style="color:inherit">' + esc(e.client_name) + '</a> · <b style="color:' + (late ? '#B42318' : 'var(--blue)') + '">' + shortDate(e.next_service) + '</b>' + (e.reminded_at ? ' · нагадано ' + shortDate(e.reminded_at) : '') + '</span></span>' +
+            '<a class="icon-btn" href="' + jobFrom(e) + '" title="Створити заявку на сервіс" aria-label="Створити заявку на сервіс">' + icon('plus', 18) + '</a>' +
             (e.client_phone ? '<button type="button" class="btn sm primary" data-act="sms" data-id="' + e.id + '">Нагадати</button>' : '<button type="button" class="btn sm" data-act="done" data-id="' + e.id + '">Готово</button>') + '</div>';
         }).join('') + '</div>' : '<div class="empty">Найближчі 30 днів нікому не треба нагадувати.</div>') +
-        '<p class="hint">Як це працює: у картці клієнта додайте обладнання (бойлер, котел, фільтр) і вкажіть, як часто його обслуговувати. За місяць до терміну клієнт зʼявиться тут.</p>');
+        '<p class="hint">У картці клієнта додайте обладнання (бойлер, котел, фільтр) і вкажіть, як часто його обслуговувати — за місяць до терміну клієнт зʼявиться тут. «Заявка» створює виклик на сервіс і планує наступне нагадування.</p></section>' +
+        '<section class="section"><div class="row-between"><span class="label">Попросити відгук у Google</span>' + (reviews.length ? '<span class="chip new">' + reviews.length + '</span>' : '') + '</div>' +
+        (!link ? '<div class="empty">' + (money() ? 'Додайте посилання на відгуки Google у <a href="#/settings">Налаштуваннях</a> — і тут зʼявляться клієнти, яких варто попросити.' : 'Власник ще не додав посилання на відгуки Google.') + '</div>'
+          : reviews.length ? '<div class="list">' + reviews.map(function (j) {
+            return '<div class="li"><span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s"><a href="#/job/' + j.id + '" style="color:inherit">' + esc(j.title || 'Виклик') + '</a> · оплачено ' + whenLocal(j.paid_at) + '</span></span>' +
+              '<button type="button" class="btn sm primary" data-act="review" data-id="' + j.id + '">' + icon('star', 16) + 'Попросити</button>' +
+              '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="skip" data-id="' + j.id + '" aria-label="Не просити" title="Не просити">×</button></div>';
+          }).join('') + '</div>' : '<div class="empty">Усіх клієнтів за останні 30 днів уже попросили. Нові зʼявляться після оплати.</div>') +
+        '<p class="hint">Тут — оплачені за 30 днів виклики, де ще не просили відгук. Найкраще просити в день оплати, поки клієнт задоволений.</p></section>';
+      app.innerHTML = page(html);
     });
   }
 
-  // ---------- monthly report ----------
-  var repMonth = new Date().toISOString().slice(0, 7);
+  // ---------- money: monthly report ----------
+  var PAY_TYPE = { none: 'Без ставки', hour: 'За годину', percent: '% від робіт' };
+  function payText(p) { return p.pay_type === 'hour' ? kc(p.pay_rate) + ' за годину' : p.pay_type === 'percent' ? String(p.pay_rate).replace('.', ',') + ' % від робіт' : 'ставку не задано'; }
+  function exportLinks(period, label) {
+    return '<span class="small muted">' + label + '</span><div class="grid2">' +
+      '<a class="btn" href="/api/app/export?kind=invoices&period=' + period + '" download>' + icon('download', 18) + 'Фактури</a>' +
+      '<a class="btn" href="/api/app/export?kind=expenses&period=' + period + '" download>' + icon('download', 18) + 'Витрати</a></div>';
+  }
   function viewZvit() {
-    if (!money()) { app.innerHTML = page(top('Звіт', '#/more') + '<div class="empty">Звіт бачить лише власник.</div>'); return Promise.resolve(); }
+    if (!money()) { go('#/kasa'); return Promise.resolve(); }
     return api('GET', 'report?month=' + repMonth).then(function (r) {
-      var y = Number(repMonth.slice(0, 4)), m = Number(repMonth.slice(5, 7));
-      ACT = {
-        mon: function (el) { var d = new Date(y, m - 1 + Number(el.dataset.v), 15); repMonth = d.getFullYear() + '-' + pad(d.getMonth() + 1); viewZvit(); },
-        csv: function () {
-          var rows = [['Faktura', 'Datum', 'Zakázka', 'Práce Kč', 'Materiál Kč', 'Celkem Kč', 'Zaplaceno']].concat(r.rows.map(function (x) {
-            return [x.invoice_no || '', x.day || '', x.title || '', x.work_total, x.mat_total, x.work_total + x.mat_total, x.paid_at ? 'ano' : 'ne'];
-          }));
-          var csv = '﻿' + rows.map(function (row) { return row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
-          var a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-          a.download = 'vas-instalater-' + repMonth + '.csv';
-          a.click();
-        }
-      };
+      ACT = { mon: function (el) { shiftMonth(Number(el.dataset.v)); viewZvit(); } };
       var max = Math.max.apply(null, r.weeks.concat([1]));
-      app.innerHTML = page(top('Звіт', '#/more') +
-        '<div class="row-between card" style="flex-direction:row;padding:4px;align-items:center"><button type="button" class="icon-btn" style="border:0" data-act="mon" data-v="-1" aria-label="Попередній місяць">' + icon('back', 20) + '</button><b>' + MONTHS_NOM[m - 1] + ' ' + y + '</b><button type="button" class="icon-btn" style="border:0" data-act="mon" data-v="1" aria-label="Наступний місяць">' + icon('right', 20) + '</button></div>' +
+      var tv = r.turnover || {}, afterPay = r.net - (r.wages || 0);
+      var cell = function (label, val) { return '<span><span class="small muted">' + label + '</span><br><b>' + val + '</b></span>'; };
+      var html = top('Гроші', '#/more', 'Звіт за місяць') + moneyNav('#/zvit') + monthBar() +
         '<section class="dark-card"><span class="muted">Чистими (дохід − матеріали − витрати)</span><span style="font-weight:800;font-size:36px">' + kc(r.net) + '</span>' +
-        '<div class="grid3"><span><span class="small muted">Дохід</span><br><b>' + kc(r.income) + '</b></span><span><span class="small muted">Матеріали</span><br><b>' + kc(r.mat) + '</b></span><span><span class="small muted">Викликів</span><br><b>' + r.jobs + '</b></span></div>' +
-        '<div class="grid3"><span><span class="small muted">Витрати</span><br><b>' + kc(r.costs || 0) + '</b></span><span><span class="small muted">Годин</span><br><b>' + String(r.hours || 0).replace('.', ',') + '</b></span><span><span class="small muted">За годину</span><br><b>' + (r.perHour != null ? kc(r.perHour) : '—') + '</b></span></div>' +
-        (r.unpaid ? '<span class="small" style="color:#FDBA8C">Ще не оплачено: ' + kc(r.unpaid) + '</span>' : '') + '</section>' +
+        '<div class="grid3">' + cell('Дохід', kc(r.income)) + cell('Матеріали', kc(r.mat)) + cell('Викликів', r.jobs) + '</div>' +
+        '<div class="grid3">' + cell('Витрати по заявках', kc(r.costs || 0)) + cell('Витрати фірми', kc(r.expenses || 0)) + cell('Годин', String(r.hours || 0).replace('.', ',')) + '</div>' +
+        '<div class="grid3">' + cell('Зарплата', kc(r.wages || 0)) + cell('Після зарплати', kc(afterPay)) + cell('За годину', r.perHour != null ? kc(r.perHour) : '—') + '</div>' +
+        (r.unpaid ? '<a class="small" style="color:#FDBA8C" href="#/borhy">Ще не оплачено: ' + kc(r.unpaid) + ' →</a>' : '') + '</section>' +
         '<section class="card"><span class="label">Дохід по тижнях</span><div class="bars" role="img" aria-label="Дохід по тижнях: ' + r.weeks.join(', ') + ' Kč">' + r.weeks.map(function (v, i) {
           return '<div><span>' + (v ? Math.round(v / 100) / 10 + 'k' : '') + '</span><span class="b" style="height:' + Math.round(v / max * 110) + 'px"></span><span class="muted">Т' + (i + 1) + '</span></div>';
-        }).join('') + '</div></section>' +
-        (r.costBy && Object.keys(r.costBy).length ? '<section class="section"><span class="label">Витрати</span><div class="list">' + Object.keys(r.costBy).map(function (k) { return '<div class="li"><span class="grow">' + esc(COST_KIND[k] || k) + '</span><b>' + kc(r.costBy[k]) + '</b></div>'; }).join('') + '</div></section>' : '') +
-        (r.top.length ? '<section class="section"><span class="label">Найбільше заробили на</span><div class="list">' + r.top.map(function (t) { return '<div class="li"><span class="grow">' + esc(t.name) + '</span><b>' + kc(t.sum) + '</b></div>'; }).join('') + '</div></section>' : '') +
-        '<button type="button" class="btn big block" data-act="csv">' + icon('doc', 20) + 'Вивантажити для бухгалтера (Excel)</button>' +
-        '<p class="hint">Рахуються виконані й оплачені роботи за місяць. Години — з кнопки «Почати роботу» в заявці, витрати — з «Витрати по заявці». Файл відкривається в Excel.</p>');
+        }).join('') + '</div></section>';
+
+      // DPH: turnover of the calendar year against the limits (Czech law from 2025)
+      if (!tv.payer) {
+        var pct = Math.min(100, Math.round(tv.sum / tv.limit * 100)), over = tv.sum > tv.limit_now ? 2 : tv.sum > tv.limit ? 1 : 0;
+        html += '<section class="card' + (over ? ' warn' : '') + '"><div class="row-between"><span class="label">Obrat для DPH, ' + tv.year + '</span><b>' + pct + ' %</b></div>' +
+          '<span><b style="font-size:20px">' + kc(tv.sum) + '</b> <span class="muted">з ' + kc(tv.limit) + '</span></span>' +
+          '<span class="meter big"><span class="' + (pct >= 80 ? 'low' : '') + '" style="width:' + pct + '%"></span></span>' +
+          '<span class="small">' + (over === 2 ? '<b>Перевищено ' + kc(tv.limit_now) + ': ви платник DPH уже з наступного дня після перевищення.</b> Přihlášku k registraci треба подати протягом 10 робочих днів — зверніться до бухгалтера.'
+            : over === 1 ? '<b>Перевищено ' + kc(tv.limit) + ': з 1 січня ' + (Number(tv.year) + 1) + ' ви платник DPH.</b> Přihlášku k registraci треба подати протягом 10 робочих днів — зверніться до бухгалтера. Якщо за цей рік обіг перейде ' + kc(tv.limit_now) + ', платником станете вже з наступного дня.'
+              : 'До ліміту лишилось ' + kc(tv.limit - tv.sum) + '. Якщо обіг за рік перейде ' + kc(tv.limit) + ' — з 1 січня наступного року ви платник DPH; якщо ' + kc(tv.limit_now) + ' — уже з наступного дня.') + '</span>' +
+          '<span class="hint">Рахуються фактури з програми за календарний рік (за датою виконання). Роботи поза програмою додайте самі. Якщо ви вже платник — позначте це в Налаштуваннях, і лічильник зникне.</span></section>';
+      }
+
+      if (r.team && r.team.length) {
+        html += '<section class="section"><div class="row-between"><span class="label">По майстрах</span><a href="#/zarplata" style="font-weight:700;text-decoration:none">Зарплата</a></div><div class="list">' + r.team.map(function (p) {
+          return '<div class="li">' + av(p.name, p.color) + '<span class="grow"><span class="t">' + esc(p.name) + '</span><span class="s">' + p.jobs + ' ' + plural(p.jobs, 'виклик', 'виклики', 'викликів') + ' · ' + String(p.hours).replace('.', ',') + ' год · роботи ' + kc(p.work) + '</span>' +
+            (p.unpaid ? '<span class="s">не оплачено клієнтами: ' + kc(p.unpaid) + '</span>' : '') + '</span><span style="text-align:right"><b>' + kc(p.income) + '</b>' + (p.pay ? '<br><span class="small muted">зарплата ' + kc(p.pay) + '</span>' : '') + '</span></div>';
+        }).join('') + '</div></section>';
+      }
+      if (r.expBy && Object.keys(r.expBy).length) {
+        html += '<section class="section"><div class="row-between"><span class="label">Витрати фірми</span><a href="#/vytraty" style="font-weight:700;text-decoration:none">Усі витрати</a></div><div class="list">' +
+          Object.keys(r.expBy).sort(function (a, b) { return r.expBy[b] - r.expBy[a]; }).map(function (k) { return '<div class="li"><span class="grow">' + esc(EXP_CAT[k] || k) + '</span><b>' + kc(r.expBy[k]) + '</b></div>'; }).join('') + '</div></section>';
+      }
+      if (r.costBy && Object.keys(r.costBy).length) html += '<section class="section"><span class="label">Витрати по заявках</span><div class="list">' + Object.keys(r.costBy).map(function (k) { return '<div class="li"><span class="grow">' + esc(COST_KIND[k] || k) + '</span><b>' + kc(r.costBy[k]) + '</b></div>'; }).join('') + '</div></section>';
+      if (r.top.length) html += '<section class="section"><span class="label">Найбільше заробили на</span><div class="list">' + r.top.map(function (t) { return '<div class="li"><span class="grow">' + esc(t.name) + '</span><b>' + kc(t.sum) + '</b></div>'; }).join('') + '</div></section>';
+      html += '<section class="section"><span class="label">Для бухгалтера (Excel)</span>' +
+        exportLinks(repMonth, 'За ' + MONTHS_NOM[Number(repMonth.slice(5, 7)) - 1].toLowerCase() + ' ' + repMonth.slice(0, 4)) + exportLinks(repMonth.slice(0, 4), 'За весь ' + repMonth.slice(0, 4) + ' рік') +
+        '<p class="hint">Фактури — за датою виставлення, з терміном і способом оплати. Витрати — фірми й по заявках разом. Файли відкриваються в Excel.</p></section>' +
+        '<p class="hint">Рахуються виконані й оплачені роботи за місяць. Години — з кнопок «На місці» / «Почати роботу» в заявці, витрати по заявці — з «Витрати по заявці», витрати фірми — з «Витрати», зарплата — за ставками з «Команда».</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
+  // ---------- money: cash on hand ----------
+  function viewKasa() {
+    return api('GET', 'cash').then(function (r) {
+      var m = money();
+      ACT = {
+        take: function (el) {
+          var p = r.people.find(function (x) { return String(x.user_id || 0) === el.dataset.u; });
+          confirmDlg('Прийняти від ' + p.name + ' готівку ' + kc(p.amount) + ' (' + p.jobs.length + ' ' + plural(p.jobs.length, 'оплата', 'оплати', 'оплат') + ')?', 'Прийняв ' + kc(p.amount), function () {
+            return api('POST', 'cash/handover', { user_id: p.user_id }).then(function (x) { toast('Прийнято ' + kc(x.amount)); viewKasa(); });
+          });
+        }
+      };
+      var html = top(m ? 'Каса' : 'Моя каса', '#/more', m ? 'Готівка, яку ще не здали' : 'Готівка від клієнтів у вас на руках') + moneyNav('#/kasa') +
+        '<section class="dark-card"><span class="muted">' + (m ? 'Готівка на руках у команди' : 'У вас на руках') + '</span><span style="font-weight:800;font-size:36px">' + kc(r.total) + '</span></section>';
+      if (r.people.length) {
+        html += r.people.map(function (p) {
+          return '<section class="card"><div class="who">' + av(p.name, p.color) + '<span class="grow"><b>' + esc(p.name) + '</b><br><span class="small muted">' + p.jobs.length + ' ' + plural(p.jobs.length, 'оплата', 'оплати', 'оплат') + ' готівкою</span></span><b style="font-size:20px">' + kc(p.amount) + '</b></div>' +
+            '<div class="list">' + p.jobs.map(function (j) {
+              return '<a class="li" href="#/job/' + j.id + '"><span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s">' + esc(j.title || 'Виклик') + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · ' + whenLocal(j.paid_at) + '</span></span><b>' + kc(j.amount) + '</b></a>';
+            }).join('') + '</div>' +
+            (m ? '<button type="button" class="btn dark" data-act="take" data-u="' + (p.user_id || 0) + '">' + icon('check', 18) + 'Прийняти ' + kc(p.amount) + '</button>' : '') + '</section>';
+        }).join('');
+      } else html += '<div class="empty">' + (m ? 'Уся готівка здана — у команди на руках нічого немає.' : 'Готівки на руках немає.') + '</div>';
+      if (m && r.history.length) {
+        html += '<section class="section"><span class="label">Останні передачі</span><div class="list">' + r.history.map(function (h) {
+          return '<div class="li"><span class="grow"><span class="small">' + esc(h.text) + '</span><span class="s">' + whenLocal(h.at) + ' · ' + esc(h.user_name || '') + '</span></span></div>';
+        }).join('') + '</div></section>';
+      }
+      html += '<p class="hint">' + (m ? 'Оплата готівкою, яку позначив майстер, лишається в нього «на руках», доки ви не натиснете «Прийняти». Готівка, яку взяв власник, одразу в касі.'
+        : 'Коли віддасте гроші власнику, він позначить це в програмі — і сума тут обнулиться.') + '</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
+  // ---------- money: who owes ----------
+  function viewBorhy() {
+    if (!money()) { go('#/kasa'); return Promise.resolve(); }
+    return api('GET', 'debtors').then(function (r) {
+      ACT = {
+        remind: function (el) {
+          var j = r.list.find(function (x) { return x.id === Number(el.dataset.id); });
+          var link = j.public_token ? location.origin + '/api/app/public/akt/' + j.public_token : '';
+          var t = MSG.payRemind(j.client_lang || 'cz', j.invoice_no, j.total, j.due, link);
+          var subj = (j.client_lang === 'ua' ? 'Нагадування про оплату' : j.client_lang === 'en' ? 'Payment reminder' : 'Připomínka úhrady') + (j.invoice_no ? ' — faktura ' + j.invoice_no : '');
+          openDlg('<div class="in"><h2>Нагадати про оплату</h2><span class="small muted">' + esc(j.client_name || 'Клієнт') + ' · ' + kc(j.total) + '</span><div class="bubble">' + esc(t) + '</div>' +
+            (j.client_phone ? smsLinks(j.client_phone, t) : '') +
+            '<div class="btns">' + (j.client_email ? '<a class="btn" href="mailto:' + esc(j.client_email) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(t) + '">' + icon('send', 18) + 'E-mail</a>' : '') +
+            '<button type="button" class="btn" data-act="copyText" data-text="' + esc(t) + '">' + icon('copy', 18) + 'Копіювати</button></div>' +
+            '<button type="button" class="btn dark" data-act="reminded" data-id="' + j.id + '">' + icon('check', 18) + 'Я нагадав</button></div>');
+        },
+        reminded: function (el) { return api('POST', 'jobs/' + el.dataset.id + '/pay-reminded').then(function () { if (dlg.open) dlg.close(); toast('Записано'); viewBorhy(); }); }
+      };
+      var html = top('Борги', '#/more', 'Виконано, але ще не оплачено') + moneyNav('#/borhy') +
+        '<section class="dark-card"><span class="muted">Мають заплатити</span><span style="font-weight:800;font-size:36px">' + kc(r.total) + '</span>' +
+        (r.late ? '<span style="color:#FDBA8C;font-weight:700">З них прострочено: ' + kc(r.late) + '</span>' : '<span class="muted small">Прострочених немає</span>') + '</section>';
+      html += r.list.length ? r.list.map(function (j) {
+        return '<section class="card' + (j.late_days ? ' warn' : '') + '"><div class="row-between"><a href="#/job/' + j.id + '" style="color:var(--ink);text-decoration:none"><b style="font-size:16px">' + esc(j.client_name || 'Клієнт') + '</b></a><b style="font-size:18px">' + kc(j.total) + '</b></div>' +
+          '<span class="small muted">' + esc(j.title || 'Виклик') + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · виконано ' + shortDate(ymd(utcDate(j.done_at) || new Date())) + '</span>' +
+          '<div class="chips">' + (j.late_days ? '<span class="chip late">прострочено ' + j.late_days + ' ' + plural(j.late_days, 'день', 'дні', 'днів') + '</span>' : '<span class="chip">оплатити до ' + shortDate(j.due) + '</span>') +
+          (j.pay_reminders ? '<span class="chip">нагадано ' + j.pay_reminders + '× · ' + whenLocal(j.pay_reminded_at) + '</span>' : '') + '</div>' +
+          '<div class="btns"><button type="button" class="btn" data-act="remind" data-id="' + j.id + '">' + icon('send', 18) + 'Нагадати</button><a class="btn dark" href="#/job/' + j.id + '/pay">Оплачено</a></div></section>';
+      }).join('') : '<div class="empty">Усі виконані роботи оплачені.</div>';
+      html += '<p class="hint">Термін оплати — ' + r.due_days + ' ' + plural(r.due_days, 'день', 'дні', 'днів') + ' після акту (змінюється в Налаштуваннях і друкується у фактурі). У нагадуванні — посилання на фактуру з QR-оплатою.</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
+  // ---------- money: company expenses outside jobs ----------
+  var EXP_CAT = { fuel: 'Пальне', car: 'Авто: сервіс, шини, STK', tool: 'Інструмент', material: 'Матеріал на склад', phone: 'Телефон, інтернет', insurance: 'Страхування', social: 'Соц. і мед. страхування', rent: 'Оренда', ads: 'Реклама', accounting: 'Бухгалтер', other: 'Інше' };
+  function viewVytraty() {
+    if (!money()) { go('#/kasa'); return Promise.resolve(); }
+    return api('GET', 'expenses?month=' + repMonth).then(function (r) {
+      var cats = r.categories || EXP_CAT, thisMonth = repMonth === ymd(new Date()).slice(0, 7);
+      var regular = (r.prev && r.prev.list) || [];
+      var hasRegular = r.list.some(function (e) { return regular.some(function (p) { return p.category === e.category; }); });
+      ACT = {
+        mon: function (el) { shiftMonth(Number(el.dataset.v)); viewVytraty(); },
+        add: function () {
+          openDlg('<form><h2>Витрата фірми</h2><label class="f">Що<select name="category">' + Object.keys(cats).map(function (k) { return '<option value="' + k + '">' + esc(cats[k]) + '</option>'; }).join('') + '</select></label>' +
+            '<div class="grid2">' + fld('Сума, Kč', 'amount', '', 'number', 'required inputmode="numeric" min="1"') + fld('Дата', 'day', thisMonth ? ymd(new Date()) : repMonth + '-01', 'date', 'required') + '</div>' +
+            fld('Примітка (необовʼязково)', 'note', '', 'text', 'placeholder="Напр.: Shell, повний бак"') + dlgButtons('Додати') + '</form>', function (fd) {
+            var b = { category: fd.get('category'), amount: Number(fd.get('amount')), day: fd.get('day'), note: fd.get('note') };
+            if (!(b.amount > 0)) throw new Error('Вкажіть суму');
+            return api('POST', 'expenses', b).then(function () { toast('Витрату додано'); viewVytraty(); });
+          });
+        },
+        del: function (el) {
+          var e = r.list.find(function (x) { return x.id === Number(el.dataset.id); });
+          confirmDlg('Видалити витрату «' + (cats[e.category] || e.category) + '» на ' + kc(e.amount) + '?', 'Видалити', function () { return api('DELETE', 'expenses/' + e.id).then(function () { viewVytraty(); }); });
+        },
+        copy: function () {
+          var day = thisMonth ? ymd(new Date()) : repMonth + '-01';
+          return regular.reduce(function (p, e) { return p.then(function () { return api('POST', 'expenses', { category: e.category, amount: e.amount, note: e.note, day: day }); }); }, Promise.resolve())
+            .then(function () { toast('Додано постійних витрат: ' + regular.length); viewVytraty(); });
+        }
+      };
+      var html = top('Витрати фірми', '#/more', 'Пальне, страхування, інструмент…') + moneyNav('#/vytraty') + monthBar() +
+        '<section class="dark-card"><span class="muted">Витрати фірми за місяць</span><span style="font-weight:800;font-size:36px">' + kc(r.total) + '</span>' +
+        (Object.keys(r.byCat).length ? '<div class="chips">' + Object.keys(r.byCat).sort(function (a, b) { return r.byCat[b] - r.byCat[a]; }).map(function (k) { return '<span class="chip" style="background:#2A3642;color:#fff">' + esc(cats[k] || k) + ': ' + kc(r.byCat[k]) + '</span>'; }).join('') + '</div>' : '') + '</section>' +
+        '<button type="button" class="btn primary big block" data-act="add">' + icon('plus', 20) + 'Додати витрату</button>';
+      if (regular.length && !hasRegular) {
+        html += '<button type="button" class="btn block" data-act="copy">' + icon('copy', 18) + 'Додати постійні з минулого місяця (' + regular.map(function (e) { return cats[e.category] || e.category; }).join(', ') + ')</button>';
+      }
+      html += r.list.length ? '<div class="list">' + r.list.map(function (e) {
+        return '<div class="li"><span class="grow"><span class="t">' + esc(cats[e.category] || e.category) + '</span><span class="s">' + shortDate(e.day) + (e.note ? ' · ' + esc(e.note) : '') + (e.user_name ? ' · ' + esc(firstName(e.user_name)) : '') + '</span></span><b>' + kc(e.amount) + '</b>' +
+          '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="del" data-id="' + e.id + '" aria-label="Видалити">×</button></div>';
+      }).join('') + '</div>' : '<div class="empty">За цей місяць витрат фірми ще немає.</div>';
+      html += '<p class="hint">Тут — усе, що не належить до конкретної заявки: пальне, авто, телефон, страхування, бухгалтер. Витрати під заявку (паркування, куплений матеріал) додавайте в самій заявці. Усе разом іде у звіт і в експорт для бухгалтера.</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
+  // ---------- money: pay for the team ----------
+  function viewZarplata() {
+    return api('GET', 'payroll?month=' + repMonth).then(function (r) {
+      var m = money();
+      ACT = {
+        mon: function (el) { shiftMonth(Number(el.dataset.v)); viewZarplata(); },
+        pay: function (el) {
+          var p = r.people.find(function (x) { return x.id === Number(el.dataset.id); });
+          openDlg('<form><h2>Виплата: ' + esc(p.name) + '</h2><span class="small muted">За ' + MONTHS_NOM[Number(r.month.slice(5, 7)) - 1].toLowerCase() + ' ' + r.month.slice(0, 4) + ' · нараховано ' + kc(p.pay) + ', виплачено ' + kc(p.paid) + '</span>' +
+            fld('Сума, Kč', 'amount', p.due || '', 'number', 'required inputmode="numeric" min="1"') + fld('Примітка (необовʼязково)', 'note', '', 'text', 'placeholder="Аванс, переказ на рахунок…"') + dlgButtons('Записати виплату') + '</form>', function (fd) {
+            var amount = Number(fd.get('amount'));
+            if (!(amount > 0)) throw new Error('Вкажіть суму');
+            return api('POST', 'payouts', { user_id: p.id, month: r.month, amount: amount, note: fd.get('note') }).then(function () { toast('Виплату записано'); viewZarplata(); });
+          });
+        },
+        delPay: function (el) { confirmDlg('Скасувати цю виплату?', 'Скасувати виплату', function () { return api('DELETE', 'payouts/' + el.dataset.id).then(function () { viewZarplata(); }); }); }
+      };
+      var people = r.people.filter(function (p) { return !m || p.role !== 'owner' || p.pay_type !== 'none' || p.paid; });
+      var sum = function (k) { return people.reduce(function (s, p) { return s + p[k]; }, 0); };
+      var html = top(m ? 'Зарплата' : 'Мій заробіток', '#/more', m ? 'Нараховано за ставками з «Команда»' : 'За вашою ставкою') + moneyNav('#/zarplata') + monthBar();
+      if (m) html += '<section class="dark-card"><span class="muted">Нараховано за місяць</span><span style="font-weight:800;font-size:36px">' + kc(sum('pay')) + '</span><div class="grid2"><span><span class="small muted">Виплачено</span><br><b>' + kc(sum('paid')) + '</b></span><span><span class="small muted">Залишилось виплатити</span><br><b>' + kc(sum('due')) + '</b></span></div></section>';
+      html += people.length ? people.map(function (p) {
+        return '<section class="card"><div class="who">' + av(p.name, p.color) + '<span class="grow"><b>' + esc(p.name) + '</b><br><span class="small muted">' + esc(payText(p)) + '</span></span><b style="font-size:20px">' + kc(p.pay) + '</b></div>' +
+          '<div class="grid3"><span><span class="small muted">Годин</span><br><b>' + String(p.hours).replace('.', ',') + '</b></span><span><span class="small muted">Викликів</span><br><b>' + p.jobs + '</b></span><span><span class="small muted">Роботи</span><br><b>' + kc(p.work) + '</b></span></div>' +
+          '<div class="row-between"><span class="small">Виплачено <b>' + kc(p.paid) + '</b></span><span class="small">' + (p.due ? 'Залишок <b style="color:var(--accent-ink)">' + kc(p.due) + '</b>' : p.pay ? '<b style="color:var(--green-ink)">✓ Виплачено повністю</b>' : '') + '</span></div>' +
+          (p.payouts.length ? '<div class="list">' + p.payouts.map(function (x) {
+            return '<div class="li" style="min-height:44px"><span class="grow small">' + whenLocal(x.paid_at) + (x.note ? ' · ' + esc(x.note) : '') + '</span><b class="small">' + kc(x.amount) + '</b>' +
+              (m ? '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="delPay" data-id="' + x.id + '" aria-label="Скасувати виплату">×</button>' : '') + '</div>';
+          }).join('') + '</div>' : '') +
+          (m ? (p.pay_type === 'none' ? '<a class="small" href="#/komanda">Задати ставку в «Команда» →</a>' : '') + '<button type="button" class="btn dark" data-act="pay" data-id="' + p.id + '">' + icon('wallet', 18) + 'Виплатити</button>' : '') + '</section>';
+      }).join('') : '<div class="empty">Нікого немає.</div>';
+      html += '<p class="hint">Години — з таймера в заявках («На місці» / «Почати роботу») за днем початку роботи. Відсоток — від робіт без матеріалу у виконаних заявках, де людина вказана як майстер.</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
+  // ---------- change log and trash (owner / partner) ----------
+  var audKind = '', audUser = '';
+  function viewZhurnal() {
+    if (!money()) { app.innerHTML = page(top('Журнал', '#/more') + '<div class="empty">Журнал бачить лише власник або партнер.</div>'); return Promise.resolve(); }
+    var qs = 'audit?kind=' + audKind + (audUser ? '&user=' + audUser : '');
+    return api('GET', qs).then(function (r) {
+      var list = r.list, more = r.more;
+      ACT = {
+        kind: function (el) { audKind = el.dataset.v; viewZhurnal(); },
+        more: function (el) {
+          el.disabled = true;
+          return api('GET', qs + '&before=' + list[list.length - 1].id).then(function (x) { list = list.concat(x.list); more = x.more; draw(); });
+        }
+      };
+      function draw() {
+        var today = ymd(new Date()), yest = ymd(addDays(new Date(), -1)), last = '';
+        var rows = list.map(function (a) {
+          var dd = utcDate(a.at), day = dd ? ymd(dd) : '', head = '';
+          if (day !== last) { last = day; head = '<div class="li day-h">' + (day === today ? 'Сьогодні' : day === yest ? 'Вчора' : esc(dayLabel(day))) + '</div>'; }
+          var body = '<span class="time small">' + hhmm(a.at) + '</span><span class="grow"><span>' + esc(a.text) + '</span><span class="s">' + esc(a.user_name || '—') + '</span></span>';
+          return head + (a.entity === 'job' && a.entity_id ? '<a class="li" href="#/job/' + a.entity_id + '">' + body + '</a>' : a.entity === 'client' && a.entity_id ? '<a class="li" href="#/klient/' + a.entity_id + '">' + body + '</a>' : '<div class="li">' + body + '</div>');
+        }).join('');
+        app.innerHTML = page(top('Журнал змін', '#/more', 'Хто, коли й що змінив', '<a class="btn sm" href="#/koshyk">' + icon('trash', 16) + 'Кошик</a>') +
+          '<div class="toolbar">' + seg([['', 'Усе'], ['jobs', 'Заявки'], ['money', 'Гроші'], ['stock', 'Склад'], ['team', 'Команда']], audKind, 'kind') +
+          '<select id="au" aria-label="Хто"><option value="">Усі люди</option>' + ME.team.map(function (u) { return '<option value="' + u.id + '"' + (String(u.id) === audUser ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select></div>' +
+          (rows ? '<div class="list">' + rows + '</div>' : '<div class="empty">Тут зʼявиться кожна зміна: заявки, оплати, каса, склад, ціни, команда.</div>') +
+          (more ? '<button type="button" class="btn block" data-act="more">Показати старіші</button>' : '') +
+          '<p class="hint">Журнал не можна змінити чи видалити з програми. Записи про клієнта, що підтвердив кошторис, і заявки з сайту теж тут.</p>', 'wide');
+        $('#au').onchange = function (e) { audUser = e.target.value; viewZhurnal(); };
+      }
+      draw();
+    });
+  }
+
+  function viewKoshyk() {
+    if (!money()) { app.innerHTML = page(top('Кошик', '#/more') + '<div class="empty">Кошик бачить лише власник або партнер.</div>'); return Promise.resolve(); }
+    return api('GET', 'trash').then(function (list) {
+      ACT = {
+        undel: function (el) { return api('POST', 'jobs/' + el.dataset.id + '/restore').then(function () { toast('Заявку відновлено'); viewKoshyk(); }); },
+        purge: function (el) {
+          confirmDlg('Видалити заявку назавжди разом із фото? Це не можна скасувати.', 'Видалити назавжди', function () {
+            return api('DELETE', 'jobs/' + el.dataset.id + '?forever=1').then(function () { toast('Видалено назавжди'); viewKoshyk(); });
+          });
+        }
+      };
+      app.innerHTML = page(top('Кошик', '#/zhurnal', 'Видалені заявки зберігаються 30 днів') +
+        (list.length ? list.map(function (j) {
+          return '<section class="card"><div class="row-between"><a href="#/job/' + j.id + '" style="color:var(--ink);text-decoration:none"><b>' + esc(j.client_name || 'Клієнт') + ' — ' + esc(j.title || 'Виклик') + '</b></a>' + (j.total ? '<b>' + kc(j.total) + '</b>' : '') + '</div>' +
+            '<span class="small muted">№ ' + j.id + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · ' + (STATUS[j.status] || j.status) + ' · видалив ' + esc(j.deleted_by_name || '—') + ' ' + whenLocal(j.deleted_at) + ' · зникне ' + shortDate(ymd(utcDate(j.purge_at) || new Date())) + '</span>' +
+            '<div class="btns"><button type="button" class="btn dark" data-act="undel" data-id="' + j.id + '">Відновити</button><button type="button" class="btn danger" data-act="purge" data-id="' + j.id + '">Видалити назавжди</button></div></section>';
+        }).join('') : '<div class="empty">Кошик порожній.</div>') +
+        '<p class="hint">Видалена заявка не видна в календарі, звітах і на сайті клієнта, але 30 днів її можна відновити разом із фото й кошторисом. Видаляти можуть лише власник і партнер.</p>');
     });
   }
 
@@ -1326,8 +1844,9 @@
   // ---------- team ----------
   function inviteLink(t) { return location.origin + '/app/#/register?invite=' + t; }
   function viewKomanda() {
-    return api('GET', 'team').then(function (t) {
-      var owner = ME.user.role === 'owner';
+    return Promise.all([api('GET', 'team'), api('GET', 'absences').catch(function () { return []; })]).then(function (r) {
+      var t = r[0], abs = r[1], owner = ME.user.role === 'owner', today = ymd(new Date());
+      var soon = abs.filter(function (a) { return a.date_to >= today; });
       function shareInvite(tok, name, phone) {
         var link = inviteLink(tok);
         var text = 'Привіт' + (name ? ', ' + name : '') + '! Запрошую в програму ' + firm() + ': ' + link;
@@ -1340,8 +1859,8 @@
           openDlg('<form><h2>Запросити колегу</h2>' + fld('Імʼя', 'name', '') + fld('Телефон', 'phone', '', 'tel', 'placeholder="+420"') +
             '<span class="label">Роль</span><label class="check"><input type="radio" name="role" value="master" checked> Майстер — свої виклики, акти, склад. Без грошей і звітів</label>' +
             '<label class="check"><input type="radio" name="role" value="partner"> Партнер — бачить усе, як власник</label>' + dlgButtons('Створити запрошення') + '</form>', function (fd) {
-            return api('POST', 'team/invite', { name: fd.get('name'), phone: fd.get('phone'), role: fd.get('role') }).then(function (r) {
-              shareInvite(r.token, fd.get('name'), fd.get('phone'));
+            return api('POST', 'team/invite', { name: fd.get('name'), phone: fd.get('phone'), role: fd.get('role') }).then(function (x) {
+              shareInvite(x.token, fd.get('name'), fd.get('phone'));
               return 'keep';
             });
           });
@@ -1350,24 +1869,56 @@
         delInv: function (el) { return api('DELETE', 'team/invite/' + el.dataset.t).then(function () { viewKomanda(); }); },
         user: function (el) {
           var u = t.users.find(function (x) { return x.id === Number(el.dataset.id); });
-          if (!owner || u.id === ME.user.id) return;
-          openDlg('<form><h2>' + esc(u.name) + '</h2><label class="f">Роль<select name="role"><option value="master"' + (u.role === 'master' ? ' selected' : '') + '>Майстер</option><option value="partner"' + (u.role === 'partner' ? ' selected' : '') + '>Партнер</option></select></label>' +
+          if (!owner) return;
+          var self = u.id === ME.user.id;
+          openDlg('<form><h2>' + esc(u.name) + '</h2>' +
+            (self ? '' : '<label class="f">Роль<select name="role"><option value="master"' + (u.role === 'master' ? ' selected' : '') + '>Майстер</option><option value="partner"' + (u.role === 'partner' ? ' selected' : '') + '>Партнер</option></select></label>') +
+            '<div class="grid2"><label class="f">Оплата праці<select name="pay_type">' + Object.keys(PAY_TYPE).map(function (k) { return '<option value="' + k + '"' + (u.pay_type === k ? ' selected' : '') + '>' + PAY_TYPE[k] + '</option>'; }).join('') + '</select></label>' +
+            fld('Ставка: Kč/год або %', 'pay_rate', u.pay_rate || '', 'number', 'step="any" min="0" inputmode="decimal"') + '</div>' +
+            '<label class="check"><input type="checkbox" name="field"' + (u.field ? ' checked' : '') + '> Їздить на виклики</label>' +
+            '<span class="hint">Від того, скільки людей їздить і хто у вихідному, залежить, скільки клієнтів сайт приймає на одне вікно онлайн-запису. Бухгалтеру чи диспетчеру зніміть галочку.</span>' +
             '<label class="f">Колір на карті<input type="color" name="color" value="' + esc(u.color) + '" style="padding:4px"></label>' +
-            dlgButtons('Зберегти', '<button type="button" class="btn danger" data-act="rmUser" data-id="' + u.id + '">Прибрати</button>') + '</form>', function (fd) {
-            return api('PATCH', 'team/' + u.id, { role: fd.get('role'), color: fd.get('color') }).then(function () { ME = null; viewKomanda(); });
+            dlgButtons('Зберегти', self ? '' : '<button type="button" class="btn danger" data-act="rmUser" data-id="' + u.id + '">Прибрати</button>') + '</form>', function (fd) {
+            var b = { color: fd.get('color'), pay_type: fd.get('pay_type'), pay_rate: fd.get('pay_rate'), field: !!fd.get('field') };
+            if (!self) b.role = fd.get('role');
+            if (b.pay_type === 'percent' && Number(String(b.pay_rate).replace(',', '.')) > 100) throw new Error('Відсоток — не більше 100');
+            return api('PATCH', 'team/' + u.id, b).then(function () { ME = null; return refreshMe(); }).then(function () { toast('Збережено'); viewKomanda(); });
           });
         },
-        rmUser: function (el) { confirmDlg('Прибрати цю людину з команди? Її виклики стануть «без майстра».', 'Прибрати', function () { return api('DELETE', 'team/' + el.dataset.id).then(function () { return refreshMe(); }).then(function () { viewKomanda(); }); }); }
+        rmUser: function (el) { confirmDlg('Прибрати цю людину з команди? Її виклики стануть «без майстра».', 'Прибрати', function () { return api('DELETE', 'team/' + el.dataset.id).then(function () { return refreshMe(); }).then(function () { viewKomanda(); }); }); },
+        addOff: function () {
+          var who = money() ? '<label class="f">Хто<select name="user_id">' + t.users.map(function (u) { return '<option value="' + u.id + '"' + (u.id === ME.user.id ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select></label>' : '';
+          openDlg('<form><h2>Вихідний або відпустка</h2>' + who + '<div class="grid2">' + fld('З', 'date_from', today, 'date', 'required') + fld('По (включно)', 'date_to', today, 'date', 'required') + '</div>' +
+            '<div class="chips">' + ['Відпустка', 'Вихідний', 'Лікарняний'].map(function (n) { return '<button type="button" class="pill" data-act="offNote" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>' +
+            fld('Примітка', 'note', '', 'text', 'placeholder="Напр.: відпустка"') + dlgButtons('Зберегти') + '</form>', function (fd) {
+            var b = { user_id: fd.get('user_id') || ME.user.id, date_from: fd.get('date_from'), date_to: fd.get('date_to') || fd.get('date_from'), note: fd.get('note') };
+            return api('POST', 'absences', b).then(function (x) {
+              toast('Збережено');
+              return viewKomanda().then(function () { if (x.warnings && x.warnings.length) { warnDlg(x.warnings); return 'keep'; } });
+            });
+          });
+        },
+        offNote: function (el) { dlg.querySelector('[name=note]').value = el.dataset.v; dlg.querySelectorAll('.pill').forEach(function (p) { p.classList.toggle('on', p === el); }); },
+        delOff: function (el) { confirmDlg('Прибрати ці вихідні?', 'Прибрати', function () { return api('DELETE', 'absences/' + el.dataset.id).then(function () { viewKomanda(); }); }); }
       };
+      var canEdit = function (a) { return money() || a.user_id === ME.user.id; };
       app.innerHTML = page(top('Команда', '#/more', 'Одна база на всіх — заявки бачать усі') +
         '<div class="list">' + t.users.map(function (u) {
-          return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left" data-act="user" data-id="' + u.id + '"><span style="width:42px;height:42px;flex:none;border-radius:50%;background:' + esc(u.color) + ';color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + esc(u.name[0] || '?') + '</span>' +
-            '<span class="grow"><span class="t">' + esc(u.name) + (u.id === ME.user.id ? ' (ви)' : '') + '</span><span class="s">' + ROLE[u.role] + (u.phone ? ' · ' + esc(u.phone) : '') + '</span></span></button>';
+          var extra = [ROLE[u.role], u.phone, money() && u.pay_type && u.pay_type !== 'none' ? payText(u) : '', u.field ? '' : 'не їздить на виклики'].filter(Boolean).join(' · ');
+          return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left' + (owner ? '' : ';cursor:default') + '" data-act="user" data-id="' + u.id + '">' +
+            '<span style="width:42px;height:42px;flex:none;border-radius:50%;background:' + esc(u.color) + ';color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">' + esc(u.name[0] || '?') + '</span>' +
+            '<span class="grow"><span class="t">' + esc(u.name) + (u.id === ME.user.id ? ' (ви)' : '') + '</span><span class="s">' + esc(extra) + '</span></span>' + (owner ? icon('right', 18, '#5B6470') : '') + '</button>';
         }).join('') + t.invites.map(function (i) {
           return '<div class="li"><span style="width:42px;height:42px;flex:none;border-radius:50%;background:var(--blue-soft);color:var(--blue);display:flex;align-items:center;justify-content:center;font-weight:800">?</span><span class="grow"><span class="t">' + esc(i.name || 'Запрошення') + '</span><span class="s" style="color:var(--accent-ink);font-weight:700">' + ROLE[i.role] + ' · чекає</span></span>' +
             '<button type="button" class="btn sm" data-act="share" data-t="' + esc(i.token) + '">Надіслати</button><button type="button" class="icon-btn" style="border:0" data-act="delInv" data-t="' + esc(i.token) + '" aria-label="Скасувати запрошення">' + icon('trash', 18) + '</button></div>';
         }).join('') + '</div>' +
-        (owner ? '<button type="button" class="btn primary big block" data-act="invite">' + icon('plus', 20) + 'Запросити колегу</button><p class="hint">Колега відкриє посилання, задасть пароль — і одразу бачить свої виклики.</p>' : ''));
+        (owner ? '<button type="button" class="btn primary big block" data-act="invite">' + icon('plus', 20) + 'Запросити колегу</button><p class="hint">Колега відкриє посилання, задасть пароль — і одразу бачить свої виклики. Натисніть на людину, щоб задати роль, ставку (за годину або % від робіт) і чи їздить вона на виклики.</p>' : '') +
+        '<section class="section"><div class="row-between"><span class="label">Вихідні й відпустки</span><button type="button" class="btn sm" data-act="addOff">' + icon('plus', 16) + 'Додати</button></div>' +
+        (soon.length ? '<div class="list">' + soon.map(function (a) {
+          var now = a.date_from <= today;
+          return '<div class="li"><span class="dot" style="background:' + esc(a.color) + '"></span><span class="grow"><span class="t">' + esc(a.name) + '</span><span class="s">' + shortDate(a.date_from) + (a.date_to !== a.date_from ? ' – ' + shortDate(a.date_to) : '') + (a.note ? ' · ' + esc(a.note) : '') + '</span></span>' +
+            (now ? '<span class="chip warn">зараз</span>' : '') + (canEdit(a) ? '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="delOff" data-id="' + a.id + '" aria-label="Прибрати">×</button>' : '') + '</div>';
+        }).join('') + '</div>' : '<div class="empty">Ніхто не у відпустці. Додайте вихідні заздалегідь — програма попередить, якщо на ці дні є виклики, а сайт не прийме більше записів, ніж є людей.</div>') + '</section>');
     });
   }
 
@@ -1420,6 +1971,7 @@
         html += '<form id="sf" class="section"><span class="label">Дані фірми (для фактур і QR)</span>' +
           fld('Назва фірми', 'firm', s.firm) + fld('Імʼя та прізвище', 'owner_name', s.owner_name) +
           '<div class="grid2">' + fld('IČO', 'ico', s.ico, 'text', 'inputmode="numeric"') + fld('Гарантія, міс.', 'warranty', s.warranty, 'number', 'inputmode="numeric"') + '</div>' +
+          fld('Термін оплати фактури (splatnost), днів', 'due_days', s.due_days == null || s.due_days === '' ? '14' : s.due_days, 'number', 'inputmode="numeric" min="0" max="120"') +
           fld('Адреса (сідло)', 'address', s.address) +
           '<div class="grid2">' + fld('Телефон', 'phone', s.phone, 'tel') + fld('E-mail', 'email', s.email, 'email') + '</div>' +
           fld('IBAN для QR-оплати', 'iban', s.iban, 'text', 'placeholder="CZ65 0800 0000 1920 0014 5399" autocapitalize="characters"') +
@@ -1513,6 +2065,12 @@
     [/^#\/karta$/, viewKarta, { tab: 'more' }],
     [/^#\/servis$/, viewServis, { tab: 'more' }],
     [/^#\/zvit$/, viewZvit, { tab: 'more' }],
+    [/^#\/kasa$/, viewKasa, { tab: 'more' }],
+    [/^#\/borhy$/, viewBorhy, { tab: 'more' }],
+    [/^#\/vytraty$/, viewVytraty, { tab: 'more' }],
+    [/^#\/zarplata$/, viewZarplata, { tab: 'more' }],
+    [/^#\/zhurnal$/, viewZhurnal, { tab: 'more' }],
+    [/^#\/koshyk$/, viewKoshyk, { tab: 'more' }],
     [/^#\/dovidnyk$/, viewDovidnyk, { tab: 'more' }],
     [/^#\/katalog$/, viewKatalog, { tab: 'more' }],
     [/^#\/komanda$/, viewKomanda, { tab: 'more' }],

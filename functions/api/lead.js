@@ -6,6 +6,7 @@
 // Anything not configured is simply skipped. The request counts as received
 // if it was saved to the database or delivered to Telegram.
 import { pushAll } from "../../shared/push.js";
+import { audit } from "../../shared/audit.js";
 import { slotStillFree } from "../../shared/booking.js";
 import { clientIp, allow } from "../../shared/ratelimit.js";
 
@@ -84,6 +85,8 @@ async function saveToDb(env, form, photos, slot) {
       saved++;
     }
   }
+  await audit(env.DB, { name: "Сайт" }, "job.create", "job", job.id,
+    `Нова заявка з сайту №${job.id} «${problem || popis.slice(0, 80) || "Poptávka z webu"}» від ${name}` + (slot.start ? `, час ${slot.start.slice(8, 10)}.${slot.start.slice(5, 7)}. ${slot.start.slice(11, 16)}` : "") + (saved ? `, фото: ${saved}` : ""));
   return { jobId: job.id, photos: saved };
 }
 
@@ -151,7 +154,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       const digits9 = phone.replace(/\D/g, "").slice(-9);
       const already = await env.DB.prepare(
         `SELECT 1 FROM jobs j JOIN clients c ON c.id = j.client_id
-         WHERE substr(c.phone_digits, -9) = ? AND j.source = 'web' AND j.status IN ('new', 'planned') AND j.start_at >= ? LIMIT 1`
+         WHERE substr(c.phone_digits, -9) = ? AND j.source = 'web' AND j.status IN ('new', 'planned') AND j.deleted_at IS NULL AND j.start_at >= ? LIMIT 1`
       ).bind(digits9, new Date().toISOString().slice(0, 10)).first();
       if (already) { slot.taken = true; slot.text = `${terminText || termin} — klient už má jiný termín z webu`; }
       else if (!(await allow(env.DB, `book:ip:${ip}`, 2, 86400))) { slot.taken = true; slot.text = `${terminText || termin} — limit rezervací, domluvit telefonem`; }

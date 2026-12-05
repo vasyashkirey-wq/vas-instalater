@@ -39,6 +39,7 @@ h2{font-size:19px}
 /* buttons */
 .btn{min-height:48px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:15px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none;white-space:nowrap}
 .btn:disabled{opacity:.5}
+.btn svg{flex:none}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.dark{background:var(--ink);border-color:var(--ink);color:#fff}
 .btn.ghost{background:transparent;border:1px dashed #9AA1A9}
@@ -182,6 +183,41 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-of
 .auth-hero .logo{width:64px;height:64px;border-radius:18px}
 @media (min-width:700px){.page{padding-top:32px}}
 
+/* owner control, money, on the way */
+.h-ic{display:flex;align-items:center;gap:8px}
+.banner.ok{background:var(--green-soft)}
+.banner .grow{flex:1;min-width:0;font-size:14px}
+.card.ok{border:2px solid #9BD3B0;background:#F6FBF8}
+.card.warn{border:2px solid #F4B48A}
+.chip.warn{background:#FEF3C7;color:#92400E}
+.chip.late{background:#FEE4E2;color:#B42318}
+.chip.go{background:var(--blue-soft);color:#15467C}
+.chip.here{background:var(--green-soft);color:var(--green-ink)}
+.warn-t{display:flex;align-items:center;gap:4px;color:#92400E!important;font-weight:700}
+.warn-list{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-weight:600}
+.subnav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-top:-6px;padding-bottom:2px}
+.subnav::-webkit-scrollbar{display:none}
+.subnav a{flex:none;min-height:40px;padding:0 15px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:700;font-size:14px;display:inline-flex;align-items:center;text-decoration:none}
+.subnav a.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.who{display:flex;align-items:center;gap:12px}
+.who .grow{flex:1;min-width:0}
+.av{width:38px;height:38px;flex:none;border-radius:50%;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800}
+.dot{width:12px;height:12px;flex:none;border-radius:50%}
+.sig{max-width:260px;width:100%;max-height:96px;object-fit:contain;align-self:flex-start;background:#fff;border:1px solid var(--line);border-radius:10px;padding:4px}
+.meter.big{height:10px;border-radius:10px}
+.meter.big span{border-radius:10px}
+details.hist summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;min-height:28px}
+details.hist summary::-webkit-details-marker{display:none}
+details.hist summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:0 4px 4px auto}
+details.hist[open] summary::after{transform:rotate(-135deg);margin-bottom:-4px}
+details.hist summary .chip{margin-left:auto}
+.hist-list{display:flex;flex-direction:column;margin-top:10px;border-top:1px solid var(--line2)}
+.hist-row{display:grid;grid-template-columns:88px minmax(0,1fr);gap:10px;padding:9px 0;border-bottom:1px solid var(--line2);overflow-wrap:anywhere}
+.hist-row:last-child{border-bottom:0}
+.li.day-h{min-height:0;padding:8px 16px;background:#F7F8F5;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.li .time.small{font-size:13px;width:44px;color:var(--muted)}
+.wk-offs,.wk-clash,.wk-hint{display:none}
+
 /* ---------- computer layout: sidebar menu and wider screens from 1024px, two columns and the week board from 1200px ----------
    1024px must match desk() in app.js. Phones and tablets keep the layout above unchanged. */
 .sb-brand,.tabbar .sb-new,.sb-extra,.tabbar .sb-set,.wk{display:none}
@@ -231,6 +267,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-of
   .wk-title{font-size:13px;font-weight:700;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .wk-s{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .wk-free{padding:10px 4px;text-align:center;font-size:12px;font-weight:600;color:#9AA1A9}
+  .wk-offs{display:flex;flex-direction:column;gap:4px}
+  .wk-off{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);padding:3px 6px;border-radius:7px;background:#F1F2EF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wk-off i{width:7px;height:7px;flex:none;border-radius:50%}
+  .wk-job[draggable=true]{cursor:grab}
+  .wk-job.dragging{opacity:.45}
+  .wk-job.clash{background:#FFFBEB;border-top-color:#F5B544;border-right-color:#F5B544;border-bottom-color:#F5B544}
+  .wk-clash{display:flex;align-items:flex-start;gap:4px;font-size:11px;font-weight:700;line-height:1.3;color:#92400E}
+  .wk-clash svg{flex:none;margin-top:1px}
+  .wk-col.over{background:var(--blue-soft);border:2px dashed var(--blue);padding:7px}
 
   /* lists and tables */
   .toolbar{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:center}
@@ -248,6 +293,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-of
   .wk-alt{display:none!important}
   .wk-nav{justify-content:flex-start;gap:8px}
   .wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:stretch}
+  .wk-hint{display:block;margin:-8px 0 0}
 }
 @media (min-width:1024px) and (hover:hover){
   .tabbar a:not(.on):not(.sb-new):hover{background:var(--bg)}

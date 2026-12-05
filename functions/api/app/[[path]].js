@@ -6,10 +6,13 @@ import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
 import { pragueNow, todayFree } from "../../../shared/booking.js";
 import { clientIp, used, add, allow } from "../../../shared/ratelimit.js";
+import { audit, shortWhen, kc } from "../../../shared/audit.js";
 import Anthropic from "@anthropic-ai/sdk";
 
 const DAY = 86400000;
 const SESSION_DAYS = 60;
+const TRASH_DAYS = 30;     // видалена заявка стільки днів лежить у кошику
+const JOB_MINUTES = 120;   // скільки зазвичай триває виклик: ближчі виклики одного майстра — накладка
 
 // ---------- helpers ----------
 const json = (body, status = 200, headers = {}) =>
@@ -70,6 +73,51 @@ async function getSettings(env) {
 }
 
 const canSeeMoney = (u) => u.role === "owner" || u.role === "partner";
+const STATUS_UA = { new: "Нова", planned: "Заплановано", done: "Виконано", paid: "Оплачено", cancel: "Скасовано" };
+const PAY_METHOD_UA = { qr: "QR", cash: "готівкою", card: "карткою", transfer: "переказом" };
+const jobName = (j) => `№${j.id} «${j.title || "Виклик"}»`;
+const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "—";
+const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s || "");
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+const minutesOf = (s) => { const m = String(s || "").match(/T(\d{2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+// Prague calendar date of a moment ("2026-12-05T23:30:00Z" → "2026-12-06")
+const pragueDay = (iso) => { const d = new Date(String(iso).replace(" ", "T") + (/Z|[+-]\d\d:?\d\d$/.test(iso) ? "" : "Z")); return isNaN(d) ? "" : pragueNow(d).date; };
+async function teamNames(env) {
+  const { results } = await env.DB.prepare("SELECT id, name FROM users").all();
+  return new Map(results.map((u) => [u.id, u.name]));
+}
+
+// Warnings when a job is planned: the same person already has a job close to that time, or is off that day
+async function planWarnings(env, jobId, workerId, startAt) {
+  if (!workerId || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(startAt || "")) return [];
+  const date = startAt.slice(0, 10), t = minutesOf(startAt);
+  const w = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(workerId).first();
+  const who = w ? firstName(w.name) : "Майстер";
+  const out = [];
+  const { results } = await env.DB.prepare(
+    "SELECT id, title, start_at FROM jobs WHERE worker_id = ? AND id != ? AND deleted_at IS NULL AND status != 'cancel' AND substr(start_at, 1, 10) = ? ORDER BY start_at"
+  ).bind(workerId, jobId || 0, date).all();
+  for (const o of results) {
+    const ot = minutesOf(o.start_at);
+    if (ot != null && Math.abs(ot - t) < JOB_MINUTES) out.push(`${who}: уже є виклик о ${o.start_at.slice(11, 16)} — ${o.title || "Виклик"} (№${o.id})`);
+  }
+  const off = await env.DB.prepare("SELECT note FROM absences WHERE user_id = ? AND date_from <= ? AND date_to >= ?").bind(workerId, date, date).first();
+  if (off) out.push(`${who}: цього дня не працює${off.note ? ` (${off.note})` : ""}`);
+  return out;
+}
+
+// Deleted jobs stay in the trash for TRASH_DAYS days; after that they and their photos go for good
+async function purgeTrash(env, onlyId) {
+  const { results } = onlyId
+    ? await env.DB.prepare("SELECT id FROM jobs WHERE id = ? AND deleted_at IS NOT NULL").bind(onlyId).all()
+    : await env.DB.prepare("SELECT id FROM jobs WHERE deleted_at IS NOT NULL AND deleted_at < datetime('now', ?)").bind(`-${TRASH_DAYS} days`).all();
+  for (const { id } of results) {
+    const photos = (await env.DB.prepare("SELECT r2_key FROM photos WHERE job_id = ?").bind(id).all()).results;
+    if (env.PHOTOS) for (const p of photos) await env.PHOTOS.delete(p.r2_key);
+    await env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(id).run();
+  }
+  return results.length;
+}
 
 // Recompute totals from estimate lines
 function totals(items) {
@@ -149,7 +197,10 @@ route("POST", "auth/register", async ({ env, request }) => {
     "INSERT INTO users(name, phone, email, login, pass_hash, salt, role, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
   ).bind(name, phone, email, login, hash, salt, role, colors[count % colors.length]).first();
 
-  if (invite) await env.DB.prepare("UPDATE invites SET used_by = ? WHERE token = ?").bind(user.id, invite.token).run();
+  if (invite) {
+    await env.DB.prepare("UPDATE invites SET used_by = ? WHERE token = ?").bind(user.id, invite.token).run();
+    await audit(env.DB, { id: user.id, name }, "team.join", "team", user.id, `Приєднався до команди за запрошенням (${{ partner: "партнер", master: "майстер" }[role] || role})`);
+  }
   if (role === "owner") {
     const firm = str(b.firm, 120) || "Váš Instalatér";
     const pairs = [["firm", firm], ["ico", str(b.ico, 20) || ""], ["phone", phone], ["email", email || ""]];
@@ -188,6 +239,7 @@ route("POST", "auth/password", async ({ env, request, user }) => {
   if (String(b.password || "").length < 6) return fail(400, "Пароль має бути щонайменше 6 символів");
   const { hash, salt } = await hashPassword(String(b.password));
   await env.DB.prepare("UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?").bind(hash, salt, user.id).run();
+  await audit(env.DB, user, "team.password", "team", user.id, "Змінив свій пароль");
   return json({ ok: true });
 });
 
@@ -196,7 +248,7 @@ route("GET", "me", async ({ env, user }) => {
   const settings = await getSettings(env);
   const { results: team } = await env.DB.prepare("SELECT id, name, role, color FROM users ORDER BY id").all();
   const { logo, ...lite } = settings;
-  return json({ user, team, settings: canSeeMoney(user) ? lite : { firm: settings.firm, tech_cert: settings.tech_cert }, vapid: (await vapidKeys(env).catch(() => null))?.pub || null });
+  return json({ user, team, settings: canSeeMoney(user) ? lite : { firm: settings.firm, tech_cert: settings.tech_cert, review_link: settings.review_link || "" }, vapid: (await vapidKeys(env).catch(() => null))?.pub || null });
 });
 
 function jobVisibility(user, alias = "j") {
@@ -204,19 +256,65 @@ function jobVisibility(user, alias = "j") {
 }
 
 const JOB_LIST = `SELECT j.id, j.status, j.title, j.address, j.start_at, j.worker_id, j.urgent, j.source,
+  j.onway_at, j.eta, j.arrived_at, j.quote_accepted_at,
   j.work_total + j.mat_total AS total, c.id AS client_id, c.name AS client_name, c.phone AS client_phone,
   (SELECT COUNT(*) FROM photos p WHERE p.job_id = j.id AND p.kind = 'client') AS client_photos
-  FROM jobs j LEFT JOIN clients c ON c.id = j.client_id WHERE 1=1`;
+  FROM jobs j LEFT JOIN clients c ON c.id = j.client_id WHERE j.deleted_at IS NULL`;
+
+// Finished, unpaid jobs: the invoice is due done_at + due_days (setting, 14 by default)
+async function dueDays(env) {
+  const v = Number((await env.DB.prepare("SELECT value FROM settings WHERE key = 'due_days'").first())?.value);
+  return Number.isFinite(v) && v >= 0 && v <= 120 ? Math.round(v) : 14;
+}
+const addDaysIso = (day, n) => { const d = new Date(day.slice(0, 10) + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+// Where everybody is today: on the way, on site, next job, free or off (for the owner's home screen)
+async function teamNow(env, day) {
+  const users = (await env.DB.prepare("SELECT id, name, color, field FROM users ORDER BY id").all()).results;
+  const jobs = (await env.DB.prepare(
+    `SELECT j.id, j.title, j.address, j.start_at, j.worker_id, j.status, j.onway_at, j.eta, j.arrived_at FROM jobs j
+     WHERE j.deleted_at IS NULL AND j.status IN ('planned', 'done', 'paid') AND substr(j.start_at, 1, 10) = ? ORDER BY j.start_at`
+  ).bind(day).all()).results;
+  const off = (await env.DB.prepare("SELECT user_id, note FROM absences WHERE date_from <= ? AND date_to >= ?").bind(day, day).all()).results;
+  const nowMin = pragueNow().minutes;
+  return users.map((u) => {
+    const mine = jobs.filter((j) => j.worker_id === u.id);
+    const open = mine.filter((j) => j.status === "planned");
+    const at = open.find((j) => j.arrived_at), way = open.find((j) => j.onway_at && !j.arrived_at);
+    const next = open.find((j) => !j.arrived_at && !j.onway_at && (minutesOf(j.start_at) ?? 0) + 60 >= nowMin) || open.find((j) => !j.arrived_at && !j.onway_at);
+    const a = off.find((x) => x.user_id === u.id);
+    const pick = (j) => j && { id: j.id, title: j.title, address: j.address, start_at: j.start_at, eta: j.eta, onway_at: j.onway_at, arrived_at: j.arrived_at };
+    const state = at ? "onsite" : way ? "onway" : a && !open.length ? "off" : next ? "next" : "free";
+    return { id: u.id, name: u.name, color: u.color, field: u.field, state, job: pick(at || way || next), done: mine.length - open.length, left: open.length, off_note: a ? a.note || "" : null };
+  }).filter((u) => u.field || u.job || u.done);
+}
 
 route("GET", "dashboard", async ({ env, user, url }) => {
-  const day = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+  const day = isDate(url.searchParams.get("date")) ? url.searchParams.get("date") : pragueNow().date;
   const vis = jobVisibility(user);
   const today = (await env.DB.prepare(`${JOB_LIST} AND substr(j.start_at, 1, 10) = ? AND j.status != 'cancel'${vis} ORDER BY j.start_at`).bind(day).all()).results;
   const fresh = (await env.DB.prepare(`${JOB_LIST} AND j.status = 'new' ORDER BY j.id DESC LIMIT 20`).all()).results;
   const low = (await env.DB.prepare("SELECT id, name, qty, min_qty, unit FROM stock WHERE qty <= min_qty ORDER BY name LIMIT 10").all()).results;
   const due = (await env.DB.prepare("SELECT COUNT(*) AS n FROM equipment WHERE next_service IS NOT NULL AND next_service <= date('now', '+30 days') AND (reminded_at IS NULL OR reminded_at < date('now', '-60 days'))").first()).n;
+  const reviews = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM jobs j WHERE j.deleted_at IS NULL AND j.status = 'paid' AND j.review_asked_at IS NULL AND j.paid_at >= datetime('now', '-30 days')${vis}`).first()).n;
   const tf = await env.DB.prepare("SELECT value FROM settings WHERE key = 'today_free'").first();
-  return json({ today, fresh, low, due, today_free: todayFree({ today_free: tf && tf.value }) });
+  const cashMine = (await env.DB.prepare("SELECT COALESCE(SUM(work_total + mat_total), 0) AS s, COUNT(*) AS n FROM jobs WHERE deleted_at IS NULL AND status = 'paid' AND paid_method = 'cash' AND cash_handed_at IS NULL AND paid_by = ?").bind(user.id).first());
+  const off = (await env.DB.prepare("SELECT a.user_id, u.name, a.note FROM absences a JOIN users u ON u.id = a.user_id WHERE a.date_from <= ? AND a.date_to >= ?").bind(day, day).all()).results;
+  const out = { today, fresh, low, due, reviews, today_free: todayFree({ today_free: tf && tf.value }), cash_mine: cashMine.s, cash_mine_jobs: cashMine.n, off };
+  if (canSeeMoney(user)) {
+    out.team_now = await teamNow(env, day);
+    out.cash_total = (await env.DB.prepare("SELECT COALESCE(SUM(work_total + mat_total), 0) AS s FROM jobs WHERE deleted_at IS NULL AND status = 'paid' AND paid_method = 'cash' AND cash_handed_at IS NULL").first()).s;
+    const dd = await dueDays(env), today0 = pragueNow().date;
+    const unpaid = (await env.DB.prepare("SELECT done_at, work_total + mat_total AS total FROM jobs WHERE deleted_at IS NULL AND status = 'done' AND work_total + mat_total > 0").all()).results;
+    const late = unpaid.filter((j) => addDaysIso(j.done_at || today0, dd) < today0);
+    out.debt = { count: unpaid.length, sum: unpaid.reduce((s, j) => s + j.total, 0), late: late.length, late_sum: late.reduce((s, j) => s + j.total, 0) };
+    // Estimates the clients confirmed online in the last 2 days (the job is still to be done)
+    out.quotes = (await env.DB.prepare(
+      `SELECT j.id, j.title, j.start_at, j.quote_accepted_at, j.quote_accepted_total, c.name AS client_name FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+       WHERE j.deleted_at IS NULL AND j.quote_accepted_at >= datetime('now', '-2 days') AND j.status IN ('new', 'planned') ORDER BY j.quote_accepted_at DESC LIMIT 5`
+    ).all()).results;
+  }
+  return json(out);
 });
 
 // «Dnes ještě přijedeme» on the website: anyone in the team can switch it for today; it turns off by itself at midnight
@@ -262,8 +360,10 @@ function cleanCosts(list) {
   return (Array.isArray(list) ? list : []).slice(0, 200).map((x) => ({ kind: ["fuel", "parking", "mat", "tool", "other"].includes(x && x.kind) ? x.kind : "other", name: str(x && x.name, 80), amount: Math.max(0, Math.round(num(x && x.amount) || 0)), date: str(x && x.date, 10) })).filter((x) => x.amount > 0);
 }
 
-async function loadJob(env, user, id) {
-  const job = await env.DB.prepare(`SELECT j.* FROM jobs j WHERE j.id = ?${jobVisibility(user)}`).bind(id).first();
+// A deleted job (in the trash) is only shown to the owner / partner, read-only, so it can be restored
+async function loadJob(env, user, id, { withDeleted = false } = {}) {
+  const trash = withDeleted && canSeeMoney(user) ? "" : " AND j.deleted_at IS NULL";
+  const job = await env.DB.prepare(`SELECT j.* FROM jobs j WHERE j.id = ?${trash}${jobVisibility(user)}`).bind(id).first();
   if (!job) return null;
   job.items = JSON.parse(job.items || "[]");
   for (const k of ["protocols", "time_log", "costs"]) job[k] = JSON.parse(job[k] || "[]");
@@ -273,8 +373,11 @@ async function loadJob(env, user, id) {
 }
 
 route("GET", "jobs/:id", async ({ env, user, params }) => {
-  const job = await loadJob(env, user, params.id);
-  return job ? json(job) : fail(404, "Заявку не знайдено");
+  const job = await loadJob(env, user, params.id, { withDeleted: true });
+  if (!job) return fail(404, "Заявку не знайдено");
+  if (job.deleted_by) job.deleted_by_name = (await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(job.deleted_by).first())?.name || null;
+  if (job.paid_by) job.paid_by_name = (await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(job.paid_by).first())?.name || null;
+  return json(job);
 });
 
 async function ensureClient(env, b) {
@@ -295,20 +398,56 @@ route("POST", "jobs", async ({ env, user, request }) => {
   const b = await body(request);
   const clientId = await ensureClient(env, b);
   const status = b.start_at ? "planned" : "new";
+  const workerId = int(b.worker_id) || (user.role === "master" ? user.id : null);
+  const startAt = str(b.start_at, 16);
   const job = await env.DB.prepare(
     `INSERT INTO jobs(client_id, source, status, title, description, address, start_at, worker_id, urgent, voice_note)
-     VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+     VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title`
   ).bind(clientId, status, str(b.title, 120) || "Виклик", str(b.description, 2000), str(b.address, 200),
-    str(b.start_at, 16), int(b.worker_id) || (user.role === "master" ? user.id : null), b.urgent ? 1 : 0, str(b.voice_note, 2000)).first();
-  return json({ id: job.id });
+    startAt, workerId, b.urgent ? 1 : 0, str(b.voice_note, 2000)).first();
+  const client = clientId ? await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(clientId).first() : null;
+  const names = await teamNames(env);
+  await audit(env.DB, user, "job.create", "job", job.id, `Створив заявку ${jobName(job)}${client ? ` для ${client.name}` : ""}` +
+    (startAt ? `, на ${shortWhen(startAt)}` : "") + (workerId ? `, їде ${names.get(workerId) || "—"}` : ""));
+  // Notify the colleague the job was given to
+  if (workerId && workerId !== user.id) { try { await pushAll(env, [workerId]); } catch {} }
+  return json({ id: job.id, warnings: await planWarnings(env, job.id, workerId, startAt) });
 });
+
+// What changed in a job, in words, for the change log
+function jobChanges(before, after, names) {
+  const out = [];
+  const who = (id) => (id ? names.get(id) || `№${id}` : "—");
+  const mins = (tl) => Math.round(tl.reduce((s, x) => s + (x.start && x.end ? Math.max(0, (Date.parse(x.end) - Date.parse(x.start)) / 60000) : 0), 0));
+  const hm = (m) => `${Math.floor(m / 60)} год ${String(m % 60).padStart(2, "0")} хв`;
+  if ("title" in after && (after.title || "") !== (before.title || "")) out.push(`назва: «${before.title || ""}» → «${after.title || ""}»`);
+  if ("address" in after && (after.address || "") !== (before.address || "")) out.push(`адреса: ${before.address || "—"} → ${after.address || "—"}`);
+  if ("description" in after && (after.description || "") !== (before.description || "")) out.push("змінено опис");
+  if ("start_at" in after && (after.start_at || "") !== (before.start_at || "")) out.push(`час: ${before.start_at ? shortWhen(before.start_at) : "—"} → ${after.start_at ? shortWhen(after.start_at) : "—"}`);
+  if ("worker_id" in after && (after.worker_id || null) !== (before.worker_id || null)) out.push(`майстер: ${who(before.worker_id)} → ${who(after.worker_id)}`);
+  if ("status" in after && after.status !== before.status) out.push(`статус: ${STATUS_UA[before.status] || before.status} → ${STATUS_UA[after.status] || after.status}`);
+  if ("urgent" in after && !!after.urgent !== !!before.urgent) out.push(after.urgent ? "позначено «терміново»" : "знято «терміново»");
+  if ("client_id" in after && (after.client_id || null) !== (before.client_id || null)) out.push("змінено клієнта");
+  if ("work_total" in after) {
+    const a = before.work_total + before.mat_total, z = after.work_total + after.mat_total;
+    if (a !== z) out.push(`кошторис: ${kc(a)} → ${kc(z)}`);
+    else if (JSON.stringify(before.items) !== JSON.stringify(after.items)) out.push("кошторис змінено (сума та сама)");
+  }
+  if ("costs" in after) {
+    const s = (l) => l.reduce((t, c) => t + (c.amount || 0), 0);
+    if (s(before.costs) !== s(after.costs)) out.push(`витрати по заявці: ${kc(s(before.costs))} → ${kc(s(after.costs))}`);
+  }
+  if ("time_log" in after && mins(before.time_log) !== mins(after.time_log)) out.push(`час на обʼєкті: ${hm(mins(before.time_log))} → ${hm(mins(after.time_log))}`);
+  if ("protocols" in after && JSON.stringify(before.protocols) !== JSON.stringify(after.protocols)) out.push("протоколи випробування змінено");
+  return out;
+}
 
 route("PATCH", "jobs/:id", async ({ env, user, request, params }) => {
   const job = await loadJob(env, user, params.id);
   if (!job) return fail(404, "Заявку не знайдено");
   const b = await body(request);
-  const set = [], args = [];
-  const put = (col, val) => { set.push(`${col} = ?`); args.push(val); };
+  const set = [], args = [], after = {};
+  const put = (col, val) => { set.push(`${col} = ?`); args.push(val); after[col] = val; };
   if ("title" in b) put("title", str(b.title, 120));
   if ("description" in b) put("description", str(b.description, 2000));
   if ("address" in b) put("address", str(b.address, 200));
@@ -316,21 +455,23 @@ route("PATCH", "jobs/:id", async ({ env, user, request, params }) => {
   if ("voice_note" in b) put("voice_note", str(b.voice_note, 2000));
   if ("urgent" in b) put("urgent", b.urgent ? 1 : 0);
   if ("worker_id" in b) put("worker_id", int(b.worker_id));
+  const validStatus = ["new", "planned", "done", "paid", "cancel"].includes(b.status);
   if ("start_at" in b) {
     put("start_at", str(b.start_at, 16));
-    if (b.start_at && job.status === "new") put("status", "planned");
+    if (b.start_at && job.status === "new" && !validStatus) put("status", "planned");
   }
-  if ("status" in b && ["new", "planned", "done", "paid", "cancel"].includes(b.status)) put("status", b.status);
+  if (validStatus) put("status", b.status);
   if ("items" in b) {
     const items = cleanItems(b.items);
     const t = totals(items);
     put("items", JSON.stringify(items)); put("work_total", t.work); put("mat_total", t.mat);
+    after.items = items; after.mat_total = t.mat;
   }
   if ("client_id" in b) put("client_id", int(b.client_id));
-  if ("protocols" in b) put("protocols", JSON.stringify(cleanProtocols(b.protocols)));
-  if ("time_log" in b) put("time_log", JSON.stringify(cleanTime(b.time_log)));
-  if ("costs" in b) put("costs", JSON.stringify(cleanCosts(b.costs)));
-  if (!set.length) return json({ ok: true });
+  if ("protocols" in b) { const v = cleanProtocols(b.protocols); put("protocols", JSON.stringify(v)); after.protocols = v; }
+  if ("time_log" in b) { const v = cleanTime(b.time_log); put("time_log", JSON.stringify(v)); after.time_log = v; }
+  if ("costs" in b) { const v = cleanCosts(b.costs); put("costs", JSON.stringify(v)); after.costs = v; }
+  if (!set.length) return json({ ok: true, warnings: [] });
   try {
     await env.DB.prepare(`UPDATE jobs SET ${set.join(", ")} WHERE id = ?`).bind(...args, job.id).run();
   } catch (e) {
@@ -338,19 +479,56 @@ route("PATCH", "jobs/:id", async ({ env, user, request, params }) => {
     throw e;
   }
 
+  const changes = jobChanges(job, after, await teamNames(env));
+  if (changes.length) await audit(env.DB, user, "job.update", "job", job.id, `${jobName({ ...job, ...after })}: ${changes.join("; ")}`);
+
   // Tell the colleague when a job was handed to them
-  if ("worker_id" in b && int(b.worker_id) && int(b.worker_id) !== user.id) {
+  if ("worker_id" in b && int(b.worker_id) && int(b.worker_id) !== user.id && int(b.worker_id) !== job.worker_id) {
     try { await pushAll(env, [int(b.worker_id)]); } catch {}
   }
+  const planned = "start_at" in after || "worker_id" in after;
+  const warnings = planned ? await planWarnings(env, job.id, "worker_id" in after ? after.worker_id : job.worker_id, "start_at" in after ? after.start_at : job.start_at) : [];
+  return json({ ok: true, warnings });
+});
+
+// Delete = into the trash for 30 days (owner / partner). ?forever=1 empties it right away.
+route("DELETE", "jobs/:id", async ({ env, user, params, url }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const job = await env.DB.prepare("SELECT id, title, deleted_at FROM jobs WHERE id = ?").bind(params.id).first();
+  if (!job) return fail(404, "Заявку не знайдено");
+  if (url.searchParams.get("forever") === "1") {
+    if (!job.deleted_at) return fail(400, "Спершу перенесіть заявку в кошик");
+    await purgeTrash(env, job.id);
+    await audit(env.DB, user, "job.purge", "job", job.id, `Остаточно видалив ${jobName(job)} з кошика`);
+    return json({ ok: true });
+  }
+  if (!job.deleted_at) {
+    await env.DB.prepare("UPDATE jobs SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?").bind(user.id, job.id).run();
+    await audit(env.DB, user, "job.delete", "job", job.id, `Видалив ${jobName(job)} (у кошику ${TRASH_DAYS} днів)`);
+  }
+  await purgeTrash(env);
   return json({ ok: true });
 });
 
-route("DELETE", "jobs/:id", async ({ env, user, params }) => {
+route("POST", "jobs/:id/restore", async ({ env, user, params }) => {
   if (!canSeeMoney(user)) return fail(403, "Немає доступу");
-  const { results } = await env.DB.prepare("SELECT r2_key FROM photos WHERE job_id = ?").bind(params.id).all();
-  if (env.PHOTOS) for (const p of results) await env.PHOTOS.delete(p.r2_key);
-  await env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(params.id).run();
+  const job = await env.DB.prepare("SELECT id, title FROM jobs WHERE id = ? AND deleted_at IS NOT NULL").bind(params.id).first();
+  if (!job) return fail(404, "У кошику такої заявки немає");
+  await env.DB.prepare("UPDATE jobs SET deleted_at = NULL, deleted_by = NULL WHERE id = ?").bind(job.id).run();
+  await audit(env.DB, user, "job.restore", "job", job.id, `Відновив ${jobName(job)} з кошика`);
   return json({ ok: true });
+});
+
+route("GET", "trash", async ({ env, user }) => {
+  if (!canSeeMoney(user)) return fail(403, "Кошик бачить лише власник");
+  await purgeTrash(env);
+  const { results } = await env.DB.prepare(
+    `SELECT j.id, j.title, j.status, j.start_at, j.deleted_at, j.work_total + j.mat_total AS total, j.invoice_no,
+       c.name AS client_name, u.name AS deleted_by_name, datetime(j.deleted_at, '+${TRASH_DAYS} days') AS purge_at
+     FROM jobs j LEFT JOIN clients c ON c.id = j.client_id LEFT JOIN users u ON u.id = j.deleted_by
+     WHERE j.deleted_at IS NOT NULL ORDER BY j.deleted_at DESC`
+  ).all();
+  return json(results);
 });
 
 // Finish: number the invoice, make a public link for the client, take materials off the stock
@@ -369,10 +547,15 @@ route("POST", "jobs/:id/finish", async ({ env, user, params }) => {
     }
   }
   const pub = job.public_token || token(16);
+  // A running work timer stops when the job is finished
+  const now = new Date().toISOString();
+  const open = job.time_log.some((x) => !x.end);
+  const tl = open ? job.time_log.map((x) => (x.end ? x : { ...x, end: now })) : null;
   await env.DB.prepare(
     `UPDATE jobs SET status = CASE WHEN status = 'paid' THEN 'paid' ELSE 'done' END, done_at = COALESCE(done_at, datetime('now')),
-     invoice_no = ?, public_token = ? WHERE id = ?`
-  ).bind(invoice, pub, job.id).run();
+     invoice_no = ?, public_token = ?${tl ? ", time_log = ?" : ""} WHERE id = ?`
+  ).bind(...[invoice, pub, ...(tl ? [JSON.stringify(tl)] : []), job.id]).run();
+  if (!job.invoice_no) await audit(env.DB, user, "job.finish", "job", job.id, `Завершив ${jobName(job)}: рахунок ${invoice} на ${kc(job.work_total + job.mat_total)}`);
   return json({ ok: true, invoice_no: invoice, public_token: pub });
 });
 
@@ -385,16 +568,65 @@ route("POST", "jobs/:id/share", async ({ env, user, params }) => {
   return json({ public_token: pub });
 });
 
+// Paid. Cash stays "on hand" with whoever took it until the owner accepts it (Каса);
+// cash taken by the owner is already with the owner.
 route("POST", "jobs/:id/paid", async ({ env, user, request, params }) => {
   const job = await loadJob(env, user, params.id);
   if (!job) return fail(404, "Заявку не знайдено");
   const b = await body(request);
+  const total = job.work_total + job.mat_total;
   if (b.undo) {
-    await env.DB.prepare("UPDATE jobs SET status = 'done', paid_method = NULL, paid_at = NULL WHERE id = ?").bind(job.id).run();
+    if (job.status !== "paid") return json({ ok: true });
+    if (job.paid_method === "cash" && job.cash_handed_at && !canSeeMoney(user)) return fail(403, "Готівку вже здано власнику — скасувати оплату може лише він");
+    await env.DB.prepare("UPDATE jobs SET status = 'done', paid_method = NULL, paid_at = NULL, paid_by = NULL, cash_handed_at = NULL, cash_handed_to = NULL WHERE id = ?").bind(job.id).run();
+    await audit(env.DB, user, "job.unpaid", "job", job.id, `Скасував позначку оплати ${jobName(job)} (${kc(total)} ${PAY_METHOD_UA[job.paid_method] || ""})`.replace(" )", ")"));
   } else {
     const m = ["qr", "cash", "card", "transfer"].includes(b.method) ? b.method : "cash";
-    await env.DB.prepare("UPDATE jobs SET status = 'paid', paid_method = ?, paid_at = datetime('now') WHERE id = ?").bind(m, job.id).run();
+    const selfHeld = m === "cash" && user.role === "owner";
+    await env.DB.prepare(
+      `UPDATE jobs SET status = 'paid', paid_method = ?, paid_at = datetime('now'), paid_by = ?,
+       cash_handed_at = ${selfHeld ? "datetime('now')" : "NULL"}, cash_handed_to = ? WHERE id = ?`
+    ).bind(m, user.id, selfHeld ? user.id : null, job.id).run();
+    await audit(env.DB, user, "job.paid", "job", job.id, `Оплата ${jobName(job)}: ${kc(total)} ${PAY_METHOD_UA[m]}` + (m === "cash" && !selfHeld ? " — готівка в нього, поки не здасть" : ""));
   }
+  return json({ ok: true });
+});
+
+// On the way (with the promised time) → on site (starts the work timer). "reset" undoes a mistake.
+route("POST", "jobs/:id/progress", async ({ env, user, request, params }) => {
+  const job = await loadJob(env, user, params.id);
+  if (!job) return fail(404, "Заявку не знайдено");
+  const b = await body(request);
+  const now = new Date().toISOString();
+  if (b.step === "onway") {
+    const eta = /^\d{2}:\d{2}$/.test(b.eta || "") ? b.eta : null;
+    await env.DB.prepare("UPDATE jobs SET onway_at = ?, eta = ?, arrived_at = NULL WHERE id = ?").bind(now, eta, job.id).run();
+    await audit(env.DB, user, "job.onway", "job", job.id, `Їде на ${jobName(job)}${eta ? `, буде о ${eta}` : ""}`);
+  } else if (b.step === "arrived") {
+    const tl = job.time_log.some((x) => !x.end) ? job.time_log : job.time_log.concat([{ start: now, end: null, who: user.id }]);
+    await env.DB.prepare("UPDATE jobs SET arrived_at = ?, onway_at = COALESCE(onway_at, ?), time_log = ? WHERE id = ?").bind(now, now, JSON.stringify(tl), job.id).run();
+    await audit(env.DB, user, "job.arrived", "job", job.id, `На місці: ${jobName(job)}${job.address ? `, ${job.address}` : ""}`);
+  } else if (b.step === "reset") {
+    // A mistaken «На місці» also takes back the work timer it started (if it is still running)
+    const tl = job.arrived_at ? job.time_log.filter((x) => !(x.start === job.arrived_at && !x.end)) : job.time_log;
+    await env.DB.prepare("UPDATE jobs SET onway_at = NULL, eta = NULL, arrived_at = NULL, time_log = ? WHERE id = ?").bind(JSON.stringify(tl), job.id).run();
+  } else return fail(400, "Невідомий крок");
+  return json(await loadJob(env, user, job.id));
+});
+
+route("POST", "jobs/:id/pay-reminded", async ({ env, user, params }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const job = await loadJob(env, user, params.id);
+  if (!job) return fail(404, "Заявку не знайдено");
+  await env.DB.prepare("UPDATE jobs SET pay_reminded_at = datetime('now'), pay_reminders = pay_reminders + 1 WHERE id = ?").bind(job.id).run();
+  await audit(env.DB, user, "job.pay_reminded", "job", job.id, `Нагадав клієнту про оплату ${jobName(job)} (${kc(job.work_total + job.mat_total)})`);
+  return json({ ok: true, pay_reminders: job.pay_reminders + 1 });
+});
+
+route("POST", "jobs/:id/review-asked", async ({ env, user, params }) => {
+  const job = await loadJob(env, user, params.id);
+  if (!job) return fail(404, "Заявку не знайдено");
+  await env.DB.prepare("UPDATE jobs SET review_asked_at = datetime('now') WHERE id = ?").bind(job.id).run();
   return json({ ok: true });
 });
 
@@ -431,28 +663,31 @@ route("GET", "photos/:id", async ({ env, user, params }) => {
 });
 
 route("DELETE", "photos/:id", async ({ env, user, params }) => {
-  const p = await env.DB.prepare(`SELECT p.* FROM photos p JOIN jobs j ON j.id = p.job_id WHERE p.id = ?${jobVisibility(user)}`).bind(params.id).first();
+  const p = await env.DB.prepare(`SELECT p.*, j.title FROM photos p JOIN jobs j ON j.id = p.job_id WHERE p.id = ? AND j.deleted_at IS NULL${jobVisibility(user)}`).bind(params.id).first();
   if (!p) return fail(404, "Фото не знайдено");
   if (env.PHOTOS) await env.PHOTOS.delete(p.r2_key);
   await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(p.id).run();
+  const KIND = { before: "фото «до»", after: "фото «після»", sign: "підпис клієнта", client: "фото від клієнта" };
+  await audit(env.DB, user, "photo.delete", "job", p.job_id, `Видалив ${KIND[p.kind] || "фото"} із ${jobName({ id: p.job_id, title: p.title })}`);
   return json({ ok: true });
 });
 
 // --- public act / invoice for the client (link from SMS) ---
 route("GET", "public/akt/:token", async ({ env, params, url }) => {
-  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ?").bind(params.token).first();
+  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ? AND deleted_at IS NULL").bind(params.token).first();
   if (!job) return new Response("Dokument nenalezen", { status: 404 });
   job.items = JSON.parse(job.items || "[]");
   const client = job.client_id ? await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(job.client_id).first() : null;
   const photos = (await env.DB.prepare("SELECT id, kind FROM photos WHERE job_id = ? AND kind IN ('before','after','sign') ORDER BY id").bind(job.id).all()).results;
   const settings = await getSettings(env);
+  settings.due_days = String(await dueDays(env));
   return new Response(renderPublicAct({ job, client, photos, settings, base: url.origin }), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" }
   });
 }, { public: true });
 
 route("GET", "public/rozpocet/:token", async ({ env, params, url }) => {
-  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ?").bind(params.token).first();
+  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ? AND deleted_at IS NULL").bind(params.token).first();
   if (!job) return new Response("Dokument nenalezen", { status: 404 });
   job.items = JSON.parse(job.items || "[]");
   const client = job.client_id ? await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(job.client_id).first() : null;
@@ -462,8 +697,34 @@ route("GET", "public/rozpocet/:token", async ({ env, params, url }) => {
   });
 }, { public: true });
 
+// The client confirms the estimate on the rozpočet page: name, consent and a signature
+route("POST", "public/rozpocet/:token/accept", async ({ env, params, request }) => {
+  if (!(await allow(env.DB, `quote:ip:${clientIp(request)}`, 10, 3600))) return fail(429, "Příliš mnoho pokusů. Zkuste to prosím za hodinu.");
+  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ? AND deleted_at IS NULL").bind(params.token).first();
+  if (!job) return fail(404, "Rozpočet nenalezen");
+  const b = await body(request);
+  const name = str(b.name, 120);
+  const sig = typeof b.signature === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(b.signature) && b.signature.length < 150000 ? b.signature : "";
+  const total = job.work_total + job.mat_total;
+  if (!["new", "planned"].includes(job.status)) return fail(409, "Tato zakázka už byla dokončena nebo zrušena.");
+  if (!(total > 0) || JSON.parse(job.items || "[]").length === 0) return fail(409, "Rozpočet je zatím prázdný.");
+  if (!name || name.length < 2) return fail(400, "Napište prosím své jméno.");
+  if (!b.agree) return fail(400, "Potvrďte prosím souhlas s rozpočtem.");
+  if (!sig) return fail(400, "Podepište se prosím prstem nebo myší do rámečku.");
+  if (Number(b.total) !== total) return fail(409, "Rozpočet se mezitím změnil. Obnovte prosím stránku.");
+  if (job.quote_accepted_at && job.quote_accepted_total === total) return json({ ok: true, already: true });
+  const planned = job.status === "new" && job.start_at ? ", status = 'planned'" : "";
+  await env.DB.prepare(`UPDATE jobs SET quote_accepted_at = datetime('now'), quote_accepted_name = ?, quote_accepted_total = ?, quote_signature = ?${planned} WHERE id = ?`)
+    .bind(name, total, sig, job.id).run();
+  await audit(env.DB, { name: `${name} (клієнт)` }, "job.quote_accepted", "job", job.id, `Клієнт підтвердив кошторис ${jobName(job)} на ${kc(total)} і підписав`);
+  // The owner, partners and the assigned worker get a push
+  const ids = (await env.DB.prepare("SELECT id FROM users WHERE role IN ('owner', 'partner') OR id = ?").bind(job.worker_id || 0).all()).results.map((r) => r.id);
+  try { await pushAll(env, ids); } catch {}
+  return json({ ok: true });
+}, { public: true });
+
 route("GET", "public/protokol/:token/:pid", async ({ env, params, url }) => {
-  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ?").bind(params.token).first();
+  const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ? AND deleted_at IS NULL").bind(params.token).first();
   if (!job) return new Response("Dokument nenalezen", { status: 404 });
   const p = JSON.parse(job.protocols || "[]").find((x) => x.id === params.pid);
   if (!p) return new Response("Protokol nenalezen", { status: 404 });
@@ -476,18 +737,30 @@ route("GET", "public/protokol/:token/:pid", async ({ env, params, url }) => {
 
 route("GET", "public/photo/:token/:id", async ({ env, params }) => {
   const p = await env.DB.prepare(
-    "SELECT p.* FROM photos p JOIN jobs j ON j.id = p.job_id WHERE j.public_token = ? AND p.id = ? AND p.kind IN ('before','after','sign')"
+    "SELECT p.* FROM photos p JOIN jobs j ON j.id = p.job_id WHERE j.public_token = ? AND j.deleted_at IS NULL AND p.id = ? AND p.kind IN ('before','after','sign')"
   ).bind(params.token, params.id).first();
   return p ? streamPhoto(env, p) : fail(404, "Foto nenalezeno");
 }, { public: true });
+
+// --- service & reviews ---
+// Paid jobs of the last 30 days where nobody has asked for a Google review yet
+route("GET", "reviews", async ({ env, user }) => {
+  const { results } = await env.DB.prepare(
+    `SELECT j.id, j.title, j.paid_at, c.id AS client_id, c.name AS client_name, c.phone AS client_phone, c.lang AS client_lang
+     FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+     WHERE j.deleted_at IS NULL AND j.status = 'paid' AND j.review_asked_at IS NULL AND j.paid_at >= datetime('now', '-30 days')${jobVisibility(user)}
+     ORDER BY j.paid_at DESC LIMIT 50`
+  ).all();
+  return json(results);
+});
 
 // --- clients ---
 route("GET", "clients", async ({ env, url }) => {
   const q = (url.searchParams.get("q") || "").trim();
   const like = `%${q}%`;
   const { results } = await env.DB.prepare(
-    `SELECT c.*, (SELECT COUNT(*) FROM jobs j WHERE j.client_id = c.id AND j.status != 'cancel') AS jobs_count,
-       (SELECT MAX(COALESCE(j.start_at, j.created_at)) FROM jobs j WHERE j.client_id = c.id) AS last_job
+    `SELECT c.*, (SELECT COUNT(*) FROM jobs j WHERE j.client_id = c.id AND j.status != 'cancel' AND j.deleted_at IS NULL) AS jobs_count,
+       (SELECT MAX(COALESCE(j.start_at, j.created_at)) FROM jobs j WHERE j.client_id = c.id AND j.deleted_at IS NULL) AS last_job
      FROM clients c WHERE ? = '' OR c.name LIKE ? OR c.phone LIKE ? OR c.address LIKE ?
      ORDER BY last_job DESC NULLS LAST, c.id DESC LIMIT 200`
   ).bind(q, like, like, like).all();
@@ -497,26 +770,34 @@ route("GET", "clients", async ({ env, url }) => {
 route("GET", "clients/:id", async ({ env, user, params }) => {
   const c = await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(params.id).first();
   if (!c) return fail(404, "Клієнта не знайдено");
-  c.jobs = (await env.DB.prepare(`SELECT j.id, j.title, j.status, j.start_at, j.created_at, j.work_total + j.mat_total AS total FROM jobs j WHERE j.client_id = ?${jobVisibility(user)} ORDER BY COALESCE(j.start_at, j.created_at) DESC`).bind(c.id).all()).results;
+  c.jobs = (await env.DB.prepare(`SELECT j.id, j.title, j.status, j.start_at, j.created_at, j.work_total + j.mat_total AS total FROM jobs j WHERE j.client_id = ? AND j.deleted_at IS NULL${jobVisibility(user)} ORDER BY COALESCE(j.start_at, j.created_at) DESC`).bind(c.id).all()).results;
   c.equipment = (await env.DB.prepare("SELECT * FROM equipment WHERE client_id = ? ORDER BY id").bind(c.id).all()).results;
   return json(c);
 });
 
-route("POST", "clients", async ({ env, request }) => {
+route("POST", "clients", async ({ env, user, request }) => {
   const b = await body(request);
   if (!str(b.name)) return fail(400, "Вкажіть імʼя");
   const c = await env.DB.prepare("INSERT INTO clients(name, phone, phone_digits, email, address, note) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
     .bind(str(b.name, 120), str(b.phone, 40), digits(b.phone), str(b.email, 120), str(b.address, 200), str(b.note, 1000)).first();
+  await audit(env.DB, user, "client.create", "client", c.id, `Додав клієнта ${str(b.name, 120)}`);
   return json({ id: c.id });
 });
 
-route("PATCH", "clients/:id", async ({ env, request, params }) => {
+route("PATCH", "clients/:id", async ({ env, user, request, params }) => {
   const b = await body(request);
+  const before = await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(params.id).first();
+  if (!before) return fail(404, "Клієнта не знайдено");
   const cols = { name: 120, phone: 40, email: 120, address: 200, note: 1000, lang: 4 };
-  const set = [], args = [];
-  for (const [k, max] of Object.entries(cols)) if (k in b) { set.push(`${k} = ?`); args.push(str(b[k], max)); }
+  const LABEL = { name: "імʼя", phone: "телефон", email: "e-mail", address: "адреса", note: "нотатка", lang: "мова SMS" };
+  const set = [], args = [], changed = [];
+  for (const [k, max] of Object.entries(cols)) if (k in b) {
+    set.push(`${k} = ?`); args.push(str(b[k], max));
+    if ((str(b[k], max) || "") !== (before[k] || "")) changed.push(LABEL[k]);
+  }
   if ("phone" in b) { set.push("phone_digits = ?"); args.push(digits(b.phone)); }
   if (set.length) await env.DB.prepare(`UPDATE clients SET ${set.join(", ")} WHERE id = ?`).bind(...args, params.id).run();
+  if (changed.length) await audit(env.DB, user, "client.update", "client", before.id, `Змінив дані клієнта ${before.name}: ${changed.join(", ")}`);
   return json({ ok: true });
 });
 
@@ -527,7 +808,7 @@ function addMonths(dateStr, m) {
   return d.toISOString().slice(0, 10);
 }
 
-route("POST", "clients/:id/equipment", async ({ env, request, params }) => {
+route("POST", "clients/:id/equipment", async ({ env, user, request, params }) => {
   const b = await body(request);
   if (!str(b.name)) return fail(400, "Вкажіть, що встановлено");
   const every = int(b.service_every_months);
@@ -535,11 +816,15 @@ route("POST", "clients/:id/equipment", async ({ env, request, params }) => {
   const e = await env.DB.prepare(
     "INSERT INTO equipment(client_id, name, installed_at, warranty_until, service_every_months, next_service) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
   ).bind(params.id, str(b.name, 120), installed, str(b.warranty_until, 10), every, every ? addMonths(installed, every) : null).first();
+  const c = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(params.id).first();
+  await audit(env.DB, user, "equipment.add", "client", Number(params.id), `Додав обладнання «${str(b.name, 120)}» клієнту ${c ? c.name : ""}`);
   return json({ id: e.id });
 });
 
-route("DELETE", "equipment/:id", async ({ env, params }) => {
+route("DELETE", "equipment/:id", async ({ env, user, params }) => {
+  const e = await env.DB.prepare("SELECT e.name, e.client_id, c.name AS client_name FROM equipment e JOIN clients c ON c.id = e.client_id WHERE e.id = ?").bind(params.id).first();
   await env.DB.prepare("DELETE FROM equipment WHERE id = ?").bind(params.id).run();
+  if (e) await audit(env.DB, user, "equipment.delete", "client", e.client_id, `Прибрав обладнання «${e.name}» у клієнта ${e.client_name}`);
   return json({ ok: true });
 });
 
@@ -562,11 +847,12 @@ route("POST", "equipment/:id/reminded", async ({ env, params }) => {
 
 // --- catalog (price list for estimates) ---
 route("GET", "catalog", async ({ env }) => json((await env.DB.prepare("SELECT * FROM catalog ORDER BY kind DESC, category, name").all()).results));
-route("POST", "catalog", async ({ env, request }) => {
+route("POST", "catalog", async ({ env, user, request }) => {
   const b = await body(request);
   if (!str(b.name)) return fail(400, "Вкажіть назву");
   const r = await env.DB.prepare("INSERT INTO catalog(kind, category, name, name_cz, unit, price) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
     .bind(b.kind === "mat" ? "mat" : "work", str(b.category, 40), str(b.name, 120), str(b.name_cz, 120), str(b.unit, 20) || "шт", Math.max(0, int(b.price) || 0)).first();
+  await audit(env.DB, user, "catalog.add", "catalog", r.id, `Прайс: додав «${str(b.name, 120)}»${int(b.price) ? ` — ${kc(int(b.price))}` : ""}`);
   return json({ id: r.id });
 });
 // supplier price list import: matches by Czech name (or name), updates price, adds the rest
@@ -606,31 +892,56 @@ route("POST", "catalog/import", async ({ env, user, request }) => {
     }
   }
   for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  await audit(env.DB, user, "catalog.import", "catalog", null, `Імпорт прайсу постачальника: оновлено цін ${updated}, додано ${added}`);
   return json({ updated, added });
 });
 
-route("PATCH", "catalog/:id", async ({ env, request, params }) => {
+route("PATCH", "catalog/:id", async ({ env, user, request, params }) => {
   const b = await body(request);
+  const before = await env.DB.prepare("SELECT * FROM catalog WHERE id = ?").bind(params.id).first();
+  if (!before) return fail(404, "Позицію не знайдено");
   await env.DB.prepare("UPDATE catalog SET name = COALESCE(?, name), name_cz = ?, unit = COALESCE(?, unit), price = COALESCE(?, price), category = COALESCE(?, category) WHERE id = ?")
     .bind(str(b.name, 120), str(b.name_cz, 120), str(b.unit, 20), int(b.price), str(b.category, 40), params.id).run();
+  const what = [];
+  if (int(b.price) != null && int(b.price) !== before.price) what.push(`ціна ${kc(before.price)} → ${kc(int(b.price))}`);
+  if (str(b.name, 120) && str(b.name, 120) !== before.name) what.push(`назва «${before.name}» → «${str(b.name, 120)}»`);
+  if (what.length) await audit(env.DB, user, "catalog.update", "catalog", before.id, `Прайс «${str(b.name, 120) || before.name}»: ${what.join("; ")}`);
   return json({ ok: true });
 });
-route("DELETE", "catalog/:id", async ({ env, params }) => {
+route("DELETE", "catalog/:id", async ({ env, user, params }) => {
+  const before = await env.DB.prepare("SELECT name FROM catalog WHERE id = ?").bind(params.id).first();
   await env.DB.prepare("DELETE FROM catalog WHERE id = ?").bind(params.id).run();
+  if (before) await audit(env.DB, user, "catalog.delete", "catalog", Number(params.id), `Прайс: видалив «${before.name}»`);
   return json({ ok: true });
 });
 
 // --- stock ---
+const qtyText = (n) => String(Math.round(Number(n) * 100) / 100).replace(".", ",");
+// Taps on + / − follow each other: one log line per person and item within 3 minutes ("6 → 3 шт")
+async function auditStock(env, user, item, from, to) {
+  if (from === to) return;
+  const last = await env.DB.prepare(
+    "SELECT id, data FROM audit_log WHERE action = 'stock.qty' AND entity_id = ? AND user_id = ? AND at > datetime('now', '-3 minutes') ORDER BY id DESC LIMIT 1"
+  ).bind(item.id, user.id).first();
+  const start = last ? JSON.parse(last.data || "{}").from ?? from : from;
+  const text = `Склад «${item.name}»: ${qtyText(start)} → ${qtyText(to)} ${item.unit}`;
+  if (last && start === to) await env.DB.prepare("DELETE FROM audit_log WHERE id = ?").bind(last.id).run(); // +1 then −1: nothing changed
+  else if (last) await env.DB.prepare("UPDATE audit_log SET text = ?, at = datetime('now') WHERE id = ?").bind(text, last.id).run();
+  else await audit(env.DB, user, "stock.qty", "stock", item.id, text, { from: start });
+}
 route("GET", "stock", async ({ env }) => json((await env.DB.prepare("SELECT * FROM stock ORDER BY name").all()).results));
-route("POST", "stock", async ({ env, request }) => {
+route("POST", "stock", async ({ env, user, request }) => {
   const b = await body(request);
   if (!str(b.name)) return fail(400, "Вкажіть назву");
   const r = await env.DB.prepare("INSERT INTO stock(name, name_cz, unit, qty, min_qty, place, price) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
     .bind(str(b.name, 120), str(b.name_cz, 120), str(b.unit, 20) || "шт", Number(b.qty) || 0, Number(b.min_qty) || 0, b.place === "store" ? "store" : "car", Math.max(0, int(b.price) || 0)).first();
+  await audit(env.DB, user, "stock.add", "stock", r.id, `Склад: додав «${str(b.name, 120)}», ${qtyText(Number(b.qty) || 0)} ${str(b.unit, 20) || "шт"}`);
   return json({ id: r.id });
 });
-route("PATCH", "stock/:id", async ({ env, request, params }) => {
+route("PATCH", "stock/:id", async ({ env, user, request, params }) => {
   const b = await body(request);
+  const before = await env.DB.prepare("SELECT * FROM stock WHERE id = ?").bind(params.id).first();
+  if (!before) return fail(404, "Позицію не знайдено");
   if ("delta" in b) {
     await env.DB.prepare("UPDATE stock SET qty = MAX(0, qty + ?) WHERE id = ?").bind(Number(b.delta) || 0, params.id).run();
   } else {
@@ -639,21 +950,57 @@ route("PATCH", "stock/:id", async ({ env, request, params }) => {
     ).bind(str(b.name, 120), str(b.name_cz, 120), str(b.unit, 20), b.qty == null ? null : Number(b.qty), b.min_qty == null ? null : Number(b.min_qty),
       b.place ? (b.place === "store" ? "store" : "car") : null, int(b.price), params.id).run();
   }
-  return json(await env.DB.prepare("SELECT * FROM stock WHERE id = ?").bind(params.id).first());
+  const after = await env.DB.prepare("SELECT * FROM stock WHERE id = ?").bind(params.id).first();
+  await auditStock(env, user, after, before.qty, after.qty);
+  if (after.price !== before.price) await audit(env.DB, user, "stock.price", "stock", after.id, `Склад «${after.name}»: ціна ${kc(before.price)} → ${kc(after.price)}`);
+  return json(after);
 });
-route("DELETE", "stock/:id", async ({ env, params }) => {
+route("DELETE", "stock/:id", async ({ env, user, params }) => {
+  const before = await env.DB.prepare("SELECT * FROM stock WHERE id = ?").bind(params.id).first();
   await env.DB.prepare("DELETE FROM stock WHERE id = ?").bind(params.id).run();
+  if (before) await audit(env.DB, user, "stock.delete", "stock", before.id, `Склад: видалив «${before.name}» (було ${qtyText(before.qty)} ${before.unit})`);
   return json({ ok: true });
 });
 
-// --- monthly report (owner / partner) ---
+// --- money: report, team pay, cash, expenses, debtors, export (owner / partner; a worker sees only his own cash and pay) ---
+const MONTH_JOBS = `SELECT *, COALESCE(substr(start_at, 1, 10), substr(done_at, 1, 10)) AS day FROM jobs
+  WHERE deleted_at IS NULL AND status IN ('done', 'paid') AND COALESCE(substr(start_at, 1, 7), substr(done_at, 1, 7)) = ?`;
+const EXPENSE_CAT = { fuel: "Пальне", car: "Авто: сервіс, шини, STK", tool: "Інструмент", material: "Матеріал на склад", phone: "Телефон, інтернет", insurance: "Страхування", social: "Соц. і мед. страхування", rent: "Оренда", ads: "Реклама", accounting: "Бухгалтер", other: "Інше" };
+const JOB_COST_CAT = { fuel: "Бензин / дорога", parking: "Паркування", mat: "Матеріал (куплений)", tool: "Інструмент / оренда", other: "Інше" };
+const DPH_LIMIT = 2000000, DPH_LIMIT_NOW = 2536500;
+const MONTHS_UA = ["січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"];
+const monthUa = (m) => `${MONTHS_UA[Number(String(m).slice(5, 7)) - 1] || ""} ${String(m).slice(0, 4)}`;
+const monthOf = (url) => (isMonth(url.searchParams.get("month")) ? url.searchParams.get("month") : pragueNow().date.slice(0, 7));
+
+// Pay for a month: hours come from the work timer of each person (by the day the work started),
+// a percentage is taken from the work (without material) of the finished jobs assigned to the person.
+async function payroll(env, month, onlyUser) {
+  const users = (await env.DB.prepare("SELECT id, name, color, role, pay_type, pay_rate, field FROM users ORDER BY id").all()).results
+    .filter((u) => !onlyUser || u.id === onlyUser);
+  const jobs = (await env.DB.prepare(MONTH_JOBS).bind(month).all()).results;
+  const timed = (await env.DB.prepare("SELECT id, worker_id, time_log FROM jobs WHERE deleted_at IS NULL AND time_log != '[]'").all()).results;
+  const minutes = new Map();
+  for (const j of timed) for (const x of JSON.parse(j.time_log || "[]")) {
+    if (!x.start || !x.end || pragueDay(x.start).slice(0, 7) !== month) continue;
+    const who = x.who || j.worker_id;
+    if (who) minutes.set(who, (minutes.get(who) || 0) + Math.max(0, (Date.parse(x.end) - Date.parse(x.start)) / 60000));
+  }
+  const payouts = (await env.DB.prepare("SELECT id, user_id, amount, note, paid_at FROM payouts WHERE month = ? ORDER BY paid_at").bind(month).all()).results;
+  return users.map((u) => {
+    const mine = jobs.filter((j) => j.worker_id === u.id);
+    const work = mine.reduce((s, j) => s + j.work_total, 0), income = mine.reduce((s, j) => s + j.work_total + j.mat_total, 0);
+    const hours = Math.round((minutes.get(u.id) || 0) / 6) / 10;
+    const pay = u.pay_type === "hour" ? Math.round(hours * u.pay_rate) : u.pay_type === "percent" ? Math.round(work * u.pay_rate / 100) : 0;
+    const paidList = payouts.filter((p) => p.user_id === u.id), paid = paidList.reduce((s, p) => s + p.amount, 0);
+    return { id: u.id, name: u.name, color: u.color, role: u.role, pay_type: u.pay_type, pay_rate: u.pay_rate, hours, jobs: mine.length, work, income,
+      unpaid: mine.filter((j) => !j.paid_at).reduce((s, j) => s + j.work_total + j.mat_total, 0), pay, paid, due: Math.max(0, pay - paid), payouts: paidList };
+  });
+}
+
 route("GET", "report", async ({ env, user, url }) => {
   if (!canSeeMoney(user)) return fail(403, "Звіт бачить лише власник");
-  const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") || "") ? url.searchParams.get("month") : new Date().toISOString().slice(0, 7);
-  const rows = (await env.DB.prepare(
-    `SELECT * , COALESCE(substr(start_at,1,10), substr(done_at,1,10)) AS day
-     FROM jobs WHERE status IN ('done','paid') AND COALESCE(substr(start_at,1,7), substr(done_at,1,7)) = ? ORDER BY day`
-  ).bind(month).all()).results;
+  const month = monthOf(url);
+  const rows = (await env.DB.prepare(MONTH_JOBS + " ORDER BY day").bind(month).all()).results;
   let minutes = 0, costs = 0;
   const costBy = {};
   for (const r of rows) {
@@ -673,10 +1020,226 @@ route("GET", "report", async ({ env, user, url }) => {
       byWork[it.name] = (byWork[it.name] || 0) + Math.round(it.price * it.qty);
     }
   }
+  const exp = (await env.DB.prepare("SELECT category, SUM(amount) AS s FROM expenses WHERE substr(day, 1, 7) = ? GROUP BY category").bind(month).all()).results;
+  const expenses = exp.reduce((s, e) => s + e.s, 0), expBy = Object.fromEntries(exp.map((e) => [e.category, e.s]));
+  const team = (await payroll(env, month)).filter((p) => p.jobs || p.hours || p.pay || p.paid);
+  const wages = team.reduce((s, p) => s + p.pay, 0);
   const top = Object.entries(byWork).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, sum]) => ({ name, sum }));
-  const hours = Math.round(minutes / 6) / 10, net = income - mat - costs;
-  return json({ month, income, mat, costs, costBy, hours, perHour: hours ? Math.round(net / hours) : null, net, unpaid, jobs: rows.length, weeks, top,
+  const hours = Math.round(minutes / 6) / 10, net = income - mat - costs - expenses;
+  // DPH: turnover of the calendar year counts by the day the work was done (invoice issued)
+  const year = month.slice(0, 4);
+  const turnover = (await env.DB.prepare("SELECT COALESCE(SUM(work_total + mat_total), 0) AS s FROM jobs WHERE deleted_at IS NULL AND invoice_no IS NOT NULL AND status IN ('done', 'paid') AND substr(done_at, 1, 4) = ?").bind(year).first()).s;
+  const dph = (await env.DB.prepare("SELECT value FROM settings WHERE key = 'dph'").first())?.value === "1";
+  return json({ month, income, mat, costs, costBy, expenses, expBy, wages, hours, perHour: hours ? Math.round(net / hours) : null, net, unpaid, jobs: rows.length, weeks, top, team,
+    turnover: { year, sum: turnover, limit: DPH_LIMIT, limit_now: DPH_LIMIT_NOW, payer: dph },
     rows: rows.map((r) => ({ id: r.id, title: r.title, work_total: r.work_total, mat_total: r.mat_total, worker_id: r.worker_id, day: r.day, paid_at: r.paid_at, invoice_no: r.invoice_no })) });
+});
+
+route("GET", "payroll", async ({ env, user, url }) => {
+  const month = monthOf(url);
+  return json({ month, people: await payroll(env, month, canSeeMoney(user) ? null : user.id) });
+});
+route("POST", "payouts", async ({ env, user, request }) => {
+  if (!canSeeMoney(user)) return fail(403, "Виплачувати може лише власник");
+  const b = await body(request);
+  const who = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(int(b.user_id)).first();
+  const amount = int(b.amount);
+  if (!who) return fail(400, "Виберіть людину");
+  if (!isMonth(b.month)) return fail(400, "Вкажіть місяць");
+  if (!(amount > 0)) return fail(400, "Вкажіть суму");
+  const r = await env.DB.prepare("INSERT INTO payouts(user_id, month, amount, note, created_by) VALUES (?, ?, ?, ?, ?) RETURNING id").bind(who.id, b.month, amount, str(b.note, 200), user.id).first();
+  await audit(env.DB, user, "payout.add", "payout", r.id, `Виплатив ${who.name} ${kc(amount)} за ${monthUa(b.month)}${str(b.note, 200) ? ` (${str(b.note, 200)})` : ""}`);
+  return json({ id: r.id });
+});
+route("DELETE", "payouts/:id", async ({ env, user, params }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const p = await env.DB.prepare("SELECT p.*, u.name FROM payouts p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = ?").bind(params.id).first();
+  if (!p) return fail(404, "Виплату не знайдено");
+  await env.DB.prepare("DELETE FROM payouts WHERE id = ?").bind(p.id).run();
+  await audit(env.DB, user, "payout.delete", "payout", p.id, `Скасував виплату ${p.name || ""} ${kc(p.amount)} за ${monthUa(p.month)}`);
+  return json({ ok: true });
+});
+
+// Cash taken by people and not yet handed to the owner
+route("GET", "cash", async ({ env, user }) => {
+  const money = canSeeMoney(user);
+  const { results } = await env.DB.prepare(
+    `SELECT j.id, j.title, j.invoice_no, j.paid_at, j.paid_by, j.work_total + j.mat_total AS amount, c.name AS client_name, u.name AS paid_by_name, u.color
+     FROM jobs j LEFT JOIN clients c ON c.id = j.client_id LEFT JOIN users u ON u.id = j.paid_by
+     WHERE j.deleted_at IS NULL AND j.status = 'paid' AND j.paid_method = 'cash' AND j.cash_handed_at IS NULL${money ? "" : " AND j.paid_by = ?"}
+     ORDER BY j.paid_at`
+  ).bind(...(money ? [] : [user.id])).all();
+  const people = new Map();
+  for (const j of results) {
+    const k = j.paid_by || 0;
+    if (!people.has(k)) people.set(k, { user_id: j.paid_by, name: j.paid_by_name || "Колишній працівник", color: j.color || "#9AA1A9", amount: 0, jobs: [] });
+    const p = people.get(k); p.amount += j.amount; p.jobs.push(j);
+  }
+  const history = money ? (await env.DB.prepare("SELECT at, user_name, text FROM audit_log WHERE action = 'cash.handover' ORDER BY id DESC LIMIT 20").all()).results : [];
+  return json({ people: [...people.values()], total: results.reduce((s, j) => s + j.amount, 0), history });
+});
+route("POST", "cash/handover", async ({ env, user, request }) => {
+  if (!canSeeMoney(user)) return fail(403, "Приймати готівку може лише власник або партнер");
+  const b = await body(request);
+  const from = int(b.user_id);
+  const ids = Array.isArray(b.job_ids) ? b.job_ids.map(int).filter(Boolean).slice(0, 500) : null;
+  const { results } = await env.DB.prepare(
+    "SELECT id, work_total + mat_total AS amount FROM jobs WHERE deleted_at IS NULL AND status = 'paid' AND paid_method = 'cash' AND cash_handed_at IS NULL AND paid_by IS ?"
+  ).bind(from || null).all();
+  const take = ids ? results.filter((j) => ids.includes(j.id)) : results;
+  if (!take.length) return fail(400, "Немає готівки, яку треба прийняти");
+  await env.DB.batch(take.map((j) => env.DB.prepare("UPDATE jobs SET cash_handed_at = datetime('now'), cash_handed_to = ? WHERE id = ?").bind(user.id, j.id)));
+  const amount = take.reduce((s, j) => s + j.amount, 0);
+  const name = from ? (await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(from).first())?.name || "колишнього працівника" : "колишнього працівника";
+  await audit(env.DB, user, "cash.handover", "cash", from || null, `Прийняв готівку від ${name}: ${kc(amount)} (${take.map((j) => `№${j.id}`).join(", ")})`);
+  return json({ ok: true, amount, count: take.length });
+});
+
+// Company expenses outside jobs
+route("GET", "expenses", async ({ env, user, url }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const month = monthOf(url);
+  const list = (await env.DB.prepare("SELECT e.*, u.name AS user_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id WHERE substr(e.day, 1, 7) = ? ORDER BY e.day DESC, e.id DESC").bind(month).all()).results;
+  const byCat = {};
+  for (const e of list) byCat[e.category] = (byCat[e.category] || 0) + e.amount;
+  // Last month's regular payments, to copy with one tap
+  const [y, m] = month.split("-").map(Number), prev = `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, "0")}`;
+  const prevList = (await env.DB.prepare("SELECT category, amount, note FROM expenses WHERE substr(day, 1, 7) = ? AND category IN ('insurance', 'social', 'rent', 'phone', 'accounting') ORDER BY id").bind(prev).all()).results;
+  return json({ month, list, total: list.reduce((s, e) => s + e.amount, 0), byCat, categories: EXPENSE_CAT, prev: { month: prev, list: prevList } });
+});
+route("POST", "expenses", async ({ env, user, request }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const b = await body(request);
+  const amount = int(b.amount), cat = EXPENSE_CAT[b.category] ? b.category : "other", day = isDate(b.day) ? b.day : pragueNow().date;
+  if (!(amount > 0)) return fail(400, "Вкажіть суму");
+  const r = await env.DB.prepare("INSERT INTO expenses(day, category, amount, note, user_id) VALUES (?, ?, ?, ?, ?) RETURNING id").bind(day, cat, amount, str(b.note, 200), user.id).first();
+  await audit(env.DB, user, "expense.add", "expense", r.id, `Витрата фірми: ${EXPENSE_CAT[cat]} ${kc(amount)}${str(b.note, 200) ? ` — ${str(b.note, 200)}` : ""} (${shortWhen(day)})`);
+  return json({ id: r.id });
+});
+route("DELETE", "expenses/:id", async ({ env, user, params }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const e = await env.DB.prepare("SELECT * FROM expenses WHERE id = ?").bind(params.id).first();
+  if (!e) return fail(404, "Витрату не знайдено");
+  await env.DB.prepare("DELETE FROM expenses WHERE id = ?").bind(e.id).run();
+  await audit(env.DB, user, "expense.delete", "expense", e.id, `Видалив витрату фірми: ${EXPENSE_CAT[e.category] || e.category} ${kc(e.amount)} (${shortWhen(e.day)})`);
+  return json({ ok: true });
+});
+
+// Finished, not yet paid: who owes what and since when
+route("GET", "debtors", async ({ env, user }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const dd = await dueDays(env), today = pragueNow().date;
+  const { results } = await env.DB.prepare(
+    `SELECT j.id, j.title, j.invoice_no, j.done_at, j.public_token, j.pay_reminders, j.pay_reminded_at, j.work_total + j.mat_total AS total,
+       c.id AS client_id, c.name AS client_name, c.phone AS client_phone, c.email AS client_email, c.lang AS client_lang
+     FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+     WHERE j.deleted_at IS NULL AND j.status = 'done' AND j.work_total + j.mat_total > 0 ORDER BY j.done_at`
+  ).all();
+  const list = results.map((j) => {
+    const due = addDaysIso(j.done_at || today, dd);
+    return { ...j, due, late_days: due < today ? Math.round((Date.parse(today) - Date.parse(due)) / DAY) : 0 };
+  });
+  return json({ due_days: dd, list, total: list.reduce((s, j) => s + j.total, 0), late: list.filter((j) => j.late_days > 0).reduce((s, j) => s + j.total, 0) });
+});
+
+// CSV for the accountant (Excel: semicolons, UTF-8 with BOM). period = YYYY or YYYY-MM.
+const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const csv = (rows) => "﻿" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
+const czDay = (s) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[3])}.${Number(m[2])}.${m[1]}` : ""; };
+route("GET", "export", async ({ env, user, url }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const period = url.searchParams.get("period") || "";
+  if (!/^\d{4}(-(0[1-9]|1[0-2]))?$/.test(period)) return fail(400, "Вкажіть рік або місяць");
+  const kind = url.searchParams.get("kind") === "expenses" ? "expenses" : "invoices";
+  const len = period.length;
+  let rows;
+  if (kind === "invoices") {
+    const dd = await dueDays(env);
+    const METHOD = { qr: "QR platba", cash: "hotově", card: "kartou", transfer: "převodem" };
+    const { results } = await env.DB.prepare(
+      `SELECT j.*, c.name AS client_name, c.phone AS client_phone, c.email AS client_email, c.address AS client_address FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+       WHERE j.deleted_at IS NULL AND j.invoice_no IS NOT NULL AND j.status IN ('done', 'paid') AND substr(j.done_at, 1, ?) = ? ORDER BY j.done_at, j.invoice_no`
+    ).bind(len, period).all();
+    rows = [["Číslo faktury", "Datum vystavení", "Datum splatnosti", "Datum úhrady", "Způsob úhrady", "Odběratel", "Telefon", "E-mail", "Adresa", "Zakázka", "Práce Kč", "Materiál Kč", "Celkem Kč", "Stav"]]
+      .concat(results.map((j) => [j.invoice_no, czDay(j.done_at), czDay(addDaysIso(j.done_at, dd)), czDay(j.paid_at), METHOD[j.paid_method] || "", j.client_name || "", j.client_phone || "", j.client_email || "",
+        j.address || j.client_address || "", j.title || "", j.work_total, j.mat_total, j.work_total + j.mat_total, j.status === "paid" ? "zaplaceno" : "nezaplaceno"]));
+  } else {
+    const CAT_CZ = { fuel: "Pohonné hmoty", car: "Auto (servis, pneu, STK)", tool: "Nářadí", material: "Materiál na sklad", phone: "Telefon, internet", insurance: "Pojištění", social: "Sociální a zdravotní pojištění", rent: "Nájem", ads: "Reklama", accounting: "Účetní", other: "Ostatní" };
+    const JOB_CZ = { fuel: "Pohonné hmoty", parking: "Parkování", mat: "Materiál (nákup)", tool: "Nářadí / půjčovné", other: "Ostatní" };
+    const exp = (await env.DB.prepare("SELECT e.*, u.name AS user_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id WHERE substr(e.day, 1, ?) = ? ORDER BY e.day").bind(len, period).all()).results;
+    const jobs = (await env.DB.prepare("SELECT id, title, costs, start_at, done_at FROM jobs WHERE deleted_at IS NULL AND costs != '[]'").all()).results;
+    const list = exp.map((e) => [czDay(e.day), CAT_CZ[e.category] || e.category, e.note || "", e.amount, "firma", e.user_name || ""]);
+    for (const j of jobs) for (const c of JSON.parse(j.costs || "[]")) {
+      const day = c.date || (j.start_at || j.done_at || "").slice(0, 10);
+      if (day.slice(0, len) === period) list.push([czDay(day), JOB_CZ[c.kind] || c.kind, [c.name, `zakázka č. ${j.id} ${j.title || ""}`.trim()].filter(Boolean).join(" — "), c.amount, `zakázka ${j.id}`, ""]);
+    }
+    list.sort((a, b) => a[0].split(".").reverse().map((x) => x.padStart(2, "0")).join("").localeCompare(b[0].split(".").reverse().map((x) => x.padStart(2, "0")).join("")));
+    rows = [["Datum", "Kategorie", "Popis", "Částka Kč", "Typ", "Zadal"]].concat(list);
+  }
+  await audit(env.DB, user, "export", null, null, `Вивантажив для бухгалтера: ${kind === "invoices" ? "фактури" : "витрати"} за ${period}`);
+  return new Response(csv(rows), {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="vas-instalater-${kind === "invoices" ? "faktury" : "vydaje"}-${period}.csv"`,
+      "cache-control": "no-store"
+    }
+  });
+});
+
+// Change log (owner / partner). Filters: ?kind=jobs|money|stock|team, ?user=ID, ?job=ID, ?before=ID (older page)
+route("GET", "audit", async ({ env, user, url }) => {
+  if (!canSeeMoney(user)) return fail(403, "Журнал бачить лише власник або партнер");
+  const where = [], args = [];
+  const KIND = {
+    jobs: "entity IN ('job', 'client')",
+    money: "(action IN ('job.paid', 'job.unpaid', 'job.finish', 'job.pay_reminded', 'job.quote_accepted', 'export') OR entity IN ('cash', 'expense', 'payout'))",
+    stock: "entity IN ('stock', 'catalog')",
+    team: "entity IN ('team', 'settings')"
+  };
+  const k = url.searchParams.get("kind");
+  if (KIND[k]) where.push(KIND[k]);
+  if (int(url.searchParams.get("user"))) { where.push("user_id = ?"); args.push(int(url.searchParams.get("user"))); }
+  if (int(url.searchParams.get("job"))) { where.push("entity = 'job' AND entity_id = ?"); args.push(int(url.searchParams.get("job"))); }
+  if (int(url.searchParams.get("before"))) { where.push("id < ?"); args.push(int(url.searchParams.get("before"))); }
+  const { results } = await env.DB.prepare(
+    `SELECT id, at, user_id, user_name, action, entity, entity_id, text FROM audit_log${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY id DESC LIMIT 101`
+  ).bind(...args).all();
+  return json({ list: results.slice(0, 100), more: results.length > 100 });
+});
+
+// Days off and holidays (whole days). Everyone sees them; a worker adds and removes only his own.
+route("GET", "absences", async ({ env, url }) => {
+  const from = isDate(url.searchParams.get("from")) ? url.searchParams.get("from") : addDaysIso(pragueNow().date, -31);
+  const to = isDate(url.searchParams.get("to")) ? url.searchParams.get("to") : addDaysIso(pragueNow().date, 366);
+  const { results } = await env.DB.prepare(
+    "SELECT a.*, u.name, u.color FROM absences a JOIN users u ON u.id = a.user_id WHERE a.date_to >= ? AND a.date_from <= ? ORDER BY a.date_from"
+  ).bind(from, to).all();
+  return json(results);
+});
+route("POST", "absences", async ({ env, user, request }) => {
+  const b = await body(request);
+  const who = canSeeMoney(user) ? int(b.user_id) || user.id : user.id;
+  const u = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(who).first();
+  if (!u) return fail(400, "Виберіть людину");
+  const from = b.date_from, to = b.date_to || b.date_from;
+  if (!isDate(from) || !isDate(to)) return fail(400, "Вкажіть дати");
+  if (to < from) return fail(400, "Кінець раніше за початок");
+  if (Date.parse(to) - Date.parse(from) > 366 * DAY) return fail(400, "Не довше року");
+  const r = await env.DB.prepare("INSERT INTO absences(user_id, date_from, date_to, note) VALUES (?, ?, ?, ?) RETURNING id").bind(u.id, from, to, str(b.note, 80)).first();
+  await audit(env.DB, user, "absence.add", "team", u.id, `${u.name}: не працює ${shortWhen(from)}${to !== from ? `–${shortWhen(to)}` : ""}${str(b.note, 80) ? ` (${str(b.note, 80)})` : ""}`);
+  // Planned jobs of that person in those days
+  const clash = (await env.DB.prepare(
+    "SELECT id, title, start_at FROM jobs WHERE worker_id = ? AND deleted_at IS NULL AND status IN ('new', 'planned') AND substr(start_at, 1, 10) BETWEEN ? AND ? ORDER BY start_at"
+  ).bind(u.id, from, to).all()).results;
+  return json({ id: r.id, warnings: clash.map((j) => `${firstName(u.name)} має виклик ${shortWhen(j.start_at)} — ${j.title || "Виклик"} (№${j.id}): передайте його іншому`) });
+});
+route("DELETE", "absences/:id", async ({ env, user, params }) => {
+  const a = await env.DB.prepare("SELECT a.*, u.name FROM absences a JOIN users u ON u.id = a.user_id WHERE a.id = ?").bind(params.id).first();
+  if (!a) return fail(404, "Не знайдено");
+  if (!canSeeMoney(user) && a.user_id !== user.id) return fail(403, "Можна прибрати лише свої вихідні");
+  await env.DB.prepare("DELETE FROM absences WHERE id = ?").bind(a.id).run();
+  await audit(env.DB, user, "absence.delete", "team", a.user_id, `${a.name}: скасовано вихідні ${shortWhen(a.date_from)}${a.date_to !== a.date_from ? `–${shortWhen(a.date_to)}` : ""}`);
+  return json({ ok: true });
 });
 
 // --- notes (handbook) ---
@@ -693,8 +1256,10 @@ route("DELETE", "notes/:id", async ({ env, params }) => {
 });
 
 // --- team ---
+const ROLE_UA = { owner: "власник", partner: "партнер", master: "майстер" };
 route("GET", "team", async ({ env, user }) => {
-  const users = (await env.DB.prepare("SELECT id, name, phone, role, color FROM users ORDER BY id").all()).results;
+  const money = canSeeMoney(user);
+  const users = (await env.DB.prepare(`SELECT id, name, phone, role, color, field${money ? ", pay_type, pay_rate" : ""} FROM users ORDER BY id`).all()).results;
   const invites = user.role === "owner" ? (await env.DB.prepare("SELECT token, role, name, phone, created_at FROM invites WHERE used_by IS NULL ORDER BY created_at DESC").all()).results : [];
   return json({ users, invites });
 });
@@ -702,46 +1267,75 @@ route("POST", "team/invite", async ({ env, user, request }) => {
   if (user.role !== "owner") return fail(403, "Запрошувати може лише власник");
   const b = await body(request);
   const t = token(12);
+  const role = b.role === "partner" ? "partner" : "master";
   await env.DB.prepare("INSERT INTO invites(token, role, name, phone, created_by) VALUES (?, ?, ?, ?, ?)")
-    .bind(t, b.role === "partner" ? "partner" : "master", str(b.name, 80), str(b.phone, 40), user.id).run();
+    .bind(t, role, str(b.name, 80), str(b.phone, 40), user.id).run();
+  await audit(env.DB, user, "team.invite", "team", null, `Створив запрошення: ${str(b.name, 80) || "без імені"} (${ROLE_UA[role]})`);
   return json({ token: t });
 });
 route("DELETE", "team/invite/:token", async ({ env, user, params }) => {
   if (user.role !== "owner") return fail(403, "Немає доступу");
+  const inv = await env.DB.prepare("SELECT name FROM invites WHERE token = ? AND used_by IS NULL").bind(params.token).first();
   await env.DB.prepare("DELETE FROM invites WHERE token = ? AND used_by IS NULL").bind(params.token).run();
+  if (inv) await audit(env.DB, user, "team.invite_delete", "team", null, `Скасував запрошення: ${inv.name || "без імені"}`);
   return json({ ok: true });
 });
 route("PATCH", "team/:id", async ({ env, user, request, params }) => {
   if (user.role !== "owner") return fail(403, "Немає доступу");
   const b = await body(request);
   if (Number(params.id) === user.id && b.role && b.role !== "owner") return fail(400, "Власник не може зняти роль сам собі");
-  await env.DB.prepare("UPDATE users SET role = COALESCE(?, role), color = COALESCE(?, color) WHERE id = ?")
-    .bind(["partner", "master", "owner"].includes(b.role) ? b.role : null, /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : null, params.id).run();
+  const before = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(params.id).first();
+  if (!before) return fail(404, "Не знайдено");
+  const role = ["partner", "master", "owner"].includes(b.role) ? b.role : null;
+  const payType = ["none", "hour", "percent"].includes(b.pay_type) ? b.pay_type : null;
+  const rate = b.pay_rate == null || b.pay_rate === "" ? null : Math.max(0, Math.min(payType === "percent" || (!payType && before.pay_type === "percent") ? 100 : 100000, Number(String(b.pay_rate).replace(",", ".")) || 0));
+  const field = "field" in b ? (b.field ? 1 : 0) : null;
+  await env.DB.prepare("UPDATE users SET role = COALESCE(?, role), color = COALESCE(?, color), pay_type = COALESCE(?, pay_type), pay_rate = COALESCE(?, pay_rate), field = COALESCE(?, field) WHERE id = ?")
+    .bind(role, /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : null, payType, rate, field, params.id).run();
+  const after = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(params.id).first();
+  const PAY = (u) => (u.pay_type === "hour" ? `${kc(u.pay_rate)} за годину` : u.pay_type === "percent" ? `${String(u.pay_rate).replace(".", ",")} % від робіт` : "без ставки");
+  const what = [];
+  if (after.role !== before.role) what.push(`роль: ${ROLE_UA[before.role]} → ${ROLE_UA[after.role]}`);
+  if (after.pay_type !== before.pay_type || after.pay_rate !== before.pay_rate) what.push(`оплата: ${PAY(before)} → ${PAY(after)}`);
+  if (after.field !== before.field) what.push(after.field ? "їздить на виклики" : "не їздить на виклики");
+  if (what.length) await audit(env.DB, user, "team.update", "team", after.id, `${after.name}: ${what.join("; ")}`);
   return json({ ok: true });
 });
 route("DELETE", "team/:id", async ({ env, user, params }) => {
   if (user.role !== "owner" || Number(params.id) === user.id) return fail(403, "Немає доступу");
+  const u = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(params.id).first();
+  if (!u) return fail(404, "Не знайдено");
   await env.DB.prepare("UPDATE jobs SET worker_id = NULL WHERE worker_id = ?").bind(params.id).run();
+  // The used invite points at the person: without it the database would refuse to delete them
+  await env.DB.prepare("DELETE FROM invites WHERE used_by = ?").bind(params.id).run();
+  await env.DB.prepare("UPDATE invites SET created_by = NULL WHERE created_by = ?").bind(params.id).run();
   await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(params.id).run();
+  await audit(env.DB, user, "team.remove", "team", Number(params.id), `Прибрав з команди: ${u.name}. Його виклики тепер «без майстра»`);
   return json({ ok: true });
 });
 
 // --- settings (firm data for invoices, QR payment, review link) ---
 const SETTING_KEYS = ["firm", "owner_name", "ico", "address", "phone", "email", "iban", "account", "review_link", "dph", "warranty", "sms_lang", "logo", "brand", "tech_cert",
-  "booking_on", "booking_days", "booking_windows", "booking_ahead", "booking_capacity", "booking_lead"];
+  "booking_on", "booking_days", "booking_windows", "booking_ahead", "booking_capacity", "booking_lead", "due_days"];
+const SETTING_UA = { firm: "назва фірми", owner_name: "імʼя", ico: "IČO", address: "адреса", phone: "телефон", email: "e-mail", iban: "IBAN", account: "номер рахунку",
+  review_link: "посилання на відгуки", dph: "платник DPH", warranty: "гарантія", sms_lang: "мова SMS", logo: "логотип", brand: "колір", tech_cert: "посвідчення",
+  booking_on: "онлайн-запис", booking_days: "робочі дні", booking_windows: "часові вікна", booking_ahead: "днів наперед", booking_capacity: "заявок на вікно",
+  booking_lead: "годин до початку", due_days: "термін оплати фактури" };
 // --- backup (owner): all business data as one JSON file. Passwords, sessions, invite links
 // and server keys are left out; photo files stay in R2 (only their list is included).
 route("GET", "backup", async ({ env, user }) => {
   if (user.role !== "owner") return fail(403, "Резервну копію може завантажити лише власник");
   const tables = {
-    users: "SELECT id, name, phone, email, role, color, created_at FROM users",
+    users: "SELECT id, name, phone, email, role, color, pay_type, pay_rate, field, created_at FROM users",
     clients: "SELECT * FROM clients", jobs: "SELECT * FROM jobs", photos: "SELECT * FROM photos",
     catalog: "SELECT * FROM catalog", stock: "SELECT * FROM stock", equipment: "SELECT * FROM equipment",
-    notes: "SELECT * FROM notes", settings: "SELECT * FROM settings"
+    notes: "SELECT * FROM notes", settings: "SELECT * FROM settings",
+    expenses: "SELECT * FROM expenses", payouts: "SELECT * FROM payouts", absences: "SELECT * FROM absences", audit_log: "SELECT * FROM audit_log"
   };
   const data = { app: "Váš Instalatér", exported_at: new Date().toISOString(), tables: {} };
   for (const [name, sql] of Object.entries(tables)) data.tables[name] = (await env.DB.prepare(sql).all()).results;
   const day = data.exported_at.slice(0, 10);
+  await audit(env.DB, user, "backup", "settings", null, "Завантажив резервну копію бази");
   return new Response(JSON.stringify(data, null, 1), {
     headers: {
       "content-type": "application/json; charset=utf-8",
@@ -755,13 +1349,17 @@ route("GET", "settings", async ({ env, user }) => (canSeeMoney(user) ? json(awai
 route("PATCH", "settings", async ({ env, user, request }) => {
   if (!canSeeMoney(user)) return fail(403, "Немає доступу");
   const b = await body(request);
+  const before = await getSettings(env), changed = [];
   for (const k of SETTING_KEYS) if (k in b) {
     let v = k === "logo" ? "" : str(b[k], 300) || "";
     if (k === "iban") v = v.replace(/\s/g, "").toUpperCase();
     if (k === "logo") v = typeof b.logo === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(b.logo) && b.logo.length < 250000 ? b.logo : "";
     if (k === "brand") v = /^#[0-9a-fA-F]{6}$/.test(v) ? v : "";
+    if (k === "due_days") v = /^\d{1,3}$/.test(v) && Number(v) <= 120 ? String(Number(v)) : "14";
     await env.DB.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)").bind(k, v).run();
+    if ((before[k] ?? "") !== v) changed.push(SETTING_UA[k] || k);
   }
+  if (changed.length) await audit(env.DB, user, "settings.update", "settings", null, `Змінив налаштування: ${changed.join(", ")}`);
   return json(await getSettings(env));
 });
 
@@ -781,10 +1379,16 @@ route("POST", "push/test", async ({ env, user }) => json({ sent: await pushAll(e
 
 // What the service worker shows after a wake-up push
 route("GET", "notify-latest", async ({ env, user }) => {
+  // A client has just confirmed an estimate
+  const q = await env.DB.prepare(
+    `SELECT j.id, j.title, j.quote_accepted_total, c.name AS client_name FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+     WHERE j.deleted_at IS NULL AND j.quote_accepted_at >= datetime('now', '-10 minutes')${jobVisibility(user)} ORDER BY j.quote_accepted_at DESC LIMIT 1`
+  ).first();
+  if (q) return json({ title: "Клієнт підтвердив кошторис", body: [q.client_name, q.title, kc(q.quote_accepted_total)].filter(Boolean).join(" · "), url: `/app/#/job/${q.id}`, tag: `quote-${q.id}` });
   const j = await env.DB.prepare(
     `SELECT j.id, j.title, j.address, j.worker_id, j.status, c.name AS client_name, (SELECT COUNT(*) FROM photos p WHERE p.job_id = j.id AND p.kind='client') AS photos
      FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
-     WHERE j.status = 'new' OR (j.worker_id = ? AND j.status = 'planned') ORDER BY (j.status = 'new') DESC, j.id DESC LIMIT 1`
+     WHERE j.deleted_at IS NULL AND (j.status = 'new' OR (j.worker_id = ? AND j.status = 'planned')) ORDER BY (j.status = 'new') DESC, j.id DESC LIMIT 1`
   ).bind(user.id).first();
   if (!j) return json({ title: "Váš Instalatér", body: "Є оновлення", url: "/app/" });
   const isNew = j.status === "new";
