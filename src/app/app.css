@@ -346,3 +346,11 @@ details.hist summary .chip{margin-left:auto}
   .ptpl{grid-template-columns:repeat(3,minmax(0,1fr))}
   .psteps button{font-size:13px}
 }
+/* U from layers, mansard */
+.ok-t{color:var(--green-ink);font-weight:800}.bad-t{color:var(--accent-ink);font-weight:800}
+.lay-btns .btn{justify-content:flex-start;text-align:left;min-height:44px;white-space:normal;line-height:1.25}
+.lay-head,.lay-row{display:grid;grid-template-columns:minmax(0,1fr) 56px 74px;gap:6px;align-items:center}
+.lay-row select,.lay-row input{min-height:42px;width:100%;min-width:0;padding:6px 7px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:15px}
+.lay-head{padding:0 2px;margin-top:4px}
+.lay-u{margin:6px 0 0;font-size:15px}
+.sl-sides{display:flex;flex-wrap:wrap;gap:6px 14px}
