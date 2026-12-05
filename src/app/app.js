@@ -92,12 +92,19 @@
       if (isForm) opt.body = data;
       else { opt.headers['content-type'] = 'application/json'; opt.body = JSON.stringify(data); }
     }
+    // Data for a screen the person has already left is dropped (never resolves), so a slow
+    // answer can't paint the old screen over the new one, e.g. home over «Нова заявка»
+    // tapped while home was still loading. Saving (POST/PATCH/DELETE) always finishes.
+    var gen = renderId, never = function () { return new Promise(function () {}); };
+    var left = function () { return method === 'GET' && path !== 'me' && gen !== renderId; };
     return fetch('/api/app/' + path, opt).catch(function () {
+      if (left()) return never();
       throw new Error('Немає звʼязку з інтернетом. Спробуйте ще раз.');
     }).then(function (r) {
       if (r.headers.get('x-offline') === '1') toast('Без інтернету — показую збережене');
       return r.json().catch(function () { return null; }).then(function (j) {
         if (r.status === 401 && path.indexOf('auth/') !== 0) { ME = null; go('#/login'); throw new Error('Потрібно увійти'); }
+        if (left()) return never();
         if (!r.ok) throw new Error((j && j.error) || ('Помилка ' + r.status));
         return j;
       });
