@@ -1,0 +1,52 @@
+# Automatic tests on every push: the built website, the app's server and both in a real browser.
+# The result is the green (or red) check next to each commit and pull request on GitHub.
+# Locally: npm test (the browser part needs Playwright: npm i --no-save playwright && npx playwright install chromium).
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces a run that is still going
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Site and app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Browser for the tests
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Test
+        run: npm test
+
+      # When a browser test fails, a screenshot of the screen at that moment is kept for a week
+      - name: Screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
