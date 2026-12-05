@@ -138,9 +138,76 @@
     return lv.length ? lv : [0];
   }
 
+  // ---------- sloped ceilings (mansard): room.sl = { k: knee wall height (nadezdívka) m, a: slope °, s: ['0t', '0b'] } ----------
+  // The ceiling rises from the knee wall at the angle a until it reaches the clear height h of the room.
+  // For every sloped side: d — horizontal depth of the slope (m), len — its length; the room loses volume under the slope.
+  function slopeOf(room) {
+    var sl = room && room.sl, gs = rects(room);
+    if (!sl || !sl.s || !sl.s.length || !gs.length) return null;
+    var hc = num(room.h, 2.6), hk = clamp(num(sl.k, 1.2), 0, hc), ang = clamp(num(sl.a, 45), 10, 75);
+    var tan = Math.tan(ang * Math.PI / 180), cos = Math.cos(ang * Math.PI / 180), out = { hk: hk, hc: hc, a: ang, tan: tan, cos: cos, sides: {}, proj: 0, roof: 0, vol: 0 };
+    sl.s.forEach(function (key) {
+      var i = Number(String(key).charAt(0)), sd = String(key).charAt(1), g = gs[i];
+      if (!g || SIDES.indexOf(sd) < 0) return;
+      var across = sd === 't' || sd === 'b' ? g.l : g.w, opp = { t: 'b', b: 't', l: 'r', r: 'l' }[sd];
+      if (sl.s.indexOf(i + opp) >= 0) across /= 2;                 // both sides slope: they meet in the middle at most
+      var d = Math.min((hc - hk) / tan, across), len = sd === 't' || sd === 'b' ? g.w : g.l;
+      if (!(d > 0.01)) return;
+      out.sides[key] = { d: d, len: len, i: i, s: sd };
+      out.proj += len * d;
+      out.roof += len * d / cos;
+      out.vol += len * (d * (hc - hk) - tan * d * d / 2);
+    });
+    return out.proj > 0 ? out : null;
+  }
+  // the part of a gable wall piece (a side of the same rectangle across the slope) that the slope cuts off, m²
+  function gableCut(sl, p, g) {
+    if (!sl || !g) return 0;
+    var cut = 0;
+    Object.keys(sl.sides).forEach(function (key) {
+      var q = sl.sides[key], r;
+      if (q.i !== p.i || q.s === p.s || OPP[q.s] === p.s) return;
+      // distance of the piece from the sloped wall, along the gable
+      if (q.s === 't') r = [p.a - g.y, p.b - g.y];
+      else if (q.s === 'b') r = [g.y + g.l - p.b, g.y + g.l - p.a];
+      else if (q.s === 'l') r = [p.a - g.x, p.b - g.x];
+      else r = [g.x + g.w - p.b, g.x + g.w - p.a];
+      var lo = Math.max(0, r[0]), hi = Math.min(q.d, r[1]);
+      if (hi > lo) cut += (sl.hc - sl.hk) * (hi - lo) - sl.tan * (hi * hi - lo * lo) / 2;
+    });
+    return cut;
+  }
+
+  // ---------- external dimensions (ČSN 73 0540-4, ČSN EN ISO 13789): outer walls from corner to corner on the outside ----------
+  // wt — outer wall thickness, wi — internal wall thickness (m). An outer corner adds wt to the length of the wall,
+  // an internal wall at the corner adds half of its thickness (to its axis). The slab under the walls belongs to the floor / roof.
+  var CORNER = { t: ['l', 'r'], b: ['l', 'r'], l: ['t', 'b'], r: ['t', 'b'] };
+  var OPP = { t: 'b', b: 't', l: 'r', r: 'l' };
+  function extOf(room, ps, wt, wi, isOut) {
+    var res = { add: {}, strip: 0, corners: 0 };
+    if (!(wt > 0)) return res;
+    var gs = rects(room);
+    ps.forEach(function (p, k) {
+      if (p.kind !== 'free' || !isOut(p)) return;
+      var g = gs[p.i], sd = side(g, p.s), add = 0, strip = p.len * wt;
+      [[p.a, sd.a, 0], [p.b, sd.b, 1]].forEach(function (e) {
+        if (Math.abs(e[0] - e[1]) > 0.02) return;                    // the piece does not reach the corner of the rectangle
+        var adj = CORNER[p.s][e[2]], at = sd.c;                       // the corner lies on the adjacent side at our constant coordinate
+        var q = ps.find(function (o) { return o.i === p.i && o.s === adj && at >= o.a - 0.02 && at <= o.b + 0.02; });
+        if (!q || q.kind === 'self') return;
+        if (q.kind === 'free' && isOut(q)) { add += wt; strip += wt * wt / 2; res.corners += 0.5; }   // the corner square is shared by two walls
+        else { add += wi / 2; strip += wi / 2 * wt; }               // an internal wall or a wall to the neighbours: to its axis
+      });
+      res.add[k] = add;
+      res.strip += strip;
+    });
+    ps.forEach(function (p) { if (p.kind === 'room') res.strip += p.len * wi / 2; });
+    return res;
+  }
+
   // ---------- heat loss of a room from the plan ----------
   // ctx: { rooms, te, U: { wall, win, door, roof, floor, inner }, tb, H (storey height), kind: 'house' | 'flat',
-  //        flat: { above, below, fl }, roof: 'out' | 'attic', levels: [...] }
+  //        flat: { above, below, fl }, roof: 'out' | 'attic', levels: [...], wt, wi (external dimensions, m) }
   function loss(room, ctx) {
     var all = ctx.rooms, L = lev(room), ti = num(room.t, 20), dt = ti - ctx.te;
     var U = {}, k;
@@ -156,7 +223,11 @@
       res[el === 'door' ? 'win' : el] += q;
       if (env) tbA += A * b;
     }
-    pieces(room, all).forEach(function (p) {
+    var hc = num(room.h, 2.6), slab = Math.max(0, H - hc), sl = slopeOf(room), gs = rects(room);
+    var wt = Math.max(0, num(ctx.wt, 0)), wi = wt > 0 ? Math.max(0, num(ctx.wi, 0.15)) : 0;
+    var ps = pieces(room, all);
+    var ext = extOf(room, ps, wt, wi, function (p) { return !!WALL_OUT[(room.ext && room.ext[p.key]) || 'out']; });
+    ps.forEach(function (p, idx) {
       if (p.kind === 'self') return;
       var cls, th = null;
       if (p.kind === 'room') { cls = p.room.nh ? 'unh' : 'int'; th = num(p.room.t, p.room.nh ? 5 : 20); }
@@ -164,15 +235,17 @@
       if (cls === 'none') return;
       var b = bOf(cls, ti, ctx, L, th);
       var env = cls !== 'int' && cls !== 'nb' && cls !== 'nb15';
-      var aOp = 0;
+      var aOp = 0, len = p.len + (ext.add[idx] || 0);
+      // under a slope only the knee wall stays (+ the floor slab); a gable loses the triangle the slope cuts off
+      var aW = len * (sl && sl.sides[p.key] ? sl.hk + slab : H) - gableCut(sl, p, gs[p.i]);
       opsOn(room, p).forEach(function (x) {
         var a = x.len * num(x.op.h, 1.5), t = x.op.t || 'win';
         aOp += a;
         if (cls === 'out' && (t === 'win' || t === 'bdoor')) winA += a;
         add(t === 'win' || t === 'bdoor' ? 'win' : 'door', cls, a, t === 'win' || t === 'bdoor' ? U.win : U.door, b, env);
       });
-      if (cls === 'out') outLen += p.len;
-      add('wall', cls, p.len * H - aOp, WALL_OUT[cls] ? U.wall : U.inner, b, env);
+      if (cls === 'out') outLen += len;
+      add('wall', cls, aW - aOp, WALL_OUT[cls] ? U.wall : U.inner, b, env);
     });
     // ceiling and floor: the parts not covered by rooms of the next level
     var lv = levelsOf(ctx, all), top = Math.max.apply(null, lv), low = Math.min.apply(null, lv);
@@ -186,11 +259,21 @@
         if (o.nh) add(el, 'unh', x, U.inner, bOf('unh', ti, ctx, L, num(o.t, 5)), true);
       });
       var rest = Math.max(0, a - cov);
+      if (el === 'roof' && sl) {
+        // the slopes are the roof itself, the rest of the ceiling is flat
+        var bo = bOf('out', ti, ctx, L), sa = 0;
+        Object.keys(sl.sides).forEach(function (key) { var q = sl.sides[key]; sa += q.len * (q.d + wt) / sl.cos; });
+        add('roof', 'out', sa, U.roof, bo, true);
+        res.slope = sa;
+        rest = Math.max(0, rest - sl.proj);
+      }
       if (rest < 0.01) return;
       var cls = edgeCls(near.length > 0);
       if (!cls || cls === 'none') return;
       var outer = el === 'roof' ? (cls === 'out' || cls === 'attic') : (cls === 'gnd' || cls === 'out' || cls === 'cellar' || cls === 'garage');
-      add(el, cls, rest, outer ? (el === 'roof' ? U.roof : U.floor) : U.inner, bOf(cls, ti, ctx, L), el === 'roof' && outer);
+      // external dimensions: the slab reaches the outer face of the outer walls and the axis of the internal ones
+      var A = rest + (outer && wt > 0 && a > 0 ? ext.strip * rest / a : 0);
+      add(el, cls, A, outer ? (el === 'roof' ? U.roof : U.floor) : U.inner, bOf(cls, ti, ctx, L), el === 'roof' && outer);
     }
     var flat = ctx.kind === 'flat', fa = (ctx.flat && ctx.flat.above) || 'nb', fb = (ctx.flat && ctx.flat.below) || 'nb';
     surf('roof', 1, function (any) {
@@ -203,7 +286,8 @@
       return lv.indexOf(L - 1) >= 0 && L - 1 === -1 ? 'cellar' : 'none';
     });
     res.bridges = num(ctx.tb, 0.05) * tbA * dt;
-    res.air = 0.34 * num(room.n, 0.5) * a * num(room.h, 2.6) * dt;
+    res.vol = Math.max(0, a * hc - (sl ? sl.vol : 0));
+    res.air = 0.34 * num(room.n, 0.5) * res.vol * dt;
     res.total = res.wall + res.win + res.roof + res.floor + res.bridges + res.air;
     res.outLen = outLen; res.winA = winA;
     return res;
@@ -588,6 +672,19 @@
         svg.push('</g>');
       });
     });
+    // sloped ceilings: a dashed line where the slope meets the flat ceiling (as on architects' plans)
+    list.forEach(function (r) {
+      var sl = slopeOf(r), gs = rects(r);
+      if (!sl) return;
+      Object.keys(sl.sides).forEach(function (key) {
+        var q = sl.sides[key], g = gs[q.i], d = q.d, x1, y1, x2, y2;
+        if (q.s === 't') { x1 = g.x; x2 = g.x + g.w; y1 = y2 = g.y + d; }
+        else if (q.s === 'b') { x1 = g.x; x2 = g.x + g.w; y1 = y2 = g.y + g.l - d; }
+        else if (q.s === 'l') { y1 = g.y; y2 = g.y + g.l; x1 = x2 = g.x + d; }
+        else { y1 = g.y; y2 = g.y + g.l; x1 = x2 = g.x + g.w - d; }
+        svg.push('<line x1="' + X(x1) + '" y1="' + Y(y1) + '" x2="' + X(x2) + '" y2="' + Y(y2) + '" stroke="' + C.muted + '" stroke-width="1" stroke-dasharray="7 3 1.5 3" pointer-events="none"/>');
+      });
+    });
     // pipes and devices
     (o.lines || []).forEach(function (ln) {
       if (!ln.pts || ln.pts.length < 2) return;
@@ -639,6 +736,24 @@
         var tx = x + (m.dx != null ? m.dx : 12), fz = m.fs || 10, ty = LS.place(tx, y + (m.dy != null ? m.dy : 4), m.text, fz, m.a || 'start');
         markTxt.push('<text x="' + r2(tx) + '" y="' + r2(ty) + '" font-size="' + fz + '" font-weight="800" fill="' + (m.c || C.ink) + '" text-anchor="' + (m.a || 'start') + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(m.text) + '</text>');
       }
+    });
+    // pipe sizes on the routes (as in TechCON): at the middle of the longest straight piece, moved off other labels;
+    // the same size close by (lines running side by side) is written once
+    var sizeAt = [];
+    (o.lines || []).forEach(function (ln) {
+      if (!ln.label || !ln.pts || ln.pts.length < 2) return;
+      var best = null;
+      for (var i = 1; i < ln.pts.length; i++) {
+        var a = ln.pts[i - 1], b = ln.pts[i], len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (!best || len > best.len) best = { a: a, b: b, len: len };
+      }
+      if (best.len * s < 34) return;
+      var hor = Math.abs(best.b.y - best.a.y) < 1e-6, fz = 8.5;
+      var tx = r2((X(best.a.x) + X(best.b.x)) / 2 + (hor ? 0 : 5)), ty0 = (Y(best.a.y) + Y(best.b.y)) / 2 + (hor ? -4 : 3);
+      if (sizeAt.some(function (q) { return q[0] === ln.label && Math.hypot(q[1] - tx, q[2] - ty0) < 48; })) return;
+      sizeAt.push([ln.label, tx, ty0]);
+      var ty = LS.place(tx, ty0, ln.label, fz, hor ? 'middle' : 'start');
+      markTxt.push('<text x="' + tx + '" y="' + r2(ty) + '" font-size="' + fz + '" font-weight="700" fill="' + (ln.c || C.ink) + '" text-anchor="' + (hor ? 'middle' : 'start') + '" stroke="#fff" stroke-width="3" paint-order="stroke" pointer-events="none">' + esc(ln.label) + '</text>');
     });
     svg.push(roomSvg.join(''), markTxt.join(''));
     // dimension chains: every edge of the rooms along the top and the left, plus the overall size
@@ -764,6 +879,53 @@
     return svg.join('');
   }
 
+  // ---------- U of a construction from its layers (ČSN EN ISO 6946, ČSN 73 0540-2/-3) ----------
+  // λ, W/(m·K): design values of ČSN 73 0540-3 and typical data of manufacturers (masonry blocks — equivalent λ of the wall);
+  // for a particular product its data sheet wins. [key, Ukrainian, Czech, λ, usual thickness cm, group]
+  var MATS = [
+    ['omvc', 'Штукатурка вапняно-цементна', 'Omítka vápenocementová', 0.99, 1.5, 'fin'],
+    ['omsad', 'Штукатурка гіпсова', 'Omítka sádrová', 0.57, 1, 'fin'],
+    ['sdk', 'Гіпсокартон', 'Sádrokartonová deska', 0.22, 1.25, 'fin'],
+    ['cp', 'Цегла повнотіла (CP)', 'Cihla plná pálená (CP)', 0.80, 45, 'wall'],
+    ['cdm', 'Цегла пустотіла CDm', 'Cihla děrovaná CDm', 0.62, 37.5, 'wall'],
+    ['p30', 'Porotherm 30 Profi', 'Porotherm 30 Profi', 0.245, 30, 'wall'],
+    ['p38', 'Porotherm 38 Profi', 'Porotherm 38 Profi', 0.205, 38, 'wall'],
+    ['p44eko', 'Porotherm 44 EKO+ Profi', 'Porotherm 44 EKO+ Profi', 0.096, 44, 'wall'],
+    ['p44t', 'Porotherm 44 T Profi (з мінватою)', 'Porotherm 44 T Profi', 0.068, 44, 'wall'],
+    ['ytp2', 'Газобетон Ytong P2-400', 'Pórobeton Ytong P2-400', 0.10, 37.5, 'wall'],
+    ['ytp4', 'Газобетон P4-500', 'Pórobeton P4-500', 0.13, 30, 'wall'],
+    ['kam', 'Змішана кладка (камінь + цегла)', 'Smíšené zdivo (kámen + cihla)', 1.10, 60, 'wall'],
+    ['zb', 'Залізобетон, панель', 'Železobeton, panel', 1.58, 15, 'wall'],
+    ['beton', 'Бетон, стяжка', 'Beton, mazanina', 1.30, 5, 'wall'],
+    ['wood', 'Дерево (ялина, сосна)', 'Dřevo měkké', 0.18, 10, 'wood'],
+    ['osb', 'OSB плита', 'Deska OSB', 0.13, 1.5, 'wood'],
+    ['eps', 'Пінополістирол EPS 70 F (білий)', 'EPS 70 F (bílý)', 0.039, 15, 'ins'],
+    ['epsg', 'Пінополістирол сірий (графіт)', 'EPS šedý (grafitový)', 0.032, 15, 'ins'],
+    ['xps', 'XPS (цоколь, підлога)', 'XPS', 0.034, 10, 'ins'],
+    ['mwf', 'Мінвата фасадна (кам’яна)', 'Minerální vlna fasádní (kamenná)', 0.039, 16, 'ins'],
+    ['mwg', 'Мінвата скляна (рулон, плити)', 'Minerální vlna skelná', 0.035, 20, 'ins'],
+    ['mwr', 'Мінвата між кроквами (з деревом 10 %)', 'Minerální vlna mezi krokvemi (10 % dřeva)', 0.05, 20, 'ins'],
+    ['pir', 'PIR плити', 'Desky PIR', 0.022, 12, 'ins'],
+    ['dvd', 'Деревоволокниста плита', 'Dřevovláknitá deska', 0.045, 6, 'ins'],
+    ['cel', 'Целюлоза (вдувна)', 'Foukaná celulóza', 0.040, 20, 'ins']
+  ];
+  var MATK = {}; MATS.forEach(function (m) { MATK[m[0]] = m; });
+  // surface resistances, m²K/W: wall — horizontal flow, roof — up, floor — down; towards unheated space Rse = Rsi
+  var RS = { wall: [0.13, 0.04], roof: [0.10, 0.04], floor: [0.17, 0.0], inner: [0.13, 0.13] };
+  // requirement U_N,20 and recommended value (ČSN 73 0540-2:2011, θim = 20 °C)
+  var UN = { wall: [0.30, 0.25], roof: [0.24, 0.16], floor: [0.45, 0.30], inner: [0.60, 0.40], win: [1.5, 1.2], door: [1.7, 1.2] };
+  // layers: [{ m: key or '', name, lam, d (cm) }]; el: 'wall' | 'roof' | 'floor' | 'inner'
+  function uLayers(layers, el) {
+    var rs = RS[el] || RS.wall, rows = [], R = rs[0] + rs[1];
+    (layers || []).forEach(function (L) {
+      var m = MATK[L.m], lam = num(L.lam, m ? m[3] : 0), d = num(L.d, 0) / 100;
+      if (!(lam > 0) || !(d > 0)) return;
+      rows.push({ m: L.m, ua: m ? m[1] : (L.name || 'Шар'), cz: m ? m[2] : (L.name || 'Vrstva'), d: d, lam: lam, R: d / lam });
+      R += d / lam;
+    });
+    return { U: rows.length ? 1 / R : null, R: R, Rsi: rs[0], Rse: rs[1], rows: rows };
+  }
+
   // ---------- photo of a paper plan: perspective correction ----------
   // homography H that maps the 4 points src → dst (each [{x,y}] × 4); returns 9 numbers (h33 = 1)
   function homography(src, dst) {
@@ -863,7 +1025,7 @@
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
-    thetaOf: thetaOf, bOf: bOf, loss: loss, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon,
     homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect

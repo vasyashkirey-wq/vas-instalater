@@ -171,3 +171,57 @@ test("laser meters: Bosch GLM and Leica DISTO frames give metres; nonsense is ig
   assert.equal(VP.parseLeica(l), null);
   await assert.rejects(VP.laserConnect(() => {}, {}), /Bluetooth/);
 });
+
+test("external dimensions (ČSN 73 0540-4): outer corners add the wall thickness, an internal wall half of its own", () => {
+  const r = room("A", 0, 0, 4, 5);
+  const inner = VP.loss(r, house([r], { roof: "out" }));
+  const ext = VP.loss(r, house([r], { roof: "out", wt: 0.4 }));
+  near(inner.wall, 18 * 2.8 * 0.3 * 32);
+  // outer perimeter 2·(4,8 + 5,8) = 21,2 m; the slab under the walls belongs to the roof and the floor: 4,8 · 5,8 = 27,84 m²
+  near(ext.wall, 21.2 * 2.8 * 0.3 * 32);
+  near(ext.roof, 27.84 * 0.2 * 32);
+  near(ext.floor, 27.84 * 0.4 * 0.5 * 32);
+  // a neighbour on the right: its wall counts to the axis (+0,075 m), the shared wall itself takes nothing (both 20 °C)
+  const a = room("a", 0, 0, 4, 5), b = room("b", 4, 0, 3, 5);
+  const qa = VP.loss(a, house([a, b], { roof: "out", wt: 0.4, wi: 0.15 }));
+  near(qa.outLen, 4.475 * 2 + 5.8, 0.001);
+  near(qa.roof, 4.475 * 5.8 * 0.2 * 32);
+});
+
+test("mansard: the slope is roof, under it only the knee wall, the gables lose the triangle, the room less air", () => {
+  const r = room("M", 0, 0, 4, 5, { sl: { k: 1.2, a: 45, s: ["0t", "0b"] } });
+  const s = VP.slopeOf(r);
+  // (2,6 − 1,2) / tan 45° = 1,4 m of slope on both long sides
+  near(s.sides["0t"].d, 1.4, 1e-9);
+  near(s.proj, 2 * 4 * 1.4, 1e-9);
+  near(s.roof, 2 * 4 * 1.4 * Math.SQRT2, 1e-9);
+  near(s.vol, 2 * 4 * (1.4 * 1.4 - 1.4 * 1.4 / 2), 1e-9);
+  const q = VP.loss(r, house([r], { roof: "out" }));
+  // walls: knee walls 2·4·(1,2 + 0,2 slab) + gables 2·(5·2,8 − 2·0,98)
+  near(q.wall, (2 * 4 * 1.4 + 2 * (5 * 2.8 - 2 * 0.98)) * 0.3 * 32);
+  // roof: slopes 15,84 m² + flat ceiling 20 − 11,2 m²
+  near(q.roof, (2 * 4 * 1.4 * Math.SQRT2 + 8.8) * 0.2 * 32);
+  near(q.vol, 20 * 2.6 - 7.84, 1e-6);
+  near(q.air, 0.34 * 0.5 * 44.16 * 32);
+  // no slopes ticked — nothing changes
+  assert.equal(VP.slopeOf(room("N", 0, 0, 4, 5, { sl: { k: 1, a: 45, s: [] } })), null);
+});
+
+test("U from layers (ČSN EN ISO 6946): Rsi + Σ d/λ + Rse, own λ, empty layers ignored, norms of ČSN 73 0540-2", () => {
+  const u = VP.uLayers([{ m: "omvc", d: 1.5 }, { m: "p30", d: 30 }, { m: "eps", d: 15 }, { m: "omvc", d: 1 }], "wall");
+  near(u.R, 0.13 + 0.015 / 0.99 + 0.30 / 0.245 + 0.15 / 0.039 + 0.01 / 0.99 + 0.04, 1e-9);
+  near(u.U, 0.190, 0.001);
+  assert.equal(u.rows.length, 4);
+  near(VP.uLayers([{ m: "own", d: 20, lam: 0.04 }], "roof").U, 1 / (0.10 + 5 + 0.04), 1e-9);
+  assert.equal(VP.uLayers([{ m: "omvc", d: 0 }], "wall").U, null);
+  assert.deepEqual([...VP.UN.wall], [0.30, 0.25]);
+  for (const m of VP.MATS) assert.ok(m[3] > 0.01 && m[3] < 2 && m[4] > 0, m[0]);
+});
+
+test("pipe sizes are written on the routes of the drawing, on the longest straight piece", () => {
+  const r = room("A", 0, 0, 6, 4);
+  const svg = VP.drawPlan([r], { level: 0, width: 400, lines: [{ pts: [{ x: 0.5, y: 1 }, { x: 5, y: 1 }, { x: 5, y: 2 }], c: "#C2410C", label: "16×2" }] });
+  assert.match(svg, />16×2</);
+  // too short a route — no label
+  assert.doesNotMatch(VP.drawPlan([r], { level: 0, width: 400, lines: [{ pts: [{ x: 1, y: 1 }, { x: 1.2, y: 1 }], label: "16×2" }] }), />16×2</);
+});

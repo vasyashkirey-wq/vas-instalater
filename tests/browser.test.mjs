@@ -543,3 +543,77 @@ test("plan from sizes on a phone: template, a room drawn with a finger, a window
   assert.deepEqual(failed.filter((f) => !/underlay\/NOT-A-KEY/.test(f)), []);
   await ctx.close();
 }));
+
+test("plan accuracy on a phone: wall thickness, U from layers, mansard, hot water at every tap, pipe sizes and section tables in the document", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const job = await appSend("POST", "jobs", { title: "Bungalov", address: "Polní 3, Beroun" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="plan"]').click();
+  await page.locator('[data-act="pTpl"]').first().click();
+  await page.locator(".psteps li.on", { hasText: "Кімнати" }).waitFor();
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")));
+
+  // 1 · Тип: outer sizes by default (40 cm walls); the wall composed from layers → its U
+  await page.locator('[data-act="pStep"][data-v="type"]').first().click();
+  assert.equal(await page.locator('input[data-bind="plan.wt"]').inputValue(), "40");
+  await page.locator('[data-act="pLay"][data-v="wall"]').click();
+  await page.locator("#dlg .lay-u", { hasText: "U =" }).waitFor();
+  await page.selectOption('#dlg [name="lm1"]', "p44eko");
+  await page.fill('#dlg [name="ld1"]', "44");
+  await page.locator("#dlg .lay-u", { hasText: "0,21" }).waitFor();
+  await noHorizontalScroll(page, "U from layers");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator('[data-act="pLay"][data-v="wall"]', { hasText: "U 0,21" }).waitFor();
+  let st = await state();
+  assert.ok(Math.abs(st.plan.U.wall - 1 / (0.13 + 0.015 / 0.99 + 0.44 / 0.096 + 0.015 / 0.99 + 0.04)) < 0.001, `U wall ${st.plan.U.wall}`);
+  assert.equal(st.plan.lay.wall.length, 3);
+
+  // 2 · a mansard room: the top wall under a slope
+  await page.locator('[data-act="pStep"][data-v="rooms"]').first().click();
+  await page.locator("#planCv svg [data-room]").first().tap();
+  await page.locator('[data-act="pGeo"]').click();
+  await page.locator("#dlg summary", { hasText: "Мансарда" }).click();
+  await page.locator('#dlg [name="sl_0t"]').check();
+  await page.fill('#dlg [name="slk"]', "1,1");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator("#dlg[open]").waitFor({ state: "detached" }).catch(() => {});
+  st = await state();
+  const mans = st.heat.rooms.find((r) => r.sl);
+  assert.deepEqual(mans && mans.sl, { k: 1.1, a: 45, s: ["0t"] });
+
+  // 5 · Перевірка → «Застосувати»: pipe sizes are written on the routes
+  await page.locator('[data-act="pStep"][data-v="check"]').first().click();
+  await page.locator('[data-act="pApply"]').click();
+  await page.locator('[data-act="pDraw"][data-v="water"]').click();
+  assert.match(await page.locator(".plan-cv svg").last().innerHTML(), />\d+×\d[,\d]*( \/ \d+×\d[,\d]*)?</);
+
+  // water: the longest wait for hot water → every tap and the circulation tool
+  await page.locator('.chips [data-act="mode"][data-v="water"]').click();
+  await page.getByText("Гаряча вода до приладу").waitFor();
+  await page.locator('[data-act="toolsTab"][data-v="circ"]').click();
+  await page.getByText("Скільки чекати гарячу на кожному приладі").waitFor();
+  assert.ok(await page.locator(".card .li b", { hasText: /≈ \d+ с/ }).count() >= 3, "a wait for every hot tap");
+  await noHorizontalScroll(page, "hot water wait");
+
+  // the Czech document: section tables, compositions, the wait for hot water, outer sizes (once the calculation is saved for the team)
+  let calcs = [];
+  for (let i = 0; i < 40 && !calcs.length; i++) { await page.waitForTimeout(250); calcs = await appApi(`calcs?job=${job.id}`); }
+  assert.equal(calcs.length, 1);
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  const body = await doc.locator("body").innerText();
+  for (const s of ["Dimenzování otopné soustavy po úsecích", "Dimenzování vodovodu po úsecích", "Skladba: Obvodová stěna", "Porotherm 44 EKO+ Profi", "Doba dodávky teplé vody", "vnější (ČSN 73 0540-4", "šikmým stropem"]) assert.ok(body.includes(s), `the document has «${s}»`);
+  await noHorizontalScroll(doc, "the document with section tables on a phone");
+  await doc.close();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
