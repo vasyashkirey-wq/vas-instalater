@@ -4,13 +4,15 @@
 //   booking_days      "1,2,3,4,5,6"                  — ISO weekdays, 1 = Monday (default Mon–Sat)
 //   booking_windows   "8-10, 10-12, 13-15, 15-17"    — hours, also "7:30-9" (default as shown)
 //   booking_ahead     "7"                            — how many days ahead, today included
-//   booking_capacity  "1"                            — jobs per window (more if several people work)
+//   booking_capacity  "1"                            — jobs per window = how many people go out on jobs
 //   booking_lead      "2"                            — hours of notice before a window starts
 //   today_free        "YYYY-MM-DD"                   — «Dnes ještě přijedeme» is on for that day only
 // A window is taken by any job whose start_at falls inside it (except cancelled and deleted ones),
 // so jobs planned by hand in the app block the website too.
-// Days off (app → Команда → Вихідні): a window holds at most as many jobs as there are people
-// "going out on jobs" (users.field) who work that day — when everybody is off, the day is closed.
+// Days off (app → Команда → Вихідні) take places away: each person "going out on jobs" (users.field)
+// who is off that day means one job less per window; when everybody is off, the day is closed.
+// The team size is the larger of booking_capacity and the people in the app, so a colleague who has
+// no account in the app yet still counts.
 
 const TZ = "Europe/Prague";
 const pad = (n) => String(n).padStart(2, "0");
@@ -81,14 +83,14 @@ async function occupancy(db, cfg, from, to) {
   return busy;
 }
 
-// How many people can go out on jobs each day: the "field" team minus those who are off.
-// Returns a function date → number (Infinity when nobody is marked as going out on jobs).
-async function staffing(db, from, to) {
+// How many people can go out on jobs each day: the team (at least `team`, the booking setting)
+// minus the "field" people who are off. Returns a function date → number.
+async function staffing(db, from, to, team) {
   const field = (await db.prepare("SELECT id FROM users WHERE field = 1").all()).results.map((r) => r.id);
-  if (!field.length) return () => Infinity;
+  const size = Math.max(team, field.length);
   const off = (await db.prepare("SELECT user_id, date_from, date_to FROM absences WHERE date_to >= ? AND date_from <= ?").bind(from, to).all()).results
     .filter((a) => field.includes(a.user_id));
-  return (date) => field.length - new Set(off.filter((a) => a.date_from <= date && a.date_to >= date).map((a) => a.user_id)).size;
+  return (date) => size - new Set(off.filter((a) => a.date_from <= date && a.date_to >= date).map((a) => a.user_id)).size;
 }
 
 // What the website shows: { booking, today_free, days: [{ date, windows: [{ start, end, label, free }] }] }
@@ -98,7 +100,7 @@ export async function publicSlots(db, now = new Date()) {
   const p = pragueNow(now);
   const res = { booking: cfg.on, today_free: todayFree(settings, now), today: p.date, days: [] };
   const last = addDays(p.date, Math.max(cfg.ahead, 1) - 1);
-  const people = await staffing(db, p.date, last);
+  const people = await staffing(db, p.date, last, cfg.capacity);
   if (res.today_free && people(p.date) <= 0) res.today_free = false; // everybody is off today
   if (!cfg.on) return res;
   const busy = await occupancy(db, cfg, p.date, last);

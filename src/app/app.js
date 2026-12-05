@@ -1994,6 +1994,7 @@
           fld('Часові вікна (години)', 'booking_windows', s.booking_windows == null ? '8-10, 10-12, 13-15, 15-17' : s.booking_windows, 'text', 'placeholder="8-10, 10-12, 13-15, 15-17"') +
           '<div class="grid2">' + fld('Днів наперед', 'booking_ahead', s.booking_ahead || '7', 'number', 'inputmode="numeric" min="1" max="30"') +
           fld('Заявок на одне вікно', 'booking_capacity', s.booking_capacity || '1', 'number', 'inputmode="numeric" min="1" max="10"') + '</div>' +
+          '<span class="hint">Заявок на одне вікно — стільки, скільки людей їздить на виклики (двоє — поставте 2). Коли в когось вихідний (Ще → Команда), сайт сам пропонує на одне місце менше.</span>' +
           fld('Мінімум годин до початку вікна', 'booking_lead', s.booking_lead == null ? '2' : s.booking_lead, 'number', 'inputmode="numeric" min="0" max="48"') +
           '<span class="hint">Вікно зайняте, якщо в календарі вже є виклик у цей час, тож плануйте виклики в програмі. Час із сайту — це побажання клієнта: заявка приходить як нова, і час ви підтверджуєте дзвінком.</span>' +
           '<p class="err" id="be"></p><button class="btn dark big">Зберегти запис</button></form>';

@@ -192,6 +192,31 @@ test("online booking: days off take people away; nobody left = no free windows t
   assert.equal(free(await slots(), D), before);
 });
 
+test("online booking for two people: two jobs per window, one fewer on a day off; a colleague without an account counts too", async () => {
+  await ok(app("PATCH", "settings", { cookie: owner, body: { booking_capacity: "2" } }));
+  const slots = async () => (await call("GET", "/api/slots")).data;
+  const s0 = await slots();
+  const D = s0.days.map((d) => d.date).filter((d) => d > pragueDay(1)).at(-1);
+  const W = s0.days.find((d) => d.date === D).windows[0].start;
+  const free = async () => (await slots()).days.find((d) => d.date === D).windows.find((w) => w.start === W).free;
+  assert.equal(await free(), true);
+  const j1 = await newJob({ title: "První", start_at: `${D}T${W}` });
+  assert.equal(await free(), true, "one of two places taken");
+  const off = await ok(app("POST", "absences", { cookie: owner, body: { user_id: masterId, date_from: D } }));
+  assert.equal(await free(), false, "one of the two is off: the window is full");
+  await ok(app("DELETE", `absences/${off.id}`, { cookie: owner }));
+
+  // Only the owner is marked in the app; the colleague has no account yet: still two places
+  await ok(app("PATCH", `team/${masterId}`, { cookie: owner, body: { field: false } }));
+  assert.equal(await free(), true);
+  const ownOff = await ok(app("POST", "absences", { cookie: owner, body: { date_from: D } }));
+  assert.equal(await free(), false, "the owner is off: one place left, and it is taken");
+  await ok(app("PATCH", `team/${masterId}`, { cookie: owner, body: { field: true } }));
+  await ok(app("DELETE", `absences/${ownOff.id}`, { cookie: owner }));
+  await ok(app("DELETE", `jobs/${j1.id}`, { cookie: owner }));
+  await ok(app("PATCH", "settings", { cookie: owner, body: { booking_capacity: "1" } }));
+});
+
 // ---------- on the way / on site ----------
 let jobToday;
 test("on the way → on site: the owner sees who is where, the work timer starts and stops at finish", async () => {
