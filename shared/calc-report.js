@@ -7,7 +7,8 @@ import { esc, czDate, czDateTime, brandOf, firmBlock, BASE_CSS } from "./public-
 const text = (v, max) => (v == null ? "" : String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, max));
 const list = (v, n, max) => (Array.isArray(v) ? v : []).slice(0, n).map((x) => text(x, max)).filter(Boolean);
 const SVG_RE = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/;
-export const REPORT_MAX = 500000;
+// D1 keeps a row up to 2 MB: the calculation data (≤ 300 kB) + this snapshot with up to 8 drawings
+export const REPORT_MAX = 1400000;
 
 function cleanTable(t) {
   if (!t || typeof t !== "object") return null;
@@ -38,9 +39,10 @@ function cleanSection(s) {
 // What the app sent → what is stored. Throws a readable (Ukrainian) error for the app.
 export function cleanReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("Документ порожній");
-  const images = (Array.isArray(r.images) ? r.images : []).slice(0, 3)
-    .filter((x) => x && typeof x.svg === "string" && SVG_RE.test(x.svg) && x.svg.length < 300000)
-    .map((x) => ({ svg: x.svg, caption: text(x.caption, 240) }));
+  // drawings: floor plans per storey, the axonometry, or the older schematic — each an SVG shown as <img>
+  const images = (Array.isArray(r.images) ? r.images : []).slice(0, 8)
+    .filter((x) => x && typeof x.svg === "string" && SVG_RE.test(x.svg) && x.svg.length < 400000)
+    .map((x) => ({ svg: x.svg, caption: text(x.caption, 240), title: text(x.title, 160) }));
   const out = {
     title: text(r.title, 140) || "Technická zpráva – výpočet",
     subject: text(r.subject, 240),
@@ -116,7 +118,7 @@ ${r.scope.length || r.basis.length ? `<section class="card grid">
   ${r.basis.length ? `<div><h2>Podklady a předpoklady</h2><ul>${r.basis.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
 </section>` : ""}
 ${r.sections.map(section).join("\n")}
-${r.images.map((x) => `<section class="card scheme"><h2>Schéma${x.caption ? ` – ${esc(x.caption)}` : ""}</h2><img src="${x.svg}" alt="${esc(x.caption || "Schéma rozvodů")}"></section>`).join("\n")}
+${r.images.map((x) => { const h = x.title || `Schéma${x.caption ? ` – ${x.caption}` : ""}`; return `<section class="card scheme"><h2>${esc(h)}</h2><img src="${x.svg}" alt="${esc(h)}"></section>`; }).join("\n")}
 ${r.norms.length ? `<section class="card"><h2>Použité normy a předpisy</h2><ul>${r.norms.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>` : ""}
 <section class="card legal"><h2>Upozornění</h2>
   <p>Tento dokument je technický výpočet zpracovaný instalatérskou firmou jako podklad pro nabídku, montáž a pro projektanta. Výsledky vycházejí ze zjednodušených metod uvedených norem a z údajů zjištěných na místě nebo sdělených objednatelem.</p>

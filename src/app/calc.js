@@ -369,8 +369,9 @@
   // ΔU_tb (W/m²K) — thermal bridges, simplified per ČSN EN 12831 / ČSN 73 0540
   var TB = [[0.02, '0,02 — пасивний, мости вирішені'], [0.05, '0,05 — новобудова, добрі деталі'], [0.1, '0,10 — звичайне виконання'], [0.15, '0,15 — старий будинок, балкони, перемички']];
   function tbU() { var v = num(S.heat.tb, 0.05); return v > 0 && v <= 0.3 ? v : 0.05; }
-  function isDetail(r) { return num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) + num(r.aFloor, 0) > 0; }
+  function isDetail(r) { return isGeo(r) || num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) + num(r.aFloor, 0) > 0; }
   function roomLossParts(r) {
+    if (isGeo(r)) return VP.loss(r, planCtx());   // walls, windows, ceiling and floor measured on the plan
     var ti = num(r.t, 20), dt = ti - tOut(), h = num(r.h, 2.6), V = num(r.area, 0) * h;
     var parts = {
       wall: num(r.aWall, 0) * num(r.uWall, 0.3) * dt,
@@ -384,6 +385,7 @@
     return parts;
   }
   function roomLoss(r) {
+    if (r.nh) return 0;   // unheated room of the plan (garage, staircase): drawn for its walls, no heater
     if (isDetail(r)) return roomLossParts(r).total;
     var H = S.heat, b = BUILD.find(function (x) { return x.k === (r.build || H.build); }) || BUILD[1];
     var ti = num(r.t, 20), h = num(r.h, 2.6);
@@ -553,6 +555,7 @@
     var total = 0;
     var totalRad = 0, totalFl = 0, totalEl = 0;
     H.rooms.forEach(function (r) {
+      if (r.nh) return;
       var sp = split(r), n = Math.max(1, num(r.rads, 1)), qn = sp.rad > 0 ? nominal(sp.rad / n, num(r.t, 20)) : null;
       var ht = sp.rad > 0 ? pickHeater(r, sp.rad / n) : sp.el > 0 ? pickHeater(r, sp.el / n) : null;
       total += sp.q; totalRad += sp.rad; totalFl += sp.fl; totalEl += sp.el;
@@ -965,11 +968,14 @@
   function roomDlg(r) {
     var isNew = !r;
     r = r || { id: uid(), name: 'Кімната ' + (S.heat.rooms.length + 1), area: 15, h: 2.6, t: 20, rads: 1, build: '' };
+    var geo = !isNew && isGeo(r), uP = geo ? uPlan() : null, uR = r.U || {};
     VI.openDlg('<form><h2>' + (isNew ? 'Нова кімната' : esc(r.name)) + '</h2>' + fld('Назва', 'name', r.name, 'text', 'required') +
+      (geo ? '<div class="grid2">' + fld('Світла висота, м', 'h', r.h, 'number', 'step="0.05" inputmode="decimal"') + fld('Темп., °C', 't', r.t, 'number', 'inputmode="numeric"') + '</div>' +
+        '<span class="hint">Площа ' + d2(VP.area(r)) + ' м², поверх і довжини труб — з плану (кнопка «Розміри»). Ванна — 24 °C, кімнати — 20 °C, коридор — 15–18 °C.</span>' :
       '<div class="grid3">' + fld('Площа, м²', 'area', r.area, 'number', 'step="0.1" inputmode="decimal"') + fld('Висота, м', 'h', r.h, 'number', 'step="0.05" inputmode="decimal"') + fld('Темп., °C', 't', r.t, 'number', 'inputmode="numeric"') + '</div>' +
       '<span class="hint">Ванна — 24 °C, кімнати — 20 °C, коридор — 15–18 °C.</span>' +
       '<div class="grid2"><label class="f">Поверх<select name="level">' + levels().map(function (l) { return '<option value="' + l + '"' + (rLevel(r) === l ? ' selected' : '') + '>' + esc(levelShort(l)) + '</option>'; }).join('') + '</select></label>' +
-      fld('Від котла / колектора, м', 'dist', r.dist == null ? '' : r.dist, 'number', 'step="0.5" inputmode="decimal" placeholder="авто"') + '</div>' +
+      fld('Від котла / колектора, м', 'dist', r.dist == null ? '' : r.dist, 'number', 'step="0.5" inputmode="decimal" placeholder="авто"') + '</div>') +
       '<style>.rt-o{display:none}' + RTYPES.map(function (x) { return 'form:has(select[name=rt] option[value=' + x[0] + ']:checked) .rt-' + x[0]; }).join(',') + '{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rt-o .f{margin:0}</style>' +
       '<div class="grid2"><label class="f">Тип нагрівача<select name="rt">' + RTYPES.map(function (x) { return '<option value="' + x[0] + '"' + (rtype(r) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
       fld('Скільки штук у кімнаті', 'rads', r.rads, 'number', 'min="1" inputmode="numeric"') + '</div>' +
@@ -987,6 +993,11 @@
       '<details class="card" style="padding:12px"' + (Object.keys(roomFx(r)).length ? ' open' : '') + '><summary style="font-weight:800;cursor:pointer">Сантехніка в кімнаті (для води й каналізації)</summary><div class="list">' +
       FX.map(function (f) { return '<label class="li"><span class="grow">' + esc(f.ua) + '</span><input type="number" min="0" step="1" name="rfx_' + f.k + '" value="' + (num((r.fx || {})[f.k], 0) || '') + '" placeholder="0" style="width:76px;min-height:40px"></label>'; }).join('') + '</div></details>' +
       '<label class="f">Тепла підлога в кімнаті<select name="floor">' + [['none', 'Ні — лише нагрівач'], ['only', 'Лише тепла підлога'], ['both', 'Тепла підлога + нагрівач догріває']].map(function (o) { return '<option value="' + o[0] + '"' + (fmode(r) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      (geo ? '<details' + (Object.keys(uR).some(function (k) { return num(uR[k], 0) > 0; }) ? ' open' : '') + ' class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Інші U саме в цій кімнаті</summary>' +
+        '<p class="hint">Порожнє — як у всьому плані (крок «Тип»). Заповніть, якщо тут, наприклад, нові вікна або утеплена стіна.</p>' + U_LISTS +
+        '<div class="grid2">' + U_FIELDS.map(function (f) { return fld(f[1] + ', Вт/м²K', 'ru_' + f[0], num(uR[f[0]], 0) > 0 ? uR[f[0]] : '', 'number', 'step="0.01" min="0" inputmode="decimal" placeholder="' + d2(uP[f[0]]) + '"' + (f[2] ? ' list="' + f[2] + '"' : '')); }).join('') + '</div>' +
+        fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
+        '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0.</span></details>' :
       '<label class="f">Тип стін / вікон<select name="build"><option value="">Як увесь будинок</option>' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === r.build ? ' selected' : '') + '>' + esc(b.ua) + '</option>'; }).join('') + '</select></label>' +
       '<details' + (isDetail(r) ? ' open' : '') + ' class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Детально: стіни, вікна, U (точніше)</summary>' +
       '<p class="hint">Якщо заповнити — програма рахує за ČSN EN 12831 (спрощено), а не за типом будинку. Площі — лише ті, що межують з вулицею, землею чи неопалюваним.</p>' +
@@ -998,17 +1009,25 @@
       '<div class="grid3">' + fld('Підлога, м²', 'aFloor', r.aFloor || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U підлоги', 'uFloor', r.uFloor || 0.45, 'number', 'step="0.01" inputmode="decimal" list="uFloorL"') +
       '<label class="f">Під нею<select name="bFloor"><option value="0.5"' + (num(r.bFloor, 0.5) === 0.5 ? ' selected' : '') + '>земля / підвал</option><option value="1"' + (num(r.bFloor, 0.5) === 1 ? ' selected' : '') + '>вулиця (проїзд)</option></select></label></div>' +
       fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
-      '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0. Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>' +
+      '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0. Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>') +
       VI.dlgButtons('Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="roomDel" data-id="' + r.id + '">Видалити</button>') + '</form>', function (fd) {
-      r.name = fd.get('name'); r.area = num(fd.get('area'), 0); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1))); r.build = fd.get('build');
+      r.name = fd.get('name'); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1)));
+      if (!geo) { r.area = num(fd.get('area'), 0); r.build = fd.get('build'); }
       r.rt = fd.get('rt'); r.ph = num(fd.get('ph'), 600); r.ptype = fd.get('ptype'); r.pmax = num(fd.get('pmax'), 1600); r.conn = fd.get('conn');
       r.lw = num(fd.get('lw'), 0); r.ten = num(fd.get('ten'), 0); r.sw = num(fd.get('sw'), 128); r.cw = num(fd.get('cw'), 0);
       r.floor = fd.get('floor') === 'none' ? false : fd.get('floor');
-      r.level = num(fd.get('level'), 0);
-      r.dist = String(fd.get('dist')).trim() === '' ? null : num(fd.get('dist'), 3);
       r.fx = {}; FX.forEach(function (f) { var n = num(fd.get('rfx_' + f.k), 0); if (n > 0) r.fx[f.k] = Math.round(n); });
       VAR_RES = null;
-      ['aWall', 'uWall', 'aWin', 'uWin', 'aRoof', 'uRoof', 'bRoof', 'aFloor', 'uFloor', 'bFloor', 'n'].forEach(function (k) { r[k] = num(fd.get(k), 0); });
+      if (geo) {
+        r.U = {}; U_FIELDS.forEach(function (f) { var v = num(fd.get('ru_' + f[0]), 0); if (v > 0) r.U[f[0]] = v; });
+        if (!Object.keys(r.U).length) delete r.U;
+        r.n = num(fd.get('n'), 0.5);
+        syncArea(r);
+      } else {
+        r.level = num(fd.get('level'), 0);
+        r.dist = String(fd.get('dist')).trim() === '' ? null : num(fd.get('dist'), 3);
+        ['aWall', 'uWall', 'aWin', 'uWin', 'aRoof', 'uRoof', 'bRoof', 'aFloor', 'uFloor', 'bFloor', 'n'].forEach(function (k) { r[k] = num(fd.get(k), 0); });
+      }
       if (isNew) S.heat.rooms.push(r);
       save(); draw();
     });
@@ -1757,7 +1776,14 @@
   // ======================================================================
   function P() {
     if (!S.plan) S.plan = { floors: 1, basement: false, h: 2.9, src: 0, layer: 'heat', heatStyle: 'manifold', waterStyle: 'manifold' };
-    return S.plan;
+    var p = S.plan;
+    // the plan from sizes (see «PLAN FROM SIZES» below)
+    if (!p.kind) p.kind = 'house';
+    if (!p.U) p.U = JSON.parse(JSON.stringify(U_PRESET[S.heat.build] || U_PRESET.new));
+    if (!p.flat) p.flat = { above: 'nb', below: 'nb', fl: 2 };
+    if (!p.roof) p.roof = 'attic';
+    if (!p.heatSrc) p.heatSrc = 'own';
+    return p;
   }
   function levels() {
     var p = P(), out = [];
@@ -1779,13 +1805,24 @@
 
   // Перенести план у всі розрахунки
   function applyPlan(heatStyle, waterStyle) {
-    var p = P(), h = num(p.h, 2.9), src = num(p.src, 0), lv = levels();
+    var p = P(), lv = levels();
     heatStyle = heatStyle || p.heatStyle; waterStyle = waterStyle || p.waterStyle;
+    // the plan from sizes measures every line; the list of rooms only knows their order
+    var geo = wizOn() && geoRooms().length ? geoDistances() : null;
+    if (geo) {
+      p.src = num(srcAt().l, 0);
+      geoRooms().forEach(function (r) { var o = geo.d[r.id]; if (o) r.dist = o.d; });
+    }
+    var h = num(p.h, 2.9), src = num(p.src, 0);
     var rooms = roomsSorted();
     function lineLen(x, perFloor) { return Math.round((x.d + (perFloor ? 0 : vert(x.r)) + 1) * 10) / 10; }
-    rooms.forEach(function (x) { x.r.dist = x.d; x.r.line = lineLen(x, heatStyle === 'floor'); x.r.fdist = x.d; });
-    // ---- heating
-    if (heatStyle === 'manifold' || heatStyle === 'floor') { S.heat.input = 'manifold'; S.heat.mfMain = 2; S.heat.mfPer = heatStyle === 'floor'; S.heat.mfFeed = {}; }
+    function gw(x) { return geo && geo.d[x.r.id] && geo.d[x.r.id].w != null ? geo.d[x.r.id] : null; }
+    function wd(x) { var o = gw(x); return o ? o.w : x.d; }
+    function lineLenW(x, perFloor) { var o = gw(x); return o ? Math.round((o.w + (perFloor ? 0 : o.vw) + 1) * 10) / 10 : lineLen(x, perFloor); }
+    rooms.forEach(function (x) { x.r.dist = x.d; x.r.line = lineLen(x, heatStyle === 'floor'); x.r.fdist = geo && geo.d[x.r.id] ? geo.d[x.r.id].f : x.d; });
+    // ---- heating (central heating of a block of flats: radiators on the building's risers — piping stays as it is)
+    if (geo && central()) { /* nothing to lay out */ }
+    else if (heatStyle === 'manifold' || heatStyle === 'floor') { S.heat.input = 'manifold'; S.heat.mfMain = 2; S.heat.mfPer = heatStyle === 'floor'; S.heat.mfFeed = {}; }
     else {
       S.heat.input = 'sections';
       var secs = [{ id: 'hm', name: 'Від котла до 1-го трійника', parent: '0', length: num(p.mainLen, 1), elbows: 2, rads: [] }], riser = {};
@@ -1809,7 +1846,7 @@
         var wpf = waterStyle === 'floor';
         S.water.input = 'manifold'; S.water.mfMain = 2; S.water.mfPer = wpf; S.water.mfFeed = {};
         S.water.lines = [];
-        rooms.forEach(function (x) { var fx = roomFx(x.r); Object.keys(fx).forEach(function (k) { for (var n = 0; n < fx[k]; n++) S.water.lines.push({ fx: k, len: lineLen(x, wpf), name: x.r.name, lv: rLevel(x.r) }); }); });
+        rooms.forEach(function (x) { var fx = roomFx(x.r); Object.keys(fx).forEach(function (k) { for (var n = 0; n < fx[k]; n++) S.water.lines.push({ fx: k, len: lineLenW(x, wpf), name: x.r.name, lv: rLevel(x.r) }); }); });
       } else {
         S.water.input = 'sections';
         var ws = [{ id: 'wm', name: 'Від лічильника до 1-го трійника', parent: '0', length: num(p.mainLen, 1), rise: 0, elbows: 2, fx: {} }], wr = {};
@@ -1818,10 +1855,10 @@
         lv.filter(function (l) { return l < src; }).sort(function (a, b) { return b - a; }).forEach(function (l) { var id = 'wr' + l; ws.push({ id: id, name: 'Стояк → ' + levelShort(l), parent: wr[l + 1] || '0', length: h, rise: -h, elbows: 0, fx: {} }); wr[l] = id; });
         lv.forEach(function (l) {
           var prev = wr[l], pd = 0;
-          rooms.filter(function (x) { return rLevel(x.r) === l && Object.keys(roomFx(x.r)).length; }).forEach(function (x) {
+          rooms.filter(function (x) { return rLevel(x.r) === l && Object.keys(roomFx(x.r)).length; }).sort(function (a, b) { return wd(a) - wd(b); }).forEach(function (x) {
             var id = 'ws' + x.r.id;
-            ws.push({ id: id, name: 'До: ' + x.r.name, parent: prev, length: Math.max(0.5, x.d - pd), rise: 0, elbows: 2, fx: roomFx(x.r) });
-            prev = id; pd = x.d;
+            ws.push({ id: id, name: 'До: ' + x.r.name, parent: prev, length: Math.max(0.5, r1(wd(x) - pd)), rise: 0, elbows: 2, fx: roomFx(x.r) });
+            prev = id; pd = wd(x);
           });
         });
         S.water.sections = ws;
@@ -1833,6 +1870,16 @@
       S.sewer.fx = sfx;
       var wl = rooms.filter(function (x) { return Object.keys(roomFx(x.r)).length; }).map(function (x) { return rLevel(x.r); });
       S.sewer.stack = Math.round(((Math.max.apply(null, wl) - Math.min(0, Math.min.apply(null, wl)) + 1) * h + 1) * 10) / 10;
+      // branches measured from each group of fixtures to the stack; the house drain to the nearest outer wall + 1,5 m outside
+      if (geo && geo.rt.sewer.length) {
+        var nfx = 0, sum = 0;
+        geo.rt.sewer.forEach(function (x) { Object.keys(x.fx).forEach(function (k) { nfx += x.fx[k]; sum += x.fx[k] * (x.len + 0.5); }); });
+        if (nfx) S.sewer.conn = r1(sum / nfx);
+        if (p.kind !== 'flat' && geo.rt.st) {
+          var st = geo.rt.st, bb = VP.bbox(VP.onLevel(S.heat.rooms, Math.min.apply(null, lv)));
+          if (bb) S.sewer.main = r1(Math.min(st.x - bb.x0, bb.x1 - st.x, st.y - bb.y0, bb.y1 - st.y) + 1.5);
+        }
+      }
     }
     S.tools.exp.h = Math.round(((Math.max.apply(null, lv) - src) * h + 1.5) * 10) / 10;
     p.heatStyle = heatStyle; p.waterStyle = waterStyle;
@@ -2040,6 +2087,11 @@
   }
 
   function planHtml() {
+    if (wizOn()) return planWizHtml();
+    return '<section class="card" style="border-color:#BFD3EE;background:#F4F8FD"><b>Новий спосіб: план з розмірів</b><span class="small">Кімнати прямокутниками в метрах, вікна й двері дотиком — стіни, вікна, стеля й підлога йдуть у тепловтрати самі, довжини труб міряє план. Ваші кімнати стануть на план за площею.</span>' +
+      '<button type="button" class="btn sm dark" data-act="pWiz">Намалювати план</button></section>' + planListHtml();
+  }
+  function planListHtml() {
     var p = P(), lv = levels(), rooms = roomsSorted();
     var html = '<section class="card"><span class="label">Будинок</span><div class="grid3">' +
       '<label class="f">Поверхів<select data-bind="plan.floors">' + [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (num(p.floors, 1) === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
@@ -2105,7 +2157,7 @@
   }
 
   function planActs() {
-    return {
+    return Object.assign(planWizActs(), {
       pLayer: function (el) { P().layer = el.dataset.v; save(); draw(); },
       planExample: function () { planExample(); VAR_RES = null; save(); draw(); },
       pMove: function (el) {
@@ -2126,13 +2178,1019 @@
         });
       },
       pPick: function (el) { pickVariant(el.dataset.v); save(); VI.toast('Варіант застосовано до розрахунків'); draw(); }
+    });
+  }
+
+  // ======================================================================
+  // PLAN FROM SIZES: type → rooms → windows and doors → devices → check
+  // geometry, heat loss from the plan and drawings — plan.js (window.VI_PLAN)
+  // ======================================================================
+  var VP = window.VI_PLAN;
+  // U, W/m²K by the kind of building (ČSN 73 0540-2: wall 0,30 / roof 0,24 / floor 0,45 required; recommended 0,25 / 0,16 / 0,30)
+  var U_PRESET = {
+    pas: { wall: 0.15, win: 0.8, door: 0.9, roof: 0.12, floor: 0.2, inner: 0.4 },
+    new: { wall: 0.25, win: 1.1, door: 1.3, roof: 0.16, floor: 0.3, inner: 0.6 },
+    ins: { wall: 0.35, win: 1.3, door: 1.7, roof: 0.24, floor: 0.45, inner: 1.0 },
+    old: { wall: 1.2, win: 1.6, door: 2.5, roof: 0.8, floor: 1.0, inner: 1.6 },
+    vold: { wall: 1.6, win: 2.7, door: 3.0, roof: 1.0, floor: 1.2, inner: 2.0 }
+  };
+  var U_FIELDS = [['wall', 'Зовнішні стіни', 'uWallL'], ['win', 'Вікна', 'uWinL'], ['door', 'Двері', ''], ['roof', 'Стеля / дах', 'uRoofL'], ['floor', 'Підлога', 'uFloorL'], ['inner', 'Стіни до сусідів, сходів', '']];
+  var STEPS = [['type', 'Тип'], ['rooms', 'Кімнати'], ['open', 'Вікна й двері'], ['fx', 'Прилади'], ['check', 'Перевірка']];
+  var OPT = { win: 'Вікно', bdoor: 'Балконні двері', door: 'Двері' };
+  var OPS = { win: [1.2, 1.5], bdoor: [0.9, 2.2], door: [0.9, 2.0] };
+  var SEL = null, LAS = null, DRAG = null;
+  function isGeo(r) { return !!(VP && VP.hasGeo(r)); }
+  function geoRooms() { return S.heat.rooms.filter(isGeo); }
+  function wizOn() { var p = P(); return p.view !== 'list' && (p.wiz === true || geoRooms().length > 0 || !S.heat.rooms.length); }
+  function central() { var p = P(); return p.kind === 'flat' && p.heatSrc === 'central'; }
+  function uPlan() {
+    var p = P(), d = U_PRESET[S.heat.build] || U_PRESET.new, o = {};
+    Object.keys(d).forEach(function (k) { var v = num((p.U || {})[k], d[k]); o[k] = v > 0 ? v : d[k]; });
+    return o;
+  }
+  function planCtx() {
+    var p = P();
+    return { rooms: S.heat.rooms, te: tOut(), U: uPlan(), tb: tbU(), H: num(p.h, 2.9), kind: p.kind, flat: p.flat, flatFl: num(p.flat && p.flat.fl, 1), roof: p.roof, levels: levels() };
+  }
+  function curLvl() { var p = P(), lv = levels(); if (lv.indexOf(num(p.lvl, 0)) < 0) p.lvl = lv.indexOf(0) >= 0 ? 0 : lv[0]; return num(p.lvl, 0); }
+  function syncArea(r) { if (isGeo(r)) r.area = r2(VP.area(r)); }
+  function selRoom() { var r = SEL && S.heat.rooms.find(function (x) { return x.id === SEL; }); return r && isGeo(r) && rLevel(r) === curLvl() ? r : null; }
+  function cvWidth() {
+    var pg = document.querySelector('.page'), w = pg ? pg.getBoundingClientRect().width - (window.innerWidth >= 1024 ? 80 : 40) : Math.min(window.innerWidth, 560) - 40;
+    return Math.round(Math.max(300, Math.min(700, w - 14)));
+  }
+  function levelLabel(l) { var p = P(); return p.kind === 'flat' && levels().length === 1 ? 'Квартира' : levelShort(l); }
+
+  // ---- where the boiler, the water inlet and the stack are ----
+  function autoSrc() {
+    var rs = geoRooms(), t = rs.find(function (r) { return /технічн|котельн|котел|technick|kotel/i.test(r.name || ''); }) || rs.find(function (r) { return rLevel(r) === 0; }) || rs[0];
+    if (!t) return { x: 0, y: 0, l: 0, auto: true };
+    var c = VP.center(t);
+    return { x: r2(c.x), y: r2(c.y), l: rLevel(t), auto: true };
+  }
+  function autoStack() {
+    var rs = geoRooms(), t = rs.find(function (r) { return num((r.fx || {}).wc, 0) > 0; }) || rs.find(function (r) { return Object.keys(roomFx(r)).length; });
+    if (!t) return null;
+    var g = VP.biggest(t);
+    return { x: r2(g.x + 0.25), y: r2(g.y + 0.25), auto: true, room: t };
+  }
+  function okPt(q) { return q && isFinite(num(q.x, NaN)) && isFinite(num(q.y, NaN)); }
+  function srcAt() { var p = P(); return okPt(p.srcAt) ? p.srcAt : autoSrc(); }
+  function wAt() { var p = P(); return okPt(p.wAt) ? p.wAt : srcAt(); }
+  function stackAt() { var p = P(); return okPt(p.sAt) ? p.sAt : autoStack(); }
+
+  // pipes measured on the plan: horizontal along the walls (L-shaped) + vertical between storeys + 1 m of connections
+  function planRoutes() {
+    var p = P(), H = num(p.h, 2.9), all = S.heat.rooms, src = srcAt(), wa = wAt(), st = stackAt();
+    var out = { heat: [], water: [], sewer: [], src: src, wa: wa, st: st, H: H };
+    geoRooms().forEach(function (r) {
+      var L = rLevel(r), sp = split(r);
+      if (sp.rad > 0) {
+        VP.radPoints(r, all, num(r.rads, 1)).forEach(function (q, i) {
+          var cen = central(), hor = cen ? 1.5 : VP.mdist(src, q), vt = cen ? 0 : Math.abs(L - num(src.l, 0)) * H;
+          out.heat.push({ r: r, i: i, q: q, L: L, hor: r1(hor), vert: r1(vt), len: r1(hor + vt + 1), path: cen ? null : VP.lpath({ x: src.x, y: src.y }, q) });
+        });
+      }
+      var fx = roomFx(r);
+      if (Object.keys(fx).length) {
+        var w = VP.wetPoint(r, st), hw = VP.mdist(wa, w), vw = Math.abs(L - num(wa.l, 0)) * H;
+        out.water.push({ r: r, q: w, L: L, fx: fx, hor: r1(hw), vert: r1(vw), len: r1(hw + vw + 1), path: VP.lpath({ x: wa.x, y: wa.y }, w, true) });
+        if (st) {
+          var sl = VP.mdist(w, st), wc = num(fx.wc, 0) > 0;
+          out.sewer.push({ r: r, q: w, L: L, fx: fx, len: r1(sl), dn: wc ? 110 : fx.vana || fx.drez || fx.pracka || fx.sprcha || fx.mycka ? 50 : 40, wc: wc, path: VP.lpath(w, { x: st.x, y: st.y }) });
+        }
+      }
+    });
+    return out;
+  }
+  // distances for applyPlan: the plan measures them instead of the order of rooms
+  function geoDistances() {
+    var RT = planRoutes(), d = {};
+    RT.heat.forEach(function (x) { var o = d[x.r.id] = d[x.r.id] || { h: [], w: null }; o.h.push(x.hor); });
+    RT.water.forEach(function (x) { var o = d[x.r.id] = d[x.r.id] || { h: [], w: null }; o.w = x.hor; o.vw = x.vert; });
+    geoRooms().forEach(function (r) {
+      var o = d[r.id] = d[r.id] || { h: [], w: null }, src = RT.src;
+      var near = VP.closestIn(r, src, 0.3) || src;
+      o.d = o.h.length ? r1(o.h.reduce(function (s, v) { return s + v; }, 0) / o.h.length) : r1(VP.mdist(src, near));
+      o.f = r1(VP.mdist(src, near));
+    });
+    return { rt: RT, d: d };
+  }
+
+  // ---- checks: geometry (plan.js) + pipes and heat ----
+  function planChecks(RT) {
+    var p = P(), ctx = planCtx(), all = S.heat.rooms, out = [];
+    function nm(id) { var r = all.find(function (x) { return x.id === id; }); return r ? '«' + r.name + '»' : '?'; }
+    VP.checks(all, ctx).forEach(function (c) {
+      var a = nm(c.ids[0]), b = c.ids[1] ? nm(c.ids[1]) : '';
+      if (c.code === 'overlap') out.push(['bad', a + ' і ' + b + ' налазять одна на одну (' + d2(c.v) + ' м²) — посуньте одну з них.', c.ids[0]]);
+      if (c.code === 'island') out.push(['bad', a + ' не торкається жодної кімнати — притисніть до сусідньої, інакше всі її стіни рахуються зовнішніми.', c.ids[0]]);
+      if (c.code === 'gap') out.push(['warn', 'Між ' + a + ' і ' + b + ' щілина ' + d2(c.v) + ' м: забули коридор? Якщо там лише стіна — притисніть кімнати.', c.ids[0]]);
+      if (c.code === 'nowin') out.push(['warn', 'У ' + a + ' немає вікна — додайте на кроці «Вікна й двері» (житлова кімната без вікна — рідкість).', c.ids[0]]);
+      if (c.code === 'small') out.push(['warn', a + ' менша за 1 м² — перевірте розміри.', c.ids[0]]);
+    });
+    var lv = levels();
+    lv.forEach(function (l) { if (!VP.onLevel(all, l).length && geoRooms().length) out.push(['warn', levelName(l) + ' без кімнат: стеля й підлога сусіднього поверху рахуються як до опалюваного. Намалюйте його або зменшіть кількість поверхів.']); });
+    geoRooms().forEach(function (r) {
+      if (p.kind === 'flat' && !r.nh) {
+        var outs = VP.pieces(r, all).filter(function (q) { return q.kind === 'free' && ((r.ext && r.ext[q.key]) || 'out') === 'out' && q.len > 1.5; });
+        if (outs.length && !VP.opsOf(r).length) out.push(['warn', '«' + r.name + '»: зовнішня стіна без вікон. Якщо там сусіди чи під’їзд — позначте це (крок «Вікна й двері» → «Тип стіни»).', r.id]);
+      }
+      if (r.nh && Object.keys(roomFx(r)).length) out.push(['warn', '«' + r.name + '» без опалення, а там вода — утепліть труби й прилади, щоб узимку не замерзли.', r.id]);
+    });
+    if (!central() && !okPt(p.srcAt) && geoRooms().length) out.push(['info', 'Котел / колектор поставлено автоматично (' + roomAt(srcAt()) + '). Уточніть на кроці «Прилади» — від нього міряються труби.']);
+    if (RT.water.length && !okPt(p.sAt) && RT.st) out.push(['info', 'Стояк каналізації поставлено автоматично (' + roomAt(RT.st) + '). Уточніть на кроці «Прилади».']);
+    RT.sewer.forEach(function (x) {
+      if (x.len > 4) out.push(['warn', '«' + x.r.name + '»: до стояка ' + d1(x.len) + ' м. Без провітрювання гілка — до 4 м (ČSN EN 12056-2): поставте přivzdušňovací ventil або ближче стояк.', x.r.id]);
+      var cm = Math.round(x.len * (x.wc ? 2 : 3) + (x.dn >= 100 ? 11 : 5) + 2);
+      if (cm > 14) out.push(['info', '«' + x.r.name + '»: спад ' + (x.wc ? 2 : 3) + ' % на ' + d1(x.len) + ' м — у підлозі треба ≈ ' + cm + ' см під трубу.', x.r.id]);
+    });
+    var hr = calcHeat(), worst = null;
+    hr.rooms.forEach(function (x) { var a = num(x.r.area, 0); if (a >= 3 && (!worst || x.q / a > worst.q / num(worst.r.area, 1))) worst = x; });
+    if (worst && worst.q / num(worst.r.area, 1) > 100) out.push(['info', 'Найбільші втрати на м² — «' + worst.r.name + '» (' + Math.round(worst.q / num(worst.r.area, 1)) + ' Вт/м²). Перевірте U стін і вікон, або це просто кутова кімната.', worst.r.id]);
+    return out;
+  }
+  function roomAt(q) {
+    if (!q) return '—';
+    var r = geoRooms().find(function (x) { return (q.l == null || rLevel(x) === num(q.l, 0)) && VP.inRoom(x, q); });
+    return r ? r.name : 'поза кімнатами';
+  }
+
+  // ---- drawing on screen ----
+  function lossMap(level) {
+    var fill = {}, sub = {};
+    calcHeat().rooms.forEach(function (x) {
+      if (!isGeo(x.r) || rLevel(x.r) !== level) return;
+      var a = VP.area(x.r), wm = a > 0 ? x.q / a : 0, c = VP.mapColor(wm);
+      fill[x.r.id] = [c[1], c[2]]; sub[x.r.id] = [czInt(x.q) + ' Вт', Math.round(wm) + ' Вт/м²'];
+    });
+    return { fill: fill, sub: sub };
+  }
+  // pipes and devices of one storey for the drawing (doc: Czech labels)
+  function overlay(level, layer, RT, cz) {
+    var lines = [], marks = [], hatch = {}, src = RT.src, wa = RT.wa, st = RT.st, L = function (u, c) { return cz ? c : u; };
+    var hr = layer === 'heat' || layer === 'all' ? calcHeat() : null;
+    if (hr) {
+      hr.rooms.forEach(function (x) { if (isGeo(x.r) && rLevel(x.r) === level && x.fl > 0) hatch[x.r.id] = true; });
+      RT.heat.filter(function (x) { return x.L === level; }).forEach(function (x, k) {
+        if (x.path) {
+          var off = (k % 5) * 0.07;
+          var pa = x.path.map(function (q) { return { x: q.x + off, y: q.y + off }; }), pb = x.path.map(function (q) { return { x: q.x + off + 0.12, y: q.y + off + 0.12 }; });
+          lines.push({ pts: pa, c: '#C2410C', w: 2 }, { pts: pb, c: '#1D5FA8', w: 1.8, dash: '5 3' });
+        }
+        var hz = hr.rooms.find(function (y) { return y.r.id === x.r.id; });
+        var lab = hz && hz.ht && x.i === 0 ? (hz.n > 1 ? hz.n + '× ' : '') + (cz ? czHeater(hz.ht) : hz.ht.short) : '';
+        marks.push({ x: x.q.x, y: x.q.y, kind: 'rad', o: x.q.o, len: Math.min(1.6, Math.max(0.6, x.q.len * 0.8)), text: lab, dx: x.q.o === 'v' ? (x.q.n > 0 ? -10 : 10) : 0, dy: x.q.o === 'h' ? (x.q.n > 0 ? -10 : 16) : 4, a: x.q.o === 'v' ? (x.q.n > 0 ? 'end' : 'start') : 'middle', fs: 9.5, c: '#9A3412' });
+        if (central()) marks.push({ x: x.q.x, y: x.q.y, kind: 'riser' });
+      });
+      if (!central() && num(src.l, 0) === level) marks.push({ x: src.x, y: src.y, kind: 'boiler', label: 'K', text: L('котел', 'zdroj tepla'), dy: -14, a: 'middle', c: '#9A3412' });
+      else if (!central() && RT.heat.some(function (x) { return x.L === level; })) marks.push({ x: src.x, y: src.y, kind: 'boiler', label: '↕', text: L('стояк від котла', 'stoupačka'), dy: -14, a: 'middle', c: '#9A3412' });
+    }
+    if (layer === 'water' || layer === 'all') {
+      RT.water.filter(function (x) { return x.L === level; }).forEach(function (x, k) {
+        var off = (k % 5) * 0.07, hot = Object.keys(x.fx).some(function (f) { return FXK[f] && FXK[f].hot; });
+        lines.push({ pts: x.path.map(function (q) { return { x: q.x + off, y: q.y - off }; }), c: '#1D5FA8', w: 2 });
+        if (hot) lines.push({ pts: x.path.map(function (q) { return { x: q.x + off + 0.12, y: q.y - off - 0.12 }; }), c: '#C2410C', w: 1.8, dash: '5 3' });
+        marks.push({ x: x.q.x, y: x.q.y, kind: 'fx', text: Object.keys(x.fx).map(function (f) { return (cz ? FXI_CZ : FXI)[f] + (x.fx[f] > 1 ? '×' + x.fx[f] : ''); }).join(' '), fs: 9.5 });
+      });
+      // the meter usually stands right by the stack: drawn a little aside, so both symbols stay visible
+      var wx = wa.x;
+      if (st && (layer === 'all' || layer === 'water') && Math.hypot(wa.x - st.x, wa.y - st.y) < 0.35) wx = r2(st.x - 0.4);
+      if (num(wa.l, 0) === level && RT.water.length) marks.push({ x: wx, y: wa.y, kind: 'meter', label: 'V', text: L('ввід, водомір', 'vodoměr'), dy: 20, a: 'middle', c: '#1D5FA8' });
+    }
+    if ((layer === 'sewer' || layer === 'all') && st) {
+      RT.sewer.filter(function (x) { return x.L === level; }).forEach(function (x) {
+        lines.push({ pts: x.path, c: '#7A5B3A', w: x.wc ? 3.2 : 2.4 });
+        if (layer === 'sewer') marks.push({ x: x.q.x, y: x.q.y, kind: 'fx', text: (x.dn >= 100 ? 'HT 110' : 'HT ' + x.dn) + ' · ' + (x.wc ? 2 : 3) + ' %', fs: 9.5, c: '#7A5B3A' });
+      });
+      if (RT.sewer.length) marks.push({ x: st.x, y: st.y, kind: 'stack', text: L('стояк', 'stoupačka') + ' DN 110', dy: -12, a: 'middle', c: '#7A5B3A' });
+    }
+    return { lines: lines, marks: marks, hatch: hatch };
+  }
+  function czHeater(ht) { var t = ht.short || ''; SHORT_CZ.forEach(function (x) { t = t.replace(x[0], x[1]); }); return t; }
+  function planCanvas(mode, extra) {
+    var l = curLvl(), o = Object.assign({ level: l, width: cvWidth(), mode: mode, sel: SEL, ctx: planCtx() }, extra || {});
+    var p = P();
+    var uh = underHref(l);
+    if (uh) o.under = Object.assign({ href: uh }, p.under[l]);
+    return '<div class="card plan-cv" id="planCv" data-mode="' + mode + '"' + (mode ? ' data-edit="1"' : '') + '>' + VP.drawPlan(S.heat.rooms, o) + '</div>';
+  }
+  function levelSeg() {
+    var lv = levels();
+    if (lv.length < 2) return '';
+    return VI.seg(lv.slice().sort(function (a, b) { return a - b; }).map(function (l) { return [l, levelShort(l) + ' · ' + VP.onLevel(S.heat.rooms, l).length]; }), curLvl(), 'pLvl');
+  }
+  function stepsBar(cur) {
+    var i0 = STEPS.findIndex(function (s) { return s[0] === cur; });
+    return '<ol class="psteps" aria-label="Кроки плану">' + STEPS.map(function (s, i) {
+      return '<li class="' + (i < i0 ? 'done' : i === i0 ? 'on' : '') + '"><button type="button" data-act="pStep" data-v="' + s[0] + '"' + (i === i0 ? ' aria-current="step"' : '') + '>' + (i + 1) + ' · ' + s[1] + '</button></li>';
+    }).join('') + '</ol>';
+  }
+  function nextBtn(step, text) { return '<button type="button" class="btn primary big block" data-act="pStep" data-v="' + step + '">' + esc(text) + icon('right', 20) + '</button>'; }
+
+  // ---- step 1: what it is ----
+  function stepType() {
+    var p = P(), house = p.kind !== 'flat';
+    var html = '<section class="card"><span class="label">Що рахуємо</span>' + VI.seg([['house', 'Будинок'], ['flat', 'Квартира']], p.kind, 'pKind') +
+      '<span class="hint">' + (house ? 'Будинок: зовнішні стіни, дах і підлога на землі — все з плану.' : 'Квартира: позначте, де сусіди й під’їзд — туди тепло майже не йде, а через вулицю йде.') + '</span></section>';
+    var tpls = VP.TEMPLATES.filter(function (t) { return t.kind === p.kind; });
+    html += '<section class="section"><span class="label">Почати з шаблону або з нуля</span><div class="ptpl">' + tpls.map(function (t) {
+      var rooms = t.rooms();
+      return '<button type="button" data-act="pTpl" data-v="' + t.k + '"><span class="ptpl-img">' + VP.drawPlan(rooms, { level: 0, width: 200, dims: false, names: rooms.reduce(function (o, r) { o[r.id] = ''; return o; }, {}) }).replace(/<text[^>]*>[^<]*<\/text>/g, '') + '</span><b>' + esc(t.ua) + '</b><span class="small muted">' + esc(t.sub) + '</span></button>';
+    }).join('') + '<button type="button" data-act="pNew"><span class="ptpl-img ptpl-new">' + icon('plus', 28) + '</span><b>З нуля</b><span class="small muted">кімнати за вашими розмірами</span></button></div>' +
+      '<span class="hint">Шаблон — для старту: розміри кімнат міняються одним дотиком. Свої заміри (рулетка або далекомір) — точніше.</span></section>';
+    html += '<section class="card"><span class="label">' + (house ? 'Будинок' : 'Квартира') + '</span>';
+    if (house) {
+      html += '<div class="grid3"><label class="f">Поверхів<select data-bind="plan.floors">' + [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (num(p.floors, 1) === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+        bindInput('Висота поверху, м', 'plan.h', num(p.h, 2.9)) + '<label class="f">Підвал<select data-bind="plan.basement"><option value=""' + (!p.basement ? ' selected' : '') + '>ні</option><option value="1"' + (p.basement ? ' selected' : '') + '>є</option></select></label></div>' +
+        '<label class="f">Над останнім поверхом<select data-bind="plan.roof"><option value="attic"' + (p.roof === 'attic' ? ' selected' : '') + '>Горище без опалення (утеплена стеля)</option><option value="out"' + (p.roof === 'out' ? ' selected' : '') + '>Дах (мансарда, плаский дах)</option></select></label>';
+    } else {
+      html += '<div class="grid2">' + bindInput('Поверх у будинку', 'plan.flat.fl', num(p.flat.fl, 2), 'type="number" min="1" max="30"') + bindInput('Висота поверху, м', 'plan.h', num(p.h, 2.9)) + '</div>' +
+        '<div class="grid2"><label class="f">Над квартирою<select data-bind="plan.flat.above">' + [['nb', 'Сусіди'], ['attic', 'Горище без опалення'], ['roof', 'Дах']].map(function (o) { return '<option value="' + o[0] + '"' + (p.flat.above === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+        '<label class="f">Під квартирою<select data-bind="plan.flat.below">' + [['nb', 'Сусіди'], ['cellar', 'Підвал без опалення'], ['garage', 'Гараж, неопалюване'], ['out', 'Вулиця, проїзд']].map(function (o) { return '<option value="' + o[0] + '"' + (p.flat.below === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>' +
+        '<label class="f">Опалення<select data-bind="plan.heatSrc"><option value="own"' + (p.heatSrc !== 'central' ? ' selected' : '') + '>Свій котел (газ, електро, ТН)</option><option value="central"' + (p.heatSrc === 'central' ? ' selected' : '') + '>Центральне — стояки будинку</option></select></label>';
+    }
+    html += '</section>';
+    // insulation
+    var U = uPlan();
+    html += '<section class="card"><span class="label">Стіни, вікна, клімат</span>' + cityField() +
+      '<label class="f">Тип будинку — типові U<select data-bind="heat.build">' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === S.heat.build ? ' selected' : '') + '>' + esc(b.ua) + '</option>'; }).join('') + '</select></label>' +
+      U_LISTS + '<div class="grid3">' + U_FIELDS.map(function (f) { return '<label class="f">' + f[1] + '<input data-bind="plan.U.' + f[0] + '" value="' + esc(String(U[f[0]]).replace('.', ',')) + '" inputmode="decimal"' + (f[2] ? ' list="' + f[2] + '"' : '') + '></label>'; }).join('') + '</div>' +
+      '<label class="f">Теплові мости ΔU<sub>tb</sub><select data-bind="heat.tb">' + TB.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === tbU() ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' +
+      '<span class="hint">U, Вт/(м²·K). Норма ČSN 73 0540-2: стіна 0,30, дах 0,24, підлога на землі 0,45, вікна 1,5. Стара цегла 45 см ≈ 1,4, панель без утеплення ≈ 0,8–1,0. Тип будинку підставляє типові U — потім кожне можна змінити; окрема кімната може мати свої.</span></section>';
+    html += nextBtn('rooms', 'Далі: кімнати');
+    html += '<button type="button" class="btn block" data-act="pList">Простіше: кімнати списком, без креслення</button>';
+    return html;
+  }
+
+  // ---- step 2: rooms ----
+  function stepRooms() {
+    var l = curLvl(), list = VP.onLevel(S.heat.rooms, l), r = selRoom(), loose = S.heat.rooms.filter(function (x) { return !isGeo(x); });
+    var html = levelSeg() + planCanvas('rooms');
+    html += '<div class="grid2"><button type="button" class="btn primary" data-act="pAdd">' + icon('plus', 18) + 'Кімната</button>' +
+      '<button type="button" class="btn" data-act="pPhoto">' + icon('cam', 18) + (P().under && P().under[l] ? 'Фото плану' : 'План з фото') + '</button></div>';
+    if (r) html += selPanel(r);
+    else html += '<p class="hint" style="margin:0">' + (list.length ? 'Торкніться кімнати, щоб змінити. Тягніть пальцем — кімната прилипає до сусідніх; помаранчевий кут — розмір. Або проведіть по порожньому місцю — нова кімната.' : 'Додайте першу кімнату: ширина × довжина з рулетки чи далекоміра. Наступні стануть поруч автоматично.') + '</p>';
+    if (list.length) {
+      var tot = list.reduce(function (s, x) { return s + (x.nh ? 0 : VP.area(x)); }, 0);
+      html += '<section class="section"><div class="row-between"><span class="label">' + esc(levelLabel(l)) + '</span><span class="small muted">опалювана площа ' + d1(tot) + ' м²</span></div><div class="list">' +
+        list.map(function (x) {
+          return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:' + (x.id === SEL ? '#FFF4EC' : '#fff') + ';text-align:left" data-act="pSel" data-id="' + x.id + '"><span class="grow"><span class="t">' + esc(x.name) + '</span><span class="s">' +
+            VP.rects(x).map(function (g) { return d2(g.w) + ' × ' + d2(g.l); }).join(' + ') + ' м · ' + d1(VP.area(x)) + ' м²' + (x.nh ? ' · неопалюване' : ' · ' + num(x.t, 20) + ' °C') + '</span></span>' + icon('right', 18) + '</button>';
+        }).join('') + '</div></section>';
+    }
+    if (levels().length > 1 && !list.length) {
+      var from = levels().filter(function (x) { return x !== l && VP.onLevel(S.heat.rooms, x).length; })[0];
+      if (from != null) html += '<button type="button" class="btn block" data-act="pCopyLvl" data-v="' + from + '">Скопіювати кімнати з «' + esc(levelShort(from)) + '» (потім змінити)</button>';
+    }
+    if (loose.length) html += '<section class="card warn"><b>' + loose.length + ' ' + plUa(loose.length, 'кімната', 'кімнати', 'кімнат') + ' без розмірів на плані</b><span class="small">' + esc(loose.map(function (x) { return x.name; }).join(', ')) + '</span>' +
+      '<button type="button" class="btn sm dark" data-act="pLayout">Розставити на плані за площею</button></section>';
+    return html + (list.length ? nextBtn('open', 'Далі: вікна й двері') : '');
+  }
+  function selPanel(r) {
+    var gs = VP.rects(r);
+    return '<section class="card" style="gap:10px;border-color:#F4B48A"><div class="row-between"><b style="font-size:17px">' + esc(r.name) + '</b><span class="small muted">' + d2(VP.area(r)) + ' м²' + (r.nh ? ' · без опалення' : ' · ' + num(r.t, 20) + ' °C') + '</span></div>' +
+      '<span class="small">' + gs.map(function (g) { return d2(g.w) + ' × ' + d2(g.l) + ' м'; }).join(' + ') + (gs.length > 1 ? ' (Г-подібна)' : '') + '</span>' +
+      '<div class="grid2"><button type="button" class="btn" data-act="pGeo" data-id="' + r.id + '">' + icon('edit', 18) + 'Розміри</button><button type="button" class="btn" data-act="roomEdit" data-id="' + r.id + '">Опалення, прилади</button></div>' +
+      '<div class="pnudge" role="group" aria-label="Посунути на 5 см">' + [['-1,0', '←', 'Ліворуч'], ['0,-1', '↑', 'Вгору'], ['0,1', '↓', 'Вниз'], ['1,0', '→', 'Праворуч']].map(function (a) {
+        return '<button type="button" class="btn sm" data-act="pNudge" data-v="' + a[0] + '" aria-label="' + a[2] + ' на 5 см">' + a[1] + '</button>';
+      }).join('') + '</div>' +
+      '<div class="grid2"><button type="button" class="btn sm" data-act="pAdd" data-near="' + r.id + '">' + icon('plus', 16) + 'Кімната поруч</button><button type="button" class="btn sm" data-act="pDup" data-id="' + r.id + '">Копія</button></div></section>';
+  }
+
+  // ---- step 3: windows, doors, walls ----
+  function stepOpen() {
+    var p = P(), tool = ['win', 'bdoor', 'door', 'wall'].indexOf(p.tool) >= 0 ? p.tool : 'win', l = curLvl();
+    var html = levelSeg() + VI.seg([['win', 'Вікно'], ['bdoor', 'Балк. двері'], ['door', 'Двері'], ['wall', 'Тип стіни']], tool, 'pTool') + planCanvas('open');
+    html += '<p class="hint" style="margin:0">' + (tool === 'wall' ? 'Торкніться стіни й виберіть, що за нею: вулиця, сусіди, під’їзд, гараж, земля. Від цього залежать втрати.' : 'Торкніться стіни там, де ' + (tool === 'door' ? 'двері' : tool === 'bdoor' ? 'балконні двері' : 'вікно') + ' — додасться за типовим розміром. Торкніться ще раз — змінити розмір чи видалити.') + '</p>';
+    html += '<div class="plegend">' + [['out', 'вулиця'], ['nb', 'сусіди'], ['unh', 'неопалюване'], ['win', 'вікно']].map(function (x) { return '<span><svg width="26" height="10" aria-hidden="true">' + VP.legendIcon(x[0], 1, 5) + '</svg>' + x[1] + '</span>'; }).join('') + '</div>';
+    var rows = VP.onLevel(S.heat.rooms, l).filter(function (r) { return !r.nh; }).map(function (r) {
+      var ops = VP.opsOf(r), wa = 0, outL = 0;
+      ops.forEach(function (o) { if ((o.t || 'win') !== 'door') wa += num(o.w, 0) * num(o.h, 0); });
+      VP.pieces(r, S.heat.rooms).forEach(function (q) { if (q.kind === 'free' && ((r.ext && r.ext[q.key]) || 'out') === 'out') outL += q.len; });
+      return '<div class="li"><span class="grow"><span class="t">' + esc(r.name) + '</span><span class="s">зовнішні стіни ' + d1(outL) + ' м · ' + (ops.length ? ops.length + ' ' + plUa(ops.length, 'отвір', 'отвори', 'отворів') + ', вікна ' + d1(wa) + ' м²' : 'без вікон') + '</span></span></div>';
+    }).join('');
+    if (rows) html += '<section class="section"><span class="label">' + esc(levelLabel(l)) + '</span><div class="list">' + rows + '</div></section>';
+    html += '<button type="button" class="btn block" data-act="pAutoWin">Додати типове вікно там, де його немає</button>';
+    return html + nextBtn('fx', 'Далі: прилади й котел');
+  }
+
+  // ---- step 4: boiler, water inlet, stack, fixtures ----
+  function stepFx() {
+    var p = P(), tool = ['src', 'wat', 'stack', 'wet'].indexOf(p.tool) >= 0 ? p.tool : 'wet', layer = p.layer || 'heat', RT = planRoutes(), l = curLvl();
+    var tools = [['wet', 'Прилади'], ['src', central() ? 'Колектор' : 'Котел'], ['wat', 'Ввід води'], ['stack', 'Стояк']];
+    var ov = overlay(l, layer, RT);
+    var html = levelSeg() + VI.seg(tools, tool, 'pTool') + planCanvas('fx', ov) +
+      '<p class="hint" style="margin:0">' + ({ wet: 'Торкніться місця в кімнаті, де стоять умивальник, ванна, мийка, — і вкажіть прилади.', src: 'Торкніться місця котла' + (central() ? ' / колектора' : '') + ': від нього міряються труби опалення.', wat: 'Торкніться місця вводу води (водомір).', stack: 'Торкніться місця стояка каналізації: до нього йдуть стоки.' })[tool] + '</p>' +
+      VI.seg([['heat', 'Опалення'], ['water', 'Вода'], ['sewer', 'Каналізація']], layer, 'pLayer');
+    html += '<div class="plegend">' + (layer === 'heat' ? [['supply', 'подача'], ['return', 'зворот'], ['rad', 'радіатор'], ['fh', 'тепла підлога']] : layer === 'water' ? [['cold', 'холодна'], ['hot', 'гаряча'], ['meter', 'водомір'], ['fx', 'прилади']] : [['sewer', 'стоки'], ['stack', 'стояк']]).map(function (x) { return '<span><svg width="26" height="12" aria-hidden="true">' + VP.legendIcon(x[0], 1, 6) + '</svg>' + x[1] + '</span>'; }).join('') + '</div>';
+    // lengths measured on the plan
+    var rows = '';
+    if (layer === 'heat') rows = RT.heat.map(function (x) { return '<div class="li"><span class="grow"><span class="t">' + esc(x.r.name) + (num(x.r.rads, 1) > 1 ? ' · рад. ' + (x.i + 1) : '') + '</span><span class="s">' + esc(levelShort(x.L)) + (central() ? ' · від стояка' : ' · по плану ' + d1(x.hor) + ' м' + (x.vert ? ' + стояк ' + d1(x.vert) + ' м' : '') + ' + 1 м підключення') + '</span></span><b>' + d1(x.len) + ' м</b></div>'; }).join('');
+    else if (layer === 'water') rows = RT.water.map(function (x) { return '<div class="li"><span class="grow"><span class="t">' + esc(x.r.name) + '</span><span class="s">' + esc(Object.keys(x.fx).map(function (f) { return FXK[f].ua + (x.fx[f] > 1 ? ' ×' + x.fx[f] : ''); }).join(', ')) + '</span></span><b>' + d1(x.len) + ' м</b></div>'; }).join('');
+    else rows = RT.sewer.map(function (x) { return '<div class="li"><span class="grow"><span class="t">' + esc(x.r.name) + '</span><span class="s">HT ' + (x.dn >= 100 ? 110 : x.dn) + ' · спад ' + (x.wc ? 2 : 3) + ' %</span></span><b' + (x.len > 4 ? ' style="color:#B42318"' : '') + '>' + d1(x.len) + ' м</b></div>'; }).join('');
+    html += '<section class="section"><span class="label">Довжини з плану</span>' + (rows ? '<div class="list">' + rows + '</div>' : '<div class="empty">' + (layer === 'heat' ? 'Ще немає кімнат з радіаторами.' : 'Ще немає приладів — виберіть «Прилади» й торкніться кімнати.') + '</div>') + '</section>';
+    html += '<section class="card"><span class="label">Як розвести</span><div class="grid2">' +
+      (central() ? '<span class="small">Опалення: центральне, радіатори на стояках будинку.</span>' : '<label class="f">Опалення<select data-bind="plan.heatStyle"><option value="manifold"' + (p.heatStyle === 'manifold' ? ' selected' : '') + '>Колектор</option><option value="floor"' + (p.heatStyle === 'floor' ? ' selected' : '') + '>Колектор на кожному поверсі</option><option value="tee"' + (p.heatStyle === 'tee' ? ' selected' : '') + '>Трійники (магістраль)</option></select></label>') +
+      '<label class="f">Вода<select data-bind="plan.waterStyle"><option value="manifold"' + (p.waterStyle === 'manifold' ? ' selected' : '') + '>Колектор</option><option value="floor"' + (p.waterStyle === 'floor' ? ' selected' : '') + '>Колектор на кожному поверсі</option><option value="tee"' + (p.waterStyle === 'tee' ? ' selected' : '') + '>Трійники (магістраль)</option></select></label></div>' +
+      '<span class="hint">Траса — уздовж стін (кут 90°). Реальна буває довша: обходи, підйоми до приладів; запас 10 % додається до матеріалу.</span></section>';
+    return html + nextBtn('check', 'Далі: перевірка й результат');
+  }
+
+  // ---- step 5: checks, heat map, results ----
+  function stepCheck() {
+    var p = P(), RT = planRoutes(), l = curLvl(), hr = calcHeat(), checks = planChecks(RT);
+    var html = '';
+    var bad = checks.filter(function (c) { return c[0] === 'bad'; }).length;
+    html += '<section class="card ' + (bad ? 'warn' : checks.length ? '' : 'ok') + '"><div class="row-between"><b>' + (bad ? 'Є помилки в плані' : checks.length ? 'План готовий, є зауваження' : 'План без помилок') + '</b><span class="small muted">' + checks.length + ' ' + plUa(checks.length, 'пункт', 'пункти', 'пунктів') + '</span></div>' +
+      (checks.length ? '<div class="list pchecks">' + checks.map(function (c) {
+        return '<' + (c[2] ? 'button type="button" data-act="pGoRoom" data-id="' + c[2] + '"' : 'div') + ' class="li pc-' + c[0] + '"><span class="pc-dot" aria-hidden="true"></span><span class="grow small">' + esc(c[1]) + '</span></' + (c[2] ? 'button' : 'div') + '>';
+      }).join('') + '</div>' : '<span class="small">Кімнати зімкнуті, вікна є, труби в межах норм.</span>') + '</section>';
+    // heat loss summary
+    var lv = levels(), per = {};
+    hr.rooms.forEach(function (x) { var k = rLevel(x.r); per[k] = (per[k] || 0) + x.q; });
+    var area = hr.rooms.reduce(function (s, x) { return s + num(x.r.area, 0); }, 0);
+    html += '<section class="dark-card"><div class="row-between"><span class="muted">Тепловтрати ' + (p.kind === 'flat' ? 'квартири' : 'будинку') + '</span><b class="big-num" style="font-size:24px">' + d1(hr.total / 1000) + ' кВт</b></div>' +
+      (lv.length > 1 ? lv.map(function (x) { return per[x] ? '<div class="row-between"><span class="muted">' + esc(levelShort(x)) + '</span><b>' + d1(per[x] / 1000) + ' кВт</b></div>' : ''; }).join('') : '') +
+      '<div class="row-between"><span class="muted">На м² опалюваної площі (' + d1(area) + ' м²)</span><b>' + (area ? Math.round(hr.total / area) : 0) + ' Вт/м²</b></div>' +
+      (central() ? '' : '<div class="row-between"><span class="muted">Котел (запас 10 %)</span><b>' + d1(hr.boilerKw || hr.total * 1.1 / 1000) + ' кВт</b></div>') +
+      '<span class="small muted">' + esc(cityOf()[0]) + ', ' + czT(tOut()) + ' °C · ČSN EN 12831 спрощено: стіни, вікна, стеля, підлога з плану + мости + провітрювання.</span></section>';
+    // heat map
+    var mp = lossMap(l);
+    html += '<section class="section"><span class="label">Карта тепловтрат' + (lv.length > 1 ? ' · ' + esc(levelShort(l)) : '') + '</span>' + levelSeg() +
+      '<div class="card plan-cv">' + VP.drawPlan(S.heat.rooms, { level: l, width: cvWidth(), fill: mp.fill, sub: mp.sub, ctx: planCtx(), aria: 'Карта тепловтрат: кімнати зафарбовані за ватами на квадратний метр' }) + '</div>' +
+      '<div class="pscale" aria-label="Шкала: ват на квадратний метр">' + VP.MAP.map(function (m, i) { return '<span><i style="background:' + m[1] + '"></i>' + (i === 0 ? '< 50' : i === VP.MAP.length - 1 ? '> 95 Вт/м²' : VP.MAP[i - 1][0] + '–' + m[0]) + '</span>'; }).join('') + '</div>';
+    var worst = null;
+    hr.rooms.forEach(function (x) { var a = num(x.r.area, 0); if (a >= 2 && (!worst || x.q / a > worst.q / num(worst.r.area, 1))) worst = x; });
+    if (worst) {
+      var pp = roomLossParts(worst.r), big = [['wall', 'стіни'], ['win', 'вікна й двері'], ['roof', 'стеля'], ['floor', 'підлога'], ['air', 'провітрювання'], ['bridges', 'теплові мости']].sort(function (a, b) { return pp[b[0]] - pp[a[0]]; });
+      html += '<section class="card" style="gap:6px"><div class="row-between"><b>Найслабше місце — «' + esc(worst.r.name) + '»</b><span class="pbadge">' + Math.round(worst.q / num(worst.r.area, 1)) + ' Вт/м²</span></div>' +
+        '<span class="small">Найбільше тепла йде через ' + big[0][1] + ' (' + Math.round(pp[big[0][0]]) + ' Вт) і ' + big[1][1] + ' (' + Math.round(pp[big[1][0]]) + ' Вт).' + (worst.ht && !worst.ht.ok ? ' Нагрівач на межі — розгляньте більший або теплу підлогу.' : '') + '</span></section>';
+    }
+    var wi = whatIf();
+    if (wi) html += '<section class="card pwhat"><b>А якщо утеплити стіни +10 см?</b><span class="small">U стін ' + d2(wi.u0) + ' → ' + d2(wi.u1) + ': ' + (p.kind === 'flat' ? 'квартира' : 'дім') + ' ' + d1(wi.q0 / 1000) + ' → ' + d1(wi.q1 / 1000) + ' кВт (−' + Math.round((1 - wi.q1 / wi.q0) * 100) + ' %)' +
+      (wi.kc > 0 ? ', опалення ≈ −' + VI.kc(Math.round(wi.kc / 100) * 100) + ' на рік (' + esc(wi.sys) + ')' : '') + '. Пінополістирол λ 0,039.</span>' + (wi.kc > 0 ? '<button type="button" class="btn sm" data-act="mode" data-v="cost">Вартість опалення за рік</button>' : '') + '</section>';
+    html += '</section>';
+    // drawings
+    var lay = ['heat', 'water', 'sewer', 'axo'].indexOf(p.draw) >= 0 ? p.draw : 'heat';
+    html += '<section class="section"><span class="label">Креслення</span>' + VI.seg([['heat', 'Опалення'], ['water', 'Вода'], ['sewer', 'Каналізація'], ['axo', '3D схема']], lay, 'pDraw');
+    if (lay === 'axo') html += '<div class="card plan-cv">' + isoSvg(RT, false, cvWidth(), '', 60) + '</div><p class="hint" style="margin:0">Аксонометрія: стояк, гілки зі спадом до стояка, холодна й гаряча вода до приладів. Будується з плану — у документі для клієнта вона теж є.</p>';
+    else html += '<div class="card plan-cv">' + VP.drawPlan(S.heat.rooms, Object.assign({ level: l, width: cvWidth(), ctx: planCtx() }, overlay(l, lay, RT))) + '</div>';
+    html += '</section>';
+    // apply + variants + estimate
+    html += '<section class="card"><span class="label">Перенести в розрахунки</span>' +
+      '<button type="button" class="btn primary big block" data-act="pApply">' + icon('check', 20) + 'Застосувати план до всіх розрахунків</button>' +
+      '<span class="hint">Заповнить «Опалення» (кімнати, радіатори, довжини ліній), «Воду» (прилади й довжини), «Каналізацію» (прилади, гілки, стояк), «Теплу підлогу» й бак. Довжини — з плану.</span>' +
+      '<button type="button" class="btn dark block" data-act="pEst">' + icon('calc', 20) + 'Матеріал і роботи в кошторис</button></section>';
+    html += pipeList(p.layer === 'water' ? 'water' : 'heat');
+    html += variantsHtml();
+    return html;
+  }
+  function whatIf() {
+    var hr = calcHeat();
+    if (!hr.total || !geoRooms().length) return null;
+    var p = P(), u0 = uPlan().wall, u1 = 1 / (1 / u0 + 0.10 / 0.039), keep = p.U.wall, q1;
+    if (u0 < 0.18) return null;
+    try { p.U.wall = u1; q1 = calcHeat().total; } finally { p.U.wall = keep; }
+    var q0 = hr.total, kc = 0, sys = '';
+    try {
+      var c = calcCost();
+      if (c.qh > 0 && c.base) { kc = c.qh * (1 - q1 / q0) / (c.base.eta || 1) * c.base.kwh; sys = c.base.ua.toLowerCase(); }
+    } catch (e) {}
+    return q0 - q1 > 50 ? { u0: u0, u1: u1, q0: q0, q1: q1, kc: kc, sys: sys } : null;
+  }
+  function variantsHtml() {
+    var p = P();
+    if (central()) return '';
+    var html = '<section class="section"><div class="row-between"><span class="label">Варіанти опалення</span><button type="button" class="btn sm" data-act="pVar">Порахувати</button></div>';
+    if (VAR_RES) {
+      html += VARIANTS.filter(function (v) { return VAR_RES[v.k]; }).map(function (v) {
+        var x = VAR_RES[v.k];
+        return '<div class="card" style="gap:8px"><b>' + esc(v.ua) + '</b>' +
+          '<div class="grid3"><span><span class="small muted">Труби</span><br><b>' + x.pipe + ' м</b></span><span><span class="small muted">Фітинги</span><br><b>' + x.fit + ' шт</b></span><span><span class="small muted">Радіатори</span><br><b>' + x.rad + '</b></span></div>' +
+          (x.fl ? '<span class="small">Тепла підлога ' + d1(x.fl / 1000) + ' кВт · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + (x.mix ? ' · потрібне змішування' : '') + '</span>' : '') +
+          (x.priced ? '<span class="small">Матеріал з цінами з прайсу ≈ <b>' + VI.kc(x.cost) + '</b> (' + x.unpriced + ' поз. без ціни)</span>' : '<span class="small muted">Ціни: заповніть «Прайс» — тоді тут буде сума.</span>') +
+          '<span class="small" style="color:var(--green)">+ ' + esc(v.pro) + '</span><span class="small" style="color:#9A3412">− ' + esc(v.con) + '</span>' +
+          '<button type="button" class="btn sm dark" data-act="pPick" data-v="' + v.k + '">Вибрати цей варіант</button></div>';
+      }).join('') + '<p class="hint">Порівняння за матеріалом, довжини — з плану. Вода — як вибрано («' + (p.waterStyle === 'tee' ? 'трійники' : p.waterStyle === 'floor' ? 'колектор на кожному поверсі' : 'колектор') + '»).</p>';
+    } else html += '<p class="hint" style="margin:0">Порахує варіанти: радіатори на трійниках, через колектор, тепла підлога всюди, підлога у ванних + радіатори.</p>';
+    return html + '</section>';
+  }
+
+  // ---- axonometry of water and sewer from the plan ----
+  function isoData(RT, cz) {
+    var p = P(), H = num(p.h, 2.9), lv = levels(), low = Math.min.apply(null, lv), lines = [], marks = [], floors = [];
+    var L = function (u, c) { return cz ? c : u; };
+    function z(l) { return (l - low) * H; }
+    var used = {};
+    RT.water.forEach(function (x) { used[x.L] = 1; });
+    RT.sewer.forEach(function (x) { used[x.L] = 1; });
+    var lvls = Object.keys(used).map(Number).sort(function (a, b) { return a - b; });
+    if (!lvls.length) return { lines: [], marks: [], floors: [] };
+    // floor plates only around the pipes (± 1,2 m): a flat with the bathroom in a corner stays readable
+    var px = [], py = [];
+    RT.water.concat(RT.sewer).forEach(function (x) { (x.path || []).concat([x.q || x.path[0]]).forEach(function (q) { if (q) { px.push(num(q.x, 0)); py.push(num(q.y, 0)); } }); });
+    if (RT.water.length) { px.push(num(RT.wa.x, 0)); py.push(num(RT.wa.y, 0)); }
+    if (RT.sewer.length && RT.st) { px.push(num(RT.st.x, 0)); py.push(num(RT.st.y, 0)); }
+    var pb = { x0: Math.min.apply(null, px) - 1.2, y0: Math.min.apply(null, py) - 1.2, x1: Math.max.apply(null, px) + 1.2, y1: Math.max.apply(null, py) + 1.2 };
+    lvls.forEach(function (l) {
+      var bb = VP.bbox(VP.onLevel(S.heat.rooms, l));
+      if (bb) bb = { x0: Math.max(bb.x0, pb.x0), y0: Math.max(bb.y0, pb.y0), x1: Math.min(bb.x1, pb.x1), y1: Math.min(bb.y1, pb.y1) };
+      if (bb && (bb.x1 - bb.x0 < 0.5 || bb.y1 - bb.y0 < 0.5)) bb = null;
+      floors.push({ z: z(l), bb: bb, label: cz ? (l === -1 ? 'Suterén' : (l + 1) + '. NP') : levelShort(l) });
+    });
+    var wa = RT.wa, st = RT.st, wl = num(wa.l, 0), top = Math.max.apply(null, lvls);
+    var wr = waterRows();
+    // water: meter → riser at the inlet → each fixture group (cold solid, hot dashed beside it)
+    if (RT.water.length) {
+      var zr0 = z(Math.min(wl, lvls[0])) + 0.4, zr1 = z(Math.max(wl, top)) + 0.4;
+      marks.push({ x: wa.x, y: wa.y, z: z(wl) + 0.4, kind: 'meter', text: L('водомір', 'vodoměr'), dx: -10, a: 'end', c: '#1D5FA8' });
+      if (zr1 > zr0) lines.push({ pts: [{ x: wa.x, y: wa.y, z: zr0 }, { x: wa.x, y: wa.y, z: zr1 }], c: '#1D5FA8', w: 2.4 });
+      RT.water.forEach(function (x) {
+        var zz = z(x.L) + 0.4, hot = Object.keys(x.fx).some(function (f) { return FXK[f] && FXK[f].hot; });
+        var pts = x.path.map(function (q) { return { x: q.x, y: q.y, z: zz }; });
+        pts.push({ x: x.q.x, y: x.q.y, z: zz + 0.5 });
+        var row = wr[x.r.id];
+        lines.push({ pts: pts, c: '#1D5FA8', w: 2, label: row ? row.c : '', li: 0 });
+        if (hot) lines.push({ pts: pts.map(function (q) { return { x: q.x + 0.15, y: q.y - 0.15, z: q.z }; }), c: '#C2410C', w: 1.8, dash: '5 3', label: row && row.h ? row.h : '', li: 1 });
+        marks.push({ x: x.q.x, y: x.q.y, z: zz + 0.5, kind: 'fx', text: (cz ? roomCz(x.r.name) : x.r.name) + ': ' + Object.keys(x.fx).map(function (f) { return (cz ? FXI_CZ : FXI)[f] + (x.fx[f] > 1 ? '×' + x.fx[f] : ''); }).join(' ') });
+      });
+    }
+    // sewer: the stack through every storey, a branch with slope from each group of fixtures, vent over the roof
+    if (RT.sewer.length && st) {
+      var zs0 = z(lvls[0]) - 0.6, zs1 = z(top) + H + 0.6;
+      lines.push({ pts: [{ x: st.x, y: st.y, z: zs0 }, { x: st.x, y: st.y, z: zs1 }], c: '#5B6470', w: 4.5, label: 'HT 110', li: 0 });
+      marks.push({ x: st.x, y: st.y, z: zs1, text: L('вентиляція над дах', 'větrací potrubí nad střechu'), dy: -6, c: '#5B6470' });
+      var sv = calcSewer();
+      if (p.kind !== 'flat') {
+        var bb = VP.bbox(VP.onLevel(S.heat.rooms, lvls[0])) || { x0: st.x, y0: st.y, x1: st.x, y1: st.y };
+        var dists = [[st.x - bb.x0, { x: bb.x0 - 1, y: st.y }], [bb.x1 - st.x, { x: bb.x1 + 1, y: st.y }], [st.y - bb.y0, { x: st.x, y: bb.y0 - 1 }], [bb.y1 - st.y, { x: st.x, y: bb.y1 + 1 }]].sort(function (a, b) { return a[0] - b[0]; });
+        var ex = dists[0][1];
+        lines.push({ pts: [{ x: st.x, y: st.y, z: zs0 }, { x: ex.x, y: ex.y, z: zs0 - 0.1 }], c: '#5B6470', w: 4.5, label: 'KG ' + (sv.svod || 125) + ' · ' + (sv.slope || 2) + ' %', li: 0 });
+        marks.push({ x: ex.x, y: ex.y, z: zs0 - 0.1, text: L('до шахти / каналізації', 'do revizní šachty'), dy: 14, c: '#5B6470' });
+      }
+      RT.sewer.forEach(function (x) {
+        var zz = z(x.L) + 0.15, drop = x.len * (x.wc ? 0.02 : 0.03);
+        var pts = x.path.map(function (q, i) { var f = x.path.length > 1 ? i / (x.path.length - 1) : 0; return { x: q.x, y: q.y, z: zz - drop * f }; });
+        lines.push({ pts: pts, c: '#5B6470', w: x.wc ? 3.4 : 2.6, label: 'HT ' + (x.dn >= 100 ? 110 : x.dn) + ' · ' + (x.wc ? 2 : 3) + ' %', li: 0 });
+      });
+    }
+    return { lines: lines, marks: marks, floors: floors };
+  }
+  // pipe sizes per room after «Застосувати» (manifold lines)
+  function waterRows() {
+    var o = {};
+    try {
+      if (S.water.input !== 'manifold') return o;
+      var M = waterMats();
+      (calcWaterManifold().rows || []).forEach(function (x) {
+        var r = S.heat.rooms.find(function (q) { return q.name === x.l.name; });
+        if (!r) return;
+        var cur = o[r.id] = o[r.id] || { c: '', h: '' };
+        if (x.c) cur.c = 'PPR ' + dShort(M.cold, x.c);
+        if (x.h) cur.h = dShort(M.hot, x.h);
+      });
+    } catch (e) {}
+    return o;
+  }
+  function isoSvg(RT, cz, width, title, maxScale) {
+    var d = isoData(RT, cz);
+    return VP.drawIso({ width: width, cz: cz, lines: d.lines, marks: d.marks, floors: d.floors, title: title, maxScale: maxScale });
+  }
+
+  // ---- the whole step view ----
+  function planWizHtml() {
+    var p = P(), step = STEPS.some(function (s) { return s[0] === p.step; }) ? p.step : 'type';
+    if (step !== 'type' && step !== 'rooms' && !geoRooms().length) step = 'rooms';
+    var body = { type: stepType, rooms: stepRooms, open: stepOpen, fx: stepFx, check: stepCheck }[step]();
+    return stepsBar(step) + body;
+  }
+
+  // ---- dialogs ----
+  var NAMES = ['Вітальня', 'Кухня', 'Кухня + вітальня', 'Спальня', 'Дитяча', 'Кабінет', 'Ванна', 'Туалет', 'Ванна з туалетом', 'Коридор', 'Передпокій', 'Хол', 'Технічна', 'Комора', 'Гардероб', 'Пральня', 'Гараж', 'Сходи'];
+  // an unheated space: its usual temperature at −12 °C outside (ČSN 06 0210)
+  function nhT(name) {
+    var n = String(name || '').toLowerCase();
+    if (/гараж|сарай|garáž|kůln/.test(n)) return Math.round(tOut() + 9);
+    if (/сход|під’їзд|під'їзд|schod/.test(n)) return 3;
+    if (/підвал|льох|sklep|suterén/.test(n)) return 5;
+    if (/горищ|půd/.test(n)) return Math.round(tOut() + 9);
+    if (/комор|гардероб|spíž|šatn/.test(n)) return 15;
+    return 10;
+  }
+  function tFor(name) {
+    var n = String(name || '').toLowerCase();
+    if (/ванн|душ|koupel/.test(n)) return 24;
+    if (/коридор|передпок|хол|комор|гардероб|технічн|котельн|chodba|předsíň|spíž|šatna/.test(n)) return 15;
+    if (/гараж|сход|сарай/.test(n)) return 5;
+    return 20;
+  }
+  function laserBtn() { return '<button type="button" class="btn sm" data-act="pLaser">' + icon('link', 16) + (LAS ? 'Далекомір: ' + esc(LAS.name) : 'Далекомір Bluetooth') + '</button>'; }
+  function geoDlg(r, near) {
+    var isNew = !r, l = curLvl(), gs = r ? VP.rects(r) : [{ w: '', l: '' }];
+    var anchor = near ? S.heat.rooms.find(function (x) { return x.id === near; }) : selRoom();
+    var lv = levels();
+    VI.openDlg('<form><h2>' + (isNew ? 'Нова кімната' : esc(r.name)) + '</h2>' +
+      '<label class="f">Назва<input name="name" value="' + esc(r ? r.name : '') + '" list="pNames" required maxlength="40" placeholder="напр. Спальня"></label><datalist id="pNames">' + NAMES.map(function (n) { return '<option value="' + n + '">'; }).join('') + '</datalist>' +
+      gs.map(function (g, i) {
+        return (gs.length > 1 ? '<span class="small muted" style="font-weight:800">Частина ' + (i + 1) + '</span>' : '') +
+          '<div class="grid2">' + fld('Ширина (←→), м', 'w' + i, g.w === '' ? '' : String(g.w).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1"' + (i === 0 ? ' required' : '') + ' placeholder="напр. 4,20"') +
+          fld('Довжина (↑↓), м', 'l' + i, g.l === '' ? '' : String(g.l).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1"' + (i === 0 ? ' required' : '') + ' placeholder="напр. 3,60"') + '</div>';
+      }).join('') +
+      laserBtn() +
+      (isNew ? '<label class="f">Де поставити<select name="where">' + (anchor ? [['r', 'Праворуч від «' + anchor.name + '»'], ['b', 'Під «' + anchor.name + '»'], ['l', 'Ліворуч від «' + anchor.name + '»'], ['t', 'Над «' + anchor.name + '»']] : []).concat([['', 'Поруч з іншими (автоматично)']]).map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>' : '') +
+      '<div class="grid2">' + fld('Температура, °C', 't', r ? num(r.t, 20) : '', 'number', 'inputmode="numeric" placeholder="за назвою"') +
+      (lv.length > 1 ? '<label class="f">Поверх<select name="level">' + lv.map(function (x) { return '<option value="' + x + '"' + ((r ? rLevel(r) : l) === x ? ' selected' : '') + '>' + esc(levelShort(x)) + '</option>'; }).join('') + '</select></label>' : '<span></span>') + '</div>' +
+      '<label class="check"><input type="checkbox" name="nh"' + (r && r.nh ? ' checked' : '') + '> Без опалення (гараж, сходи, комора)</label>' +
+      '<span class="hint">Ширина — зліва направо на плані, довжина — згори вниз. Внутрішні розміри, як міряє рулетка. Температура без опалення: сходи 0–6 °C, підвал +5 °C, гараж −3 °C (ČSN 06 0210).</span>' +
+      (!isNew ? '<details class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Точне місце й форма</summary>' +
+        '<div class="grid2">' + fld('Відступ зліва, м', 'x', String(gs[0].x).replace('.', ','), 'text', 'inputmode="decimal"') + fld('Відступ згори, м', 'y', String(gs[0].y).replace('.', ','), 'text', 'inputmode="decimal"') + '</div>' +
+        (gs.length < 2 ? '<label class="check"><input type="checkbox" name="lshape"> Г-подібна: додати другу частину (потім задати розмір)</label>' : '<label class="check"><input type="checkbox" name="lremove"> Прибрати другу частину</label>') + '</details>' : '') +
+      VI.dlgButtons(isNew ? 'Додати' : 'Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="roomDel" data-id="' + r.id + '">Видалити</button>') + '</form>', function (fd) {
+      var name = String(fd.get('name') || '').trim() || 'Кімната';
+      var w0 = num(fd.get('w0'), 0), l0 = num(fd.get('l0'), 0);
+      if (!(w0 >= 0.5 && w0 <= 40 && l0 >= 0.5 && l0 <= 40)) throw new Error('Розміри — від 0,5 до 40 м');
+      var nhNew = !!fd.get('nh') && !(r && r.nh);
+      var t = String(fd.get('t')).trim() === '' || (nhNew && num(fd.get('t'), 20) >= 18) ? (fd.get('nh') ? nhT(name) : tFor(name)) : num(fd.get('t'), 20);
+      var lev = lv.length > 1 ? num(fd.get('level'), l) : l;
+      if (isNew) {
+        var where = fd.get('where') || '', pos = VP.placeNext(S.heat.rooms, lev, w0, l0, where ? anchor : null, where || null);
+        r = { id: uid(), name: name, h: 2.6, t: t, rads: 1, level: lev, fx: {}, floor: false, ext: {}, op: [], g: [{ x: pos.x, y: pos.y, w: r2(w0), l: r2(l0) }] };
+        S.heat.rooms.push(r);
+      } else {
+        r.name = name; r.t = t;
+        var g = r.g;
+        g[0].w = r2(w0); g[0].l = r2(l0);
+        var nx = num(fd.get('x'), g[0].x), ny = num(fd.get('y'), g[0].y), dx = nx - g[0].x, dy = ny - g[0].y;
+        if (dx || dy) g.forEach(function (q) { q.x = r2(q.x + dx); q.y = r2(q.y + dy); });
+        if (g[1]) { var w1 = num(fd.get('w1'), g[1].w), l1 = num(fd.get('l1'), g[1].l); if (w1 >= 0.3 && l1 >= 0.3) { g[1].w = r2(w1); g[1].l = r2(l1); } }
+        if (fd.get('lshape') && !g[1]) g.push({ x: r2(g[0].x), y: r2(g[0].y + g[0].l), w: r2(Math.max(1, g[0].w / 2)), l: 1.5 });
+        if (fd.get('lremove') && g[1]) { g.splice(1); r.op = (r.op || []).filter(function (o) { return String(o.k).charAt(0) === '0'; }); Object.keys(r.ext || {}).forEach(function (k) { if (k.charAt(0) !== '0') delete r.ext[k]; }); }
+        r.level = lev;
+        fitOps(r);
+      }
+      r.nh = !!fd.get('nh');
+      syncArea(r); SEL = r.id; P().lvl = lev; VAR_RES = null;
+      save(); draw();
+    });
+  }
+  // openings must stay on their walls after a resize
+  function fitOps(r) {
+    var gs = VP.rects(r);
+    r.op = (r.op || []).filter(function (o) {
+      var g = gs[Number(String(o.k).charAt(0))];
+      if (!g) return false;
+      var sd = VP.side(g, String(o.k).charAt(1)), len = sd.b - sd.a;
+      o.w = r2(Math.min(num(o.w, 1), len));
+      o.pos = r2(Math.max(0, Math.min(num(o.pos, 0), len - o.w)));
+      return o.w > 0.2;
+    });
+  }
+  var SIDE_UA = { t: 'верхня', r: 'права', b: 'нижня', l: 'ліва' };
+  function opDlg(r, op) {
+    var g = VP.rects(r)[Number(String(op.k).charAt(0))], sd = VP.side(g, String(op.k).charAt(1)), len = r2(sd.b - sd.a);
+    var cls = (r.ext && r.ext[op.k]) || 'out';
+    VI.openDlg('<form><h2>' + esc(OPT[op.t || 'win']) + ' · ' + esc(r.name) + '</h2>' +
+      '<span class="small muted">Стіна ' + SIDE_UA[String(op.k).charAt(1)] + ', ' + d2(len) + ' м · за нею: ' + esc((VP.EXT[cls] || VP.EXT.out).ua.toLowerCase()) + '</span>' +
+      '<label class="f">Що це<select name="t">' + Object.keys(OPT).map(function (k) { return '<option value="' + k + '"' + ((op.t || 'win') === k ? ' selected' : '') + '>' + OPT[k] + '</option>'; }).join('') + '</select></label>' +
+      '<div class="grid3">' + fld('Ширина, м', 'w', String(op.w).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1" required') + fld('Висота, м', 'h', String(op.h).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1" required') + fld('Від кута, м', 'pos', String(op.pos).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1"') + '</div>' +
+      laserBtn() +
+      '<span class="hint">«Від кута» — від ' + (sd.o === 'h' ? 'лівого' : 'верхнього') + ' кута кімнати до краю отвору. Розмір — світлий отвір у стіні (як вікно в каталозі).</span>' +
+      VI.dlgButtons('Зберегти', '<button type="button" class="btn danger" data-act="pOpDel" data-id="' + r.id + '" data-op="' + op.id + '">Видалити</button>') + '</form>', function (fd) {
+      var w = num(fd.get('w'), op.w), h = num(fd.get('h'), op.h), pos = num(fd.get('pos'), op.pos);
+      if (!(w >= 0.3 && w <= len + 0.01 && h >= 0.3 && h <= 4)) throw new Error('Ширина — від 0,3 до ' + d2(len) + ' м, висота — від 0,3 до 4 м');
+      op.t = fd.get('t'); op.w = r2(w); op.h = r2(h); op.pos = r2(Math.max(0, Math.min(pos, len - w)));
+      save(); draw();
+    });
+  }
+  function wallDlg(r, key) {
+    var cur = (r.ext && r.ext[key]) || 'out', p = P();
+    var order = p.kind === 'flat' ? ['out', 'nb', 'stair', 'nb15', 'garage', 'none'] : ['out', 'garage', 'gnd', 'stair', 'nb', 'none'];
+    VI.openDlg('<form><h2>Що за стіною</h2><span class="small muted">' + esc(r.name) + ' · стіна ' + SIDE_UA[key.charAt(1)] + '</span><div class="list">' +
+      order.map(function (k) { return '<label class="li"><input type="radio" name="c" value="' + k + '"' + (k === cur ? ' checked' : '') + ' style="width:22px;height:22px"><span class="grow">' + esc(VP.EXT[k].ua) + '</span></label>'; }).join('') + '</div>' +
+      '<span class="hint">Сусіди — 20 °C, тепло йде лише з теплішої кімнати (ванна 24 °C). Під’їзд без опалення: 0 °C на 1-му поверсі, +3 °C на 2–4-му, +6 °C вище (ČSN 06 0210).</span>' +
+      VI.dlgButtons('Зберегти') + '</form>', function (fd) {
+      r.ext = r.ext || {};
+      var c = fd.get('c');
+      if (c === 'out') delete r.ext[key]; else r.ext[key] = c;
+      save(); draw();
+    });
+  }
+  function fxDlg(r) {
+    VI.openDlg('<form><h2>Прилади · ' + esc(r.name) + '</h2><div class="list">' +
+      FX.map(function (f) { return '<label class="li"><span class="grow">' + esc(f.ua) + '</span><input type="number" min="0" max="9" step="1" name="rfx_' + f.k + '" value="' + (num((r.fx || {})[f.k], 0) || '') + '" placeholder="0" style="width:76px;min-height:40px"></label>'; }).join('') + '</div>' +
+      '<span class="hint">Позначка приладів стоїть там, де ви торкнулися: від неї міряються труби води й каналізації.</span>' +
+      VI.dlgButtons('Зберегти') + '</form>', function (fd) {
+      r.fx = {};
+      FX.forEach(function (f) { var n = num(fd.get('rfx_' + f.k), 0); if (n > 0) r.fx[f.k] = Math.min(9, Math.round(n)); });
+      VAR_RES = null; save(); draw();
+    });
+  }
+
+  // ---- templates and helpers ----
+  function applyTpl(k) {
+    var t = VP.TEMPLATES.find(function (x) { return x.k === k; });
+    if (!t) return;
+    function go() {
+      var p = P();
+      S.heat.rooms = t.rooms(); S.heat.sections = [];
+      p.kind = t.kind; p.wiz = true; p.view = ''; p.floors = t.floors || 1; p.basement = false; p.h = 2.9; p.lvl = 0; p.step = 'rooms';
+      if (t.flat) p.flat = JSON.parse(JSON.stringify(t.flat));
+      if (t.roof) p.roof = t.roof;
+      p.heatSrc = t.heat || 'own';
+      p.srcAt = JSON.parse(JSON.stringify(t.src)); p.wAt = JSON.parse(JSON.stringify(t.wAt)); p.sAt = JSON.parse(JSON.stringify(t.sAt)); p.src = num(t.src.l, 0);
+      SEL = null; VAR_RES = null;
+      save(); draw();
+      VI.toast('Шаблон «' + t.ua + '» — тепер змініть розміри на свої');
+    }
+    if (S.heat.rooms.length) VI.confirmDlg('Замінити кімнати (' + S.heat.rooms.length + ') шаблоном «' + t.ua + '»?', 'Замінити', go);
+    else go();
+  }
+  function copyLevel(from, to) {
+    VP.onLevel(S.heat.rooms, from).forEach(function (r) {
+      var c = JSON.parse(JSON.stringify(r));
+      c.id = uid(); c.level = to; c.fx = {}; c.wet = null;
+      (c.op || []).forEach(function (o) { o.id = uid(); if (o.t === 'door' || o.t === 'bdoor') o.t = 'win'; });
+      S.heat.rooms.push(c);
+    });
+  }
+  function autoWindows() {
+    var n = 0, l = curLvl();
+    VP.onLevel(S.heat.rooms, l).forEach(function (r) {
+      if (r.nh || VP.opsOf(r).some(function (o) { return (o.t || 'win') !== 'door'; })) return;
+      var ps = VP.pieces(r, S.heat.rooms).filter(function (q) { return q.kind === 'free' && ((r.ext && r.ext[q.key]) || 'out') === 'out' && q.len >= 1.4; }).sort(function (a, b) { return b.len - a.len; });
+      if (!ps.length) return;
+      var q = ps[0], small = /ванн|туалет|коридор|передпок|комор|гардероб|технічн/i.test(r.name), w = small ? 0.6 : Math.min(1.5, q.len - 0.6), h = small ? 0.9 : 1.5;
+      r.op = r.op || [];
+      r.op.push({ id: uid(), k: q.key, pos: r2((q.a + q.b) / 2 - w / 2 - q.sa), w: r2(w), h: h, t: 'win' });
+      n++;
+    });
+    return n;
+  }
+  function nearestWall(m, l) {
+    var best = null;
+    VP.onLevel(S.heat.rooms, l).forEach(function (r) {
+      VP.pieces(r, S.heat.rooms).forEach(function (q) {
+        if (q.kind !== 'free') return;
+        var t = Math.max(q.a, Math.min(q.b, q.o === 'h' ? m.x : m.y)), d = q.o === 'h' ? Math.hypot(m.x - t, m.y - q.c) : Math.hypot(m.x - q.c, m.y - t);
+        var inside = VP.inRoom(r, m);
+        if (d < (inside ? 0.8 : 0.5) && (!best || d < best.d - 0.01 || (inside && !best.inside && d < best.d + 0.3))) best = { r: r, q: q, t: t, d: d, inside: inside };
+      });
+    });
+    return best;
+  }
+  function opAt(m, l) {
+    var hit = null;
+    VP.onLevel(S.heat.rooms, l).forEach(function (r) {
+      VP.opsOf(r).forEach(function (o) {
+        var g = VP.rects(r)[Number(String(o.k).charAt(0))];
+        if (!g) return;
+        var sd = VP.side(g, String(o.k).charAt(1)), a = sd.a + num(o.pos, 0), b = a + num(o.w, 0);
+        var along = sd.o === 'h' ? m.x : m.y, across = Math.abs((sd.o === 'h' ? m.y : m.x) - sd.c);
+        if (along >= a - 0.15 && along <= b + 0.15 && across < 0.45) hit = { r: r, o: o };
+      });
+    });
+    return hit;
+  }
+
+  // ---- touch / mouse on the plan ----
+  function svgPt(svg, e) {
+    var k = (svg.getAttribute('data-k') || '1,0,0').split(',').map(Number), rc = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+    var ratio = vb && vb.width ? vb.width / rc.width : 1, px = (e.clientX - rc.left) * ratio, py = (e.clientY - rc.top) * ratio;
+    return { x: (px - k[1]) / k[0], y: (py - k[2]) / k[0], px: px, py: py, ratio: ratio, s: k[0] };
+  }
+  function tip(svg, text, m) {
+    var t = svg.querySelector('#pvTip');
+    if (!t) { t = document.createElementNS('http://www.w3.org/2000/svg', 'text'); t.id = 'pvTip'; t.setAttribute('font-size', '12'); t.setAttribute('font-weight', '800'); t.setAttribute('fill', '#9A3412'); t.setAttribute('stroke', '#fff'); t.setAttribute('stroke-width', '4'); t.setAttribute('paint-order', 'stroke'); t.setAttribute('pointer-events', 'none'); svg.appendChild(t); }
+    t.textContent = text; t.setAttribute('x', Math.max(8, m.px - 30)); t.setAttribute('y', Math.max(14, m.py - 18));
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var svg = e.target.closest && e.target.closest('#planCv[data-edit] svg');
+    if (!svg || !onCalc() || e.button > 0) return;
+    var cv = svg.parentNode, mode = cv.dataset.mode, m = svgPt(svg, e);
+    var hEl = e.target.closest('[data-h]'), rEl = e.target.closest('[data-room]');
+    DRAG = { svg: svg, mode: mode, m0: m, cx: e.clientX, cy: e.clientY, moved: false, h: hEl ? Number(hEl.dataset.h) : null, room: rEl ? rEl.dataset.room : null, id: e.pointerId };
+    if (mode === 'rooms') {
+      if (DRAG.h != null) DRAG.room = SEL;
+      try { svg.setPointerCapture(e.pointerId); } catch (x) {}
+      e.preventDefault();
+    }
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!DRAG || DRAG.id !== e.pointerId) return;
+    var d = Math.hypot(e.clientX - DRAG.cx, e.clientY - DRAG.cy);
+    if (!DRAG.moved && d < 6) return;
+    DRAG.moved = true;
+    if (DRAG.mode !== 'rooms') return;
+    var m = svgPt(DRAG.svg, e), s = DRAG.m0.s, r = DRAG.room && S.heat.rooms.find(function (x) { return x.id === DRAG.room; });
+    if (DRAG.h != null && r) {
+      var sz = VP.snapSize(r, S.heat.rooms, DRAG.h, m.x, m.y), g = VP.rects(r)[DRAG.h], el = DRAG.svg.querySelector('[data-room="' + r.id + '"] [data-ri="' + DRAG.h + '"]');
+      if (sz && el) { el.setAttribute('width', sz.w * s); el.setAttribute('height', sz.l * s); el.setAttribute('fill', '#FFF4EC'); }
+      DRAG.size = sz;
+      if (sz) tip(DRAG.svg, d2(sz.w) + ' × ' + d2(sz.l) + ' м = ' + d1(sz.w * sz.l) + ' м²', m);
+      return g;
+    }
+    if (r) {
+      var mv = VP.snapMove(r, S.heat.rooms, m.x - DRAG.m0.x, m.y - DRAG.m0.y), gEl = DRAG.svg.querySelector('[data-room="' + r.id + '"]');
+      if (gEl) gEl.setAttribute('transform', 'translate(' + mv.dx * s + ' ' + mv.dy * s + ')');
+      DRAG.mv = mv;
+      tip(DRAG.svg, (mv.sx || mv.sy ? 'прилипла · ' : '') + d2(VP.rects(r)[0].x + mv.dx) + '; ' + d2(VP.rects(r)[0].y + mv.dy) + ' м', m);
+      return;
+    }
+    // drawing a new room on an empty place
+    var x0 = Math.min(DRAG.m0.x, m.x), y0 = Math.min(DRAG.m0.y, m.y), w = Math.abs(m.x - DRAG.m0.x), l = Math.abs(m.y - DRAG.m0.y);
+    var rc = DRAG.svg.querySelector('#pvNew');
+    if (!rc) { rc = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); rc.id = 'pvNew'; rc.setAttribute('fill', 'rgba(194,65,12,.12)'); rc.setAttribute('stroke', '#C2410C'); rc.setAttribute('stroke-width', '2'); rc.setAttribute('stroke-dasharray', '6 4'); DRAG.svg.appendChild(rc); }
+    var k = (DRAG.svg.getAttribute('data-k') || '1,0,0').split(',').map(Number);
+    rc.setAttribute('x', k[1] + x0 * s); rc.setAttribute('y', k[2] + y0 * s); rc.setAttribute('width', w * s); rc.setAttribute('height', l * s);
+    DRAG.rect = { x: Math.round(x0 * 20) / 20, y: Math.round(y0 * 20) / 20, w: Math.round(w * 20) / 20, l: Math.round(l * 20) / 20 };
+    tip(DRAG.svg, d2(DRAG.rect.w) + ' × ' + d2(DRAG.rect.l) + ' м', m);
+  });
+  function endDrag(e) {
+    if (!DRAG || DRAG.id !== e.pointerId) return;
+    var D = DRAG; DRAG = null;
+    var p = P(), l = curLvl(), m = D.m0;
+    if (e.type === 'pointercancel') { draw(); return; }
+    if (D.mode === 'rooms') {
+      var r = D.room && S.heat.rooms.find(function (x) { return x.id === D.room; });
+      if (!D.moved) { SEL = D.room || null; draw(); return; }
+      if (D.h != null && r && D.size) { var g = r.g[D.h]; g.w = D.size.w; g.l = D.size.l; fitOps(r); syncArea(r); }
+      else if (r && D.mv) { r.g.forEach(function (q) { q.x = r2(q.x + D.mv.dx); q.y = r2(q.y + D.mv.dy); }); if (r.wet) { r.wet.x = r2(r.wet.x + D.mv.dx); r.wet.y = r2(r.wet.y + D.mv.dy); } SEL = r.id; }
+      else if (!r && D.rect && D.rect.w >= 0.8 && D.rect.l >= 0.8) {
+        var nr = { id: uid(), name: 'Кімната ' + (VP.onLevel(S.heat.rooms, l).length + 1), h: 2.6, t: 20, rads: 1, level: l, fx: {}, floor: false, ext: {}, op: [], g: [{ x: r2(D.rect.x), y: r2(D.rect.y), w: r2(D.rect.w), l: r2(D.rect.l) }] };
+        syncArea(nr); S.heat.rooms.push(nr); SEL = nr.id; VAR_RES = null; save(); draw(); geoDlg(nr); return;
+      }
+      VAR_RES = null; save(); draw();
+      return;
+    }
+    if (D.moved) return;
+    if (D.mode === 'open') {
+      var hit = opAt(m, l);
+      if (hit) return opDlg(hit.r, hit.o);
+      var wl = nearestWall(m, l);
+      if (!wl) return VI.toast('Торкніться ближче до стіни');
+      if (p.tool === 'wall') return wallDlg(wl.r, wl.q.key);
+      var t = ['win', 'bdoor', 'door'].indexOf(p.tool) >= 0 ? p.tool : 'win', sz = OPS[t].slice();
+      if (t === 'win' && /ванн|туалет|комор|технічн/i.test(wl.r.name)) sz = [0.6, 0.9];
+      var w = Math.min(sz[0], wl.q.len), pos = Math.max(wl.q.a, Math.min(wl.q.b - w, wl.t - w / 2)) - wl.q.sa;
+      wl.r.op = wl.r.op || [];
+      wl.r.op.push({ id: uid(), k: wl.q.key, pos: r2(pos), w: r2(w), h: sz[1], t: t });
+      save(); draw();
+      VI.toast(OPT[t] + ' ' + d2(w) + ' × ' + d2(sz[1]) + ' м · торкніться, щоб змінити');
+      return;
+    }
+    if (D.mode === 'fx') {
+      var tool = p.tool, pt = { x: r2(m.x), y: r2(m.y), l: l };
+      var room = geoRooms().find(function (x) { return rLevel(x) === l && VP.inRoom(x, pt); });
+      if (tool === 'src') { p.srcAt = pt; p.src = l; VI.toast((central() ? 'Колектор' : 'Котел') + ' — ' + (room ? room.name : 'поза кімнатами')); }
+      else if (tool === 'wat') { p.wAt = pt; VI.toast('Ввід води — ' + (room ? room.name : 'поза кімнатами')); }
+      else if (tool === 'stack') { p.sAt = { x: pt.x, y: pt.y }; VI.toast('Стояк — ' + (room ? room.name : 'поза кімнатами') + ' (на всіх поверхах)'); }
+      else {
+        if (!room) return VI.toast('Торкніться всередині кімнати');
+        room.wet = { x: pt.x, y: pt.y }; save(); draw(); return fxDlg(room);
+      }
+      VAR_RES = null; save(); draw();
+    }
+  }
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+
+  // ---- laser distance meter: the next measurement goes into the focused (or first empty) size field ----
+  function laserValue(mm) {
+    var f = document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-laser]') ? document.activeElement : null;
+    var all = Array.prototype.slice.call(VI.dlg.querySelectorAll('[data-laser]'));
+    if (!f) f = all.find(function (x) { return !String(x.value).trim(); }) || null;
+    if (!f) { VI.toast('Далекомір: ' + d2(mm) + ' м — відкрийте розміри кімнати'); return; }
+    f.value = String(Math.round(mm * 100) / 100).replace('.', ',');
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    var nx = all[all.indexOf(f) + 1];
+    if (nx) nx.focus();
+    VI.toast('Записано ' + d2(mm) + ' м');
+  }
+  function laserConnect(el) {
+    if (LAS) { LAS.stop(); LAS = null; if (el) el.textContent = 'Далекомір Bluetooth'; VI.toast('Далекомір від’єднано'); return; }
+    return VP.laserConnect(laserValue).then(function (c) {
+      LAS = c;
+      if (el) el.textContent = 'Далекомір: ' + c.name;
+      VI.toast(c.name + ' під’єднано — міряйте, значення впишеться саме');
+    });
+  }
+
+  function planWizActs() {
+    return Object.assign(underActs(), {
+      pStep: function (el) { var p = P(); p.step = el.dataset.v; if (p.step === 'fx' && ['src', 'wat', 'stack', 'wet'].indexOf(p.tool) < 0) p.tool = 'wet'; if (p.step === 'open' && ['win', 'bdoor', 'door', 'wall'].indexOf(p.tool) < 0) p.tool = 'win'; p.wiz = true; save(); draw(); window.scrollTo(0, 0); },
+      pKind: function (el) { var p = P(); p.kind = el.dataset.v; if (p.kind === 'flat') { p.floors = 1; p.basement = false; } save(); draw(); },
+      pTpl: function (el) { applyTpl(el.dataset.v); },
+      pNew: function () { var p = P(); p.wiz = true; p.view = ''; p.step = 'rooms'; save(); draw(); geoDlg(null); },
+      pList: function () { var p = P(); p.view = 'list'; save(); draw(); },
+      pWiz: function () { var p = P(); p.view = ''; p.wiz = true; var loose = S.heat.rooms.filter(function (x) { return !isGeo(x); }); if (loose.length) { VP.autoLayout(loose, S.heat.rooms, 0); loose.forEach(function (r) { r.level = rLevel(r); syncArea(r); }); } p.step = loose.length ? 'rooms' : 'type'; save(); draw(); },
+      pUreset: function () { P().U = JSON.parse(JSON.stringify(U_PRESET[S.heat.build] || U_PRESET.new)); save(); draw(); VI.toast('U підставлено для «' + (BUILD.find(function (b) { return b.k === S.heat.build; }) || BUILD[1]).ua + '»'); },
+      pLvl: function (el) { P().lvl = Number(el.dataset.v); SEL = null; save(); draw(); },
+      pTool: function (el) { P().tool = el.dataset.v; save(); draw(); },
+      pDraw: function (el) { P().draw = el.dataset.v; save(); draw(); },
+      pSel: function (el) { SEL = el.dataset.id; draw(); var cv = document.getElementById('planCv'); if (cv) cv.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+      pGoRoom: function (el) { var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }); if (!r) return; var p = P(); p.step = 'rooms'; p.lvl = rLevel(r); SEL = r.id; save(); draw(); window.scrollTo(0, 0); },
+      pAdd: function (el) { geoDlg(null, el.dataset.near); },
+      pGeo: function (el) { var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }); if (r) geoDlg(r); },
+      pDup: function (el) {
+        var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; });
+        if (!r) return;
+        var c = JSON.parse(JSON.stringify(r)), g = VP.rects(r)[0], pos = VP.placeNext(S.heat.rooms, rLevel(r), g.w, g.l, r, null), dx = pos.x - g.x, dy = pos.y - g.y;
+        c.id = uid(); c.name = r.name.replace(/\s\d+$/, '') + ' ' + (S.heat.rooms.filter(function (x) { return x.name.indexOf(r.name.replace(/\s\d+$/, '')) === 0; }).length + 1);
+        c.g.forEach(function (q) { q.x = r2(q.x + dx); q.y = r2(q.y + dy); }); c.wet = null; c.ext = {};
+        (c.op || []).forEach(function (o) { o.id = uid(); });
+        S.heat.rooms.push(c); SEL = c.id; VAR_RES = null; save(); draw();
+      },
+      pNudge: function (el) {
+        var r = selRoom(); if (!r) return;
+        var v = el.dataset.v.split(',').map(Number);
+        r.g.forEach(function (q) { q.x = r2(q.x + v[0] * 0.05); q.y = r2(q.y + v[1] * 0.05); });
+        if (r.wet) { r.wet.x = r2(r.wet.x + v[0] * 0.05); r.wet.y = r2(r.wet.y + v[1] * 0.05); }
+        save(); draw();
+      },
+      pCopyLvl: function (el) { copyLevel(Number(el.dataset.v), curLvl()); save(); draw(); VI.toast('Кімнати скопійовано — змініть назви й розміри'); },
+      pLayout: function () { var loose = S.heat.rooms.filter(function (x) { return !isGeo(x); }); VP.autoLayout(loose, S.heat.rooms, curLvl()); loose.forEach(function (r) { r.level = curLvl(); syncArea(r); }); save(); draw(); VI.toast('Кімнати стоять за площею — посуньте й задайте точні розміри'); },
+      pAutoWin: function () { var n = autoWindows(); save(); draw(); VI.toast(n ? 'Додано вікон: ' + n + ' — уточніть розміри' : 'У всіх кімнат із зовнішньою стіною вікна вже є'); },
+      pOpDel: function (el) { var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }); if (r) r.op = (r.op || []).filter(function (o) { return o.id !== el.dataset.op; }); VI.dlg.close(); save(); draw(); },
+      pLaser: function (el) { return laserConnect(el); },
+      pPhoto: function () { return photoDlg(); },
+      pEst: function () { applyPlan(); save(); wholeDlg(PROJ.job_id || (curQ && curQ.get('job'))); }
+    });
+  }
+
+  // ======================================================================
+  // PHOTO OF A PAPER PLAN under the drawing: scale by 2 points, or straightened by 4 corners (homography, plan.js)
+  // The picture stays in this device's IndexedDB and, once the calculation is saved, in R2 for the whole team.
+  // ======================================================================
+  var UNDER = {}, UNDER_BUSY = {};
+  function idb() {
+    return new Promise(function (ok, no) {
+      if (!window.indexedDB) return no(new Error('IndexedDB недоступна'));
+      var rq = indexedDB.open('vi-plan', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('under'); };
+      rq.onsuccess = function () { ok(rq.result); };
+      rq.onerror = function () { no(rq.error); };
+    });
+  }
+  function idbPut(k, v) { return idb().then(function (db) { return new Promise(function (ok, no) { var tx = db.transaction('under', 'readwrite'); tx.objectStore('under').put(v, k); tx.oncomplete = function () { ok(); }; tx.onerror = function () { no(tx.error); }; }); }); }
+  function idbGet(k) { return idb().then(function (db) { return new Promise(function (ok, no) { var rq = db.transaction('under').objectStore('under').get(k); rq.onsuccess = function () { ok(rq.result || null); }; rq.onerror = function () { no(rq.error); }; }); }); }
+  function dataToBlob(d) {
+    var parts = String(d).split(','), bin = atob(parts[1] || ''), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: (parts[0].match(/data:([^;]+)/) || [])[1] || 'image/jpeg' });
+  }
+  function blobToData(b) { return new Promise(function (ok, no) { var fr = new FileReader(); fr.onload = function () { ok(fr.result); }; fr.onerror = function () { no(fr.error); }; fr.readAsDataURL(b); }); }
+  function underOf(l) { var p = P(); return p.under && p.under[l] && p.under[l].key ? p.under[l] : null; }
+  function underHref(l) { var u = underOf(l); if (!u) return null; if (!UNDER[u.key]) ensureUnder(l); return UNDER[u.key] || null; }
+  function ensureUnder(l) {
+    var u = underOf(l);
+    if (!u || UNDER[u.key] || UNDER_BUSY[u.key]) return;
+    UNDER_BUSY[u.key] = 1;
+    var calcId = PROJ.id;
+    idbGet('u-' + u.key).catch(function () { return null; }).then(function (data) {
+      if (data || !calcId || !u.srv) return data;
+      return fetch('/api/app/calcs/' + calcId + '/underlay/' + u.key, { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.blob() : null; })
+        .then(function (b) { return b ? blobToData(b) : null; })
+        .then(function (d) { if (d) idbPut('u-' + u.key, d).catch(function () {}); return d; });
+    }).catch(function () { return null; }).then(function (data) {
+      delete UNDER_BUSY[u.key];
+      if (!data) return;
+      UNDER[u.key] = data;
+      if (PROJ.id && !u.srv) uploadUnder(u, data);
+      if (onCalc() && S.mode === 'plan') draw();
+    });
+  }
+  var UP_BUSY = {};
+  function uploadUnder(u, data) {
+    if (!PROJ.id || UP_BUSY[u.key]) return Promise.resolve();
+    UP_BUSY[u.key] = 1;
+    var fd = new FormData();
+    fd.append('key', u.key); fd.append('file', dataToBlob(data), 'plan.jpg');
+    return VI.api('POST', 'calcs/' + PROJ.id + '/underlay', fd, true).then(function () { u.srv = true; save(); }).catch(function () {}).then(function () { delete UP_BUSY[u.key]; });
+  }
+  // the calculation got its id (first save): photos taken before that go to the team storage now
+  function syncUnders() {
+    var p = S.plan, un = p && p.under;
+    if (!un || !PROJ.id) return;
+    Object.keys(un).forEach(function (l) { var u = un[l]; if (u && u.key && !u.srv && UNDER[u.key]) uploadUnder(u, UNDER[u.key]); });
+  }
+  function loadImg(file) {
+    return new Promise(function (ok, no) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () {
+        var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+        c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url); ok(c);
+      };
+      im.onerror = function () { URL.revokeObjectURL(url); no(new Error('Не вдалося відкрити фото')); };
+      im.src = url;
+    });
+  }
+  function photoDlg() {
+    var l = curLvl(), u = underOf(l);
+    if (!u) return pickPhoto();
+    VI.openDlg('<form><h2>Фото плану · ' + esc(levelLabel(l)) + '</h2>' +
+      '<label class="f">Наскільки видно фото<select name="op">' + [[0.3, 'ледь видно'], [0.55, 'середньо'], [0.8, 'яскраво']].map(function (o) { return '<option value="' + o[0] + '"' + (Math.abs(num(u.op, 0.55) - o[0]) < 0.05 ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<span class="hint">Обведіть кімнату: проведіть пальцем по фото від кута до кута — з’явиться кімната з розмірами з масштабу. Точні цифри — потім у «Розміри». ' + (u.srv ? 'Фото збережене й видно всім у команді.' : PROJ.id ? 'Фото завантажується для команди…' : 'Фото поки лише на цьому пристрої — збережіть розрахунок, щоб воно було й на інших.') + '</span>' +
+      '<div class="grid2"><button type="button" class="btn" data-act="pUnderNew">' + icon('cam', 18) + 'Інше фото</button><button type="button" class="btn danger" data-act="pUnderDel">Прибрати фото</button></div>' +
+      VI.dlgButtons('Зберегти') + '</form>', function (fd) {
+      u.op = num(fd.get('op'), 0.55); save(); draw();
+    });
+  }
+  function pickPhoto() {
+    var l = curLvl(), pts = [], cv = null, mode = '4';
+    VI.openDlg('<form><h2>План з фото</h2>' +
+      '<label class="btn block phpick">' + icon('cam', 20) + 'Сфотографувати або вибрати фото<input type="file" name="file" accept="image/*" capture="environment" hidden></label>' +
+      '<div class="seg" role="group"><button type="button" class="on" data-ph="4">4 кути (рівняє перспективу)</button><button type="button" data-ph="2">2 точки</button></div>' +
+      '<p class="hint" id="phHint" style="margin:0;min-height:2.8em">Фото паперового плану, PDF-скрін від архітектора або креслення з кадастру. Далі торкніться точок на фото.</p>' +
+      '<div class="phx" id="phx" hidden><canvas id="phc"></canvas><svg id="phs" aria-hidden="true"></svg></div>' +
+      '<button type="button" class="btn sm" id="phReset" hidden>Скинути точки</button>' +
+      '<div id="phIn"></div>' +
+      VI.dlgButtons('Покласти під план') + '</form>', function (fd) {
+      if (!cv) throw new Error('Спершу виберіть фото');
+      var need = mode === '4' ? 4 : 2;
+      if (pts.length < need) throw new Error('Позначте ' + need + (need === 4 ? ' кути' : ' точки') + ' на фото');
+      var key = Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4), u, data, m = 0.6;
+      if (mode === '4') {
+        var W = num(fd.get('pw'), 0), L = num(fd.get('pl'), 0);
+        if (!(W >= 1 && W <= 60 && L >= 1 && L <= 60)) throw new Error('Розміри прямокутника — від 1 до 60 м');
+        var sc = Math.min(120, 1600 / (Math.max(W, L) + 2 * m)), ow = Math.round((W + 2 * m) * sc), oh = Math.round((L + 2 * m) * sc);
+        var src = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
+        var dst = [{ x: m * sc, y: m * sc }, { x: (m + W) * sc, y: m * sc }, { x: (m + W) * sc, y: (m + L) * sc }, { x: m * sc, y: (m + L) * sc }];
+        var out = VP.warp(src, pts, ow, oh, dst);
+        if (!out) throw new Error('Кути стоять на одній лінії — позначте їх ще раз');
+        var c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
+        var id = c2.getContext('2d').createImageData(ow, oh); id.data.set(out.data); c2.getContext('2d').putImageData(id, 0, 0);
+        data = c2.toDataURL('image/jpeg', 0.8);
+        u = { key: key, x: -m, y: -m, w: r2(W + 2 * m), h: r2(L + 2 * m), op: 0.55 };
+      } else {
+        var D = num(fd.get('pd'), 0), px = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (!(D >= 0.5 && D <= 100)) throw new Error('Відстань — від 0,5 до 100 м');
+        if (px < 20) throw new Error('Точки заблизько — виберіть довшу стіну');
+        var ppm = px / D;
+        data = cv.toDataURL('image/jpeg', 0.8);
+        u = { key: key, x: r2(-pts[0].x / ppm), y: r2(-pts[0].y / ppm), w: r2(cv.width / ppm), h: r2(cv.height / ppm), op: 0.55 };
+      }
+      var p = P();
+      p.under = p.under || {};
+      p.under[l] = u;
+      UNDER[key] = data;
+      idbPut('u-' + key, data).catch(function () {});
+      if (PROJ.id) uploadUnder(u, data);
+      p.step = 'rooms'; save(); draw();
+      VI.toast('Фото під планом. Обводьте кімнати пальцем від кута до кута');
+    });
+    var f = VI.dlg.querySelector('form'), hint = f.querySelector('#phHint'), box = f.querySelector('#phx'), svg = f.querySelector('#phs'), inp = f.querySelector('#phIn'), reset = f.querySelector('#phReset');
+    function paint() {
+      if (!cv) return;
+      var need = mode === '4' ? 4 : 2, names = mode === '4' ? ['1', '2', '3', '4'] : ['A', 'B'], r = Math.max(8, cv.width / 70);
+      svg.setAttribute('viewBox', '0 0 ' + cv.width + ' ' + cv.height);
+      var poly = pts.length > 1 ? '<path d="M' + pts.map(function (q) { return q.x + ' ' + q.y; }).join('L') + (pts.length === 4 && mode === '4' ? 'Z' : '') + '" fill="rgba(194,65,12,.12)" stroke="#C2410C" stroke-width="' + r / 3 + '"/>' : '';
+      svg.innerHTML = poly + pts.map(function (q, i) { return '<circle cx="' + q.x + '" cy="' + q.y + '" r="' + r + '" fill="rgba(194,65,12,.25)" stroke="#C2410C" stroke-width="' + r / 3 + '"/><text x="' + (q.x + r * 1.3) + '" y="' + (q.y - r) + '" font-size="' + r * 2 + '" font-weight="800" fill="#C2410C" stroke="#fff" stroke-width="' + r / 3 + '" paint-order="stroke">' + names[i] + '</text>'; }).join('');
+      hint.textContent = pts.length < need ? (mode === '4' ? ['Торкніться 1-го кута: лівий верхній кут будинку (або прямокутника з відомими розмірами).', 'Кут 2 — правий верхній.', 'Кут 3 — правий нижній.', 'Кут 4 — лівий нижній.'][pts.length] : ['Точка A — лівий верхній кут будинку.', 'Точка B — кінець стіни з відомою довжиною (кота на плані або рулетка).'][pts.length]) : 'Готово. Впишіть реальні розміри й натисніть «Покласти під план».';
+      inp.innerHTML = pts.length < need ? '' : mode === '4' ? '<div class="grid2">' + fld('Ширина 1–2, м', 'pw', '', 'text', 'inputmode="decimal" data-laser="1" required') + fld('Довжина 2–3, м', 'pl', '', 'text', 'inputmode="decimal" data-laser="1" required') + '</div>' : fld('Відстань A–B, м', 'pd', '', 'text', 'inputmode="decimal" data-laser="1" required');
+      reset.hidden = !pts.length;
+    }
+    f.querySelector('input[type=file]').addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      loadImg(file).then(function (c) {
+        cv = c; pts = [];
+        var view = f.querySelector('#phc');
+        view.width = c.width; view.height = c.height; view.getContext('2d').drawImage(c, 0, 0);
+        box.hidden = false; paint();
+      }).catch(function (err) { VI.toast(err.message); });
+    });
+    box.addEventListener('click', function (e) {
+      var need = mode === '4' ? 4 : 2;
+      if (!cv || pts.length >= need) return;
+      var rc = box.getBoundingClientRect();
+      pts.push({ x: Math.round((e.clientX - rc.left) / rc.width * cv.width), y: Math.round((e.clientY - rc.top) / rc.height * cv.height) });
+      paint();
+    });
+    reset.addEventListener('click', function () { pts = []; paint(); });
+    Array.prototype.forEach.call(f.querySelectorAll('[data-ph]'), function (b) {
+      b.addEventListener('click', function () {
+        mode = b.dataset.ph; pts = [];
+        Array.prototype.forEach.call(f.querySelectorAll('[data-ph]'), function (x) { x.classList.toggle('on', x === b); });
+        paint();
+      });
+    });
+  }
+  function underActs() {
+    return {
+      pUnderDel: function () { var p = P(), l = curLvl(); if (p.under) delete p.under[l]; VI.dlg.close(); save(); draw(); },
+      pUnderNew: function () { pickPhoto(); }
     };
   }
 
   // ======================================================================
   // CZECH WORDING FOR THE CLIENT'S DOCUMENT
   // ======================================================================
-  var ROOM_CZ = [['вітальн', 'Obývací pokoj'], ['спальн', 'Ložnice'], ['дитяч', 'Dětský pokoj'], ['кухн', 'Kuchyně'], ['санвузол', 'Koupelna s WC'], ['ванн', 'Koupelna'],
+  var ROOM_CZ = [['кухня + вітальн', 'Kuchyně s obývacím pokojem'], ['кухня-вітальн', 'Kuchyně s obývacím pokojem'], ['вітальня з кухн', 'Obývací pokoj s kuchyní'], ['кімната з кухн', 'Pokoj s kuchyňským koutem'],
+    ['ванна з туалет', 'Koupelna s WC'], ['хол зі сход', 'Hala se schodištěm'], ['технічн', 'Technická místnost'], ['вітальн', 'Obývací pokoj'], ['спальн', 'Ložnice'], ['дитяч', 'Dětský pokoj'], ['кухн', 'Kuchyně'], ['санвузол', 'Koupelna s WC'], ['ванн', 'Koupelna'],
     ['душ', 'Sprcha'], ['коридор', 'Chodba'], ['передпок', 'Předsíň'], ['кабінет', 'Pracovna'], ['туалет', 'WC'], ['вбиральн', 'WC'], ['комор', 'Spíž'], ['котельн', 'Technická místnost'],
     ['пральн', 'Prádelna'], ['гараж', 'Garáž'], ['гардероб', 'Šatna'], ['підвал', 'Sklep'], ['горищ', 'Podkroví'], ['їдальн', 'Jídelna'], ['хол', 'Hala'], ['сход', 'Schodiště'],
     ['майстерн', 'Dílna'], ['кімнат', 'Pokoj']];
@@ -2214,7 +3272,7 @@
     var lossKw = manual ? num(K.loss, 0) : hr.total / 1000;
     var teUsed = city[1];
     var area = 0, tw = 0;
-    S.heat.rooms.forEach(function (r) { var a = num(r.area, 0); area += a; tw += a * num(r.t, 20); });
+    S.heat.rooms.forEach(function (r) { if (r.nh) return; var a = num(r.area, 0); area += a; tw += a * num(r.t, 20); });
     var ti = area > 0 ? tw / area : 20;
     var tem = Number(K.tem) || autoTem(), col = tem === 12 ? 2 : tem === 15 ? 4 : 3;
     var tes = city[col][0], d = city[col][1], D = d * (ti - tes);
@@ -2326,6 +3384,7 @@
       return false;
     }).then(function (ok) {
       saving = null; projStore();
+      if (ok && isNew) syncUnders();
       if (PROJ.conflict || isNew) paintBar(); else paintStatus();
       return ok;
     });
@@ -2526,19 +3585,50 @@
     if (hasData('sewer')) list.push(['sewer', 'Каналізація', true]);
     if (hr.rooms.length || model('bojler') || S.mode === 'boiler') list.push(['boiler', 'Гаряча вода (бойлер)', hasData('boiler') || S.mode === 'boiler']);
     if (calcCost().lossKw > 0) list.push(['cost', 'Вартість опалення за рік і окупність', S.mode === 'cost' || !!S.cost]);
-    if (hr.rooms.length && S.plan && levels().length) {
+    var anyFx = S.heat.rooms.some(function (r) { return Object.keys(roomFx(r)).length; });
+    if (planDrawn()) {
+      list.push(['plan_heat', 'Креслення: план поверхів з опаленням', hr.totalRad > 0 || hr.totalFl > 0]);
+      if (anyFx) list.push(['plan_water', 'Креслення: вода й каналізація на плані', true]);
+      if (anyFx) list.push(['axo', 'Аксонометрія води й каналізації', true]);
+    } else if (hr.rooms.length && S.plan && levels().length) {
       if (hr.totalRad > 0 || hr.totalFl > 0) list.push(['svg_heat', 'Схема опалення', true]);
-      if (S.heat.rooms.some(function (r) { return Object.keys(roomFx(r)).length; })) list.push(['svg_water', 'Схема водопроводу', false]);
+      if (anyFx) list.push(['svg_water', 'Схема водопроводу', false]);
     }
     if (['water', 'sewer', 'heat', 'floor'].some(hasData)) list.push(['mat', 'Специфікація матеріалу (без цін)', false]);
     return list;
   }
-  function svgData(layer) {
-    var svg = planSvg({ cz: true, layer: layer });
+  function svgUrl(svg) {
     if (!/<svg[\s>]/.test(svg)) return null;
-    svg = svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
-    var bin = unescape(encodeURIComponent(svg));
-    return 'data:image/svg+xml;base64,' + btoa(bin);
+    if (svg.indexOf('xmlns=') < 0) svg = svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+    return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+  }
+  function svgData(layer) { return svgUrl(planSvg({ cz: true, layer: layer })); }
+  // the plan is drawn from sizes: the document gets real floor plans (no photo underlay) and the axonometry
+  function planDrawn() { return wizOn() && geoRooms().length > 0; }
+  function planDocImages(sel) {
+    var RT = planRoutes(), out = [], names = {}, p = P(), one = p.kind === 'flat' && levels().length === 1;
+    S.heat.rooms.forEach(function (r) { names[r.id] = roomCz(r.name); });
+    var LEG = {
+      heat: [['supply', 'přívod otopné vody'], ['return', 'zpátečka'], ['rad', 'otopné těleso (typ-výška×délka)'], ['fh', 'podlahové topení'], ['out', 'obvodová stěna'], ['nb', 'stěna k sousedům / nevytápěnému']],
+      water: [['cold', 'studená voda'], ['hot', 'teplá voda'], ['sewer', 'kanalizace (spád ke stoupačce)'], ['stack', 'stoupačka DN 110'], ['meter', 'vodoměr'], ['fx', 'zařizovací předměty']]
+    };
+    var foot = 'Světlé rozměry v mm. Trasy potrubí jsou schematické – přesné vedení se upřesní při montáži.';
+    levels().forEach(function (l) {
+      if (!VP.onLevel(S.heat.rooms, l).length) return;
+      var where = one ? 'bytu' : l === -1 ? 'suterénu' : (l + 1) + '. NP';
+      if (sel.indexOf('plan_heat') >= 0) {
+        var th = 'Půdorys ' + where + ' – vytápění';
+        out.push({ svg: svgUrl(VP.drawPlan(S.heat.rooms, Object.assign({ level: l, width: 760, doc: true, cz: true, ctx: planCtx(), names: names, legend: LEG.heat, foot: foot }, overlay(l, 'heat', RT, true)))), title: th });
+      }
+      if (sel.indexOf('plan_water') >= 0) {
+        var w = overlay(l, 'water', RT, true), k = overlay(l, 'sewer', RT, true);
+        if (!w.lines.length && !k.lines.length) return;
+        var tw = 'Půdorys ' + where + ' – vodovod a kanalizace';
+        out.push({ svg: svgUrl(VP.drawPlan(S.heat.rooms, { level: l, width: 760, doc: true, cz: true, ctx: planCtx(), names: names, legend: LEG.water, foot: foot, lines: k.lines.concat(w.lines), marks: k.marks.concat(w.marks), hatch: {} })), title: tw });
+      }
+    });
+    if (sel.indexOf('axo') >= 0 && (RT.water.length || RT.sewer.length)) out.push({ svg: svgUrl(isoSvg(RT, true, 760, '', 70)), title: 'Axonometrie – vodovod a kanalizace (schéma, bez měřítka)' });
+    return out.filter(function (x) { return x.svg; });
   }
   function fxCountsAll() {
     var W = S.water, out = {};
@@ -2562,7 +3652,7 @@
       var area = 0, rows = hr.rooms.map(function (x) {
         var a = num(x.r.area, 0); area += a;
         var how = x.mode === 'only' ? 'podlahové topení' : x.mode === 'both' ? 'podlahové topení + těleso' : x.el > 0 ? 'elektrické těleso' : x.rad > 0 ? 'otopné těleso' : '—';
-        return [roomCz(x.r.name), levelCz(rLevel(x.r)), d1(a), String(num(x.r.t, 20)).replace('.', ','), czInt(x.q), a > 0 ? czInt(x.q / a) : '—', how, isDetail(x.r) ? 'podrobně' : 'měrná ztráta'];
+        return [roomCz(x.r.name), levelCz(rLevel(x.r)), d1(a), String(num(x.r.t, 20)).replace('.', ','), czInt(x.q), a > 0 ? czInt(x.q / a) : '—', how, isGeo(x.r) ? 'z půdorysu' : isDetail(x.r) ? 'podrobně' : 'měrná ztráta'];
       });
       var sec = {
         h: 'Tepelné ztráty objektu',
@@ -2573,6 +3663,11 @@
         tables: [{ caption: 'Tepelné ztráty po místnostech', head: ['Místnost', 'Podlaží', 'Plocha m²', 'θi °C', 'Ztráta W', 'W/m²', 'Vytápění', 'Metoda'], rows: rows, num: [false, false, true, true, true, true, false, false],
           foot: ['Celkem', '', d1(area), '', czInt(hr.total), area > 0 ? czInt(hr.total / area) : '', '', ''] }]
       };
+      if (hr.rooms.some(function (x) { return isGeo(x.r); })) {
+        var uu = uPlan();
+        sec.kv.push(['Součinitele prostupu tepla U', 'stěny ' + d2(uu.wall) + ' · okna ' + d2(uu.win) + ' · dveře ' + d2(uu.door) + ' · strop / střecha ' + d2(uu.roof) + ' · podlaha ' + d2(uu.floor) + ' · stěny k sousedům a nevytápěným prostorům ' + d2(uu.inner) + ' W/(m²·K)']);
+        sec.p.push('Plochy stěn, oken, dveří, stropů a podlah jsou odečteny z půdorysu; konstrukce sousedící s vytápěným bytem počítají s 20 °C, s nevytápěnými prostory s teplotou podle ČSN 06 0210 (schodiště, sklep, garáž, půda).');
+      }
       if (detail) {
         sec.kv.push(['Přirážka na tepelné vazby ΔUtb', String(tbU()).replace('.', ',') + ' W/(m²·K)']);
         sec.tables.push({ caption: 'Rozpis ztrát podrobně zadaných místností (W)', head: ['Místnost', 'Stěny', 'Okna', 'Střecha / strop', 'Podlaha', 'Tepelné vazby', 'Větrání', 'Celkem'], num: [false, true, true, true, true, true, true, true],
@@ -2710,7 +3805,8 @@
       });
     }
 
-    var images = [];
+    var images = planDrawn() ? planDocImages(sel) : [];
+    if (images.length) basis.push('Půdorys sestavený z rozměrů naměřených na místě (světlé rozměry místností, okna a dveře); plochy ochlazovaných konstrukcí a délky potrubí odečteny z půdorysu. Teploty nevytápěných prostor podle ČSN 06 0210.');
     if (on('svg_heat')) { var s1 = svgData('heat'); if (s1) images.push({ svg: s1, caption: 'vytápění' }); }
     if (on('svg_water')) { var s2 = svgData('water'); if (s2) images.push({ svg: s2, caption: 'vodovod' }); }
 
@@ -2851,6 +3947,8 @@
     else v = num(el.value, getPath(path));
     if (path.indexOf('cost.') === 0 && !S.cost) S.cost = costDefaults();
     setPath(path, v);
+    // a new type of building brings its typical U values into the plan (they can be corrected again afterwards)
+    if (path === 'heat.build' && S.plan) S.plan.U = JSON.parse(JSON.stringify(U_PRESET[v] || U_PRESET.new));
     save(); draw();
   });
 

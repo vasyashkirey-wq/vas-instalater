@@ -1,8 +1,8 @@
 // Váš Instalatér — service worker: works offline (shows last loaded data) and shows push notifications.
-var SHELL = 'vi-shell-v20';
+var SHELL = 'vi-shell-v21';
 var DATA = 'vi-data-v1';
 var FILES = [
-  '/app/', '/app/app.css', '/app/app.js', '/app/norms.js', '/app/calc.js', '/app/vendor/qrcode.js', '/app/manifest.webmanifest',
+  '/app/', '/app/app.css', '/app/app.js', '/app/norms.js', '/app/plan.js', '/app/calc.js', '/app/vendor/qrcode.js', '/app/manifest.webmanifest',
   '/app/icon-192.png', '/app/icon-512.png',
   '/assets/fonts/manrope-cyrillic-wght-normal.woff2', '/assets/fonts/manrope-latin-wght-normal.woff2', '/assets/fonts/manrope-latin-ext-wght-normal.woff2'
 ];
@@ -23,7 +23,7 @@ self.addEventListener('fetch', function (e) {
 
   // App data: always fresh from the internet; without internet — the last saved copy.
   if (url.pathname.indexOf('/api/app/') === 0) {
-    if (url.pathname.indexOf('/api/app/public/') === 0 || url.pathname.indexOf('/api/app/auth/') === 0 || url.pathname === '/api/app/backup' || url.pathname === '/api/app/export') return;
+    if (url.pathname.indexOf('/api/app/public/') === 0 || url.pathname.indexOf('/api/app/auth/') === 0 || url.pathname === '/api/app/backup' || url.pathname === '/api/app/export' || url.pathname.indexOf('/underlay/') > 0) return;   // plan photos live in IndexedDB
     e.respondWith(fetch(req).then(function (res) {
       if (res.ok) { var copy = res.clone(); caches.open(DATA).then(function (c) { c.put(req, copy); }); }
       return res;

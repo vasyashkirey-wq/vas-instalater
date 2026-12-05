@@ -1,0 +1,173 @@
+// «План будинку»: the plan from sizes (src/app/plan.js) without a browser. Heat loss of a room from the plan
+// (ČSN EN 12831 simplified, unheated spaces by ČSN 06 0210), walls shared by rooms, the automatic checks,
+// snapping, the templates, the drawings, the photo straightening and the laser meter frames.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const ctxVm = { window: {} };
+vm.createContext(ctxVm);
+vm.runInContext(readFileSync(new URL("../src/app/plan.js", import.meta.url), "utf8"), ctxVm);
+const VP = ctxVm.window.VI_PLAN;
+
+const U = { wall: 0.3, win: 1.2, door: 1.5, roof: 0.2, floor: 0.4, inner: 1.0 };
+const house = (rooms, more = {}) => ({ rooms, te: -12, U, tb: 0.05, H: 2.8, kind: "house", roof: "attic", levels: [0], ...more });
+const room = (id, x, y, w, l, more = {}) => ({ id, name: id, g: [{ x, y, w, l }], h: 2.6, t: 20, level: 0, ext: {}, op: [], ...more });
+const near = (a, b, eps = 0.5) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
+
+test("a free-standing room: walls, window, attic, ground, thermal bridges and air, counted by hand", () => {
+  const r = room("Obývák", 0, 0, 4, 5, { op: [{ id: "w", k: "0t", pos: 1, w: 1.5, h: 1.5, t: "win" }] });
+  const q = VP.loss(r, house([r]));
+  // Δθ = 20 − (−12) = 32 K; walls (4+5)·2·2,8 = 50,4 m² − window 2,25 m²
+  near(q.wall, 48.15 * 0.3 * 32);
+  near(q.win, 2.25 * 1.2 * 32);
+  // attic without heating: θ = θe + 9 = −3 °C (ČSN 06 0210), b = 23/32
+  near(q.roof, 20 * 0.2 * (23 / 32) * 32);
+  // floor on the ground, b = 0,5
+  near(q.floor, 20 * 0.4 * 0.5 * 32);
+  // ΔUtb · Σ(A·b) of the envelope (walls + windows + roof) · Δθ
+  near(q.bridges, 0.05 * (50.4 + 20 * 23 / 32) * 32);
+  // ventilation 0,34 · n · V · Δθ
+  near(q.air, 0.34 * 0.5 * 20 * 2.6 * 32);
+  near(q.total, 462.24 + 86.4 + 92 + 128 + 103.64 + 282.88, 1);
+  assert.equal(q.outLen, 18);
+  assert.equal(q.winA, 2.25);
+});
+
+test("rooms that touch share a wall: heat goes only from the warmer one, nothing leaks outside there", () => {
+  const bath = room("Koupelna", 0, 0, 2, 3, { t: 24 });
+  const bed = room("Ložnice", 2, 0, 4, 3);
+  const all = [bath, bed];
+  const pb = VP.pieces(bath, all).filter((p) => p.kind === "room");
+  assert.equal(pb.length, 1, "the bathroom sees the bedroom behind its right wall");
+  assert.equal(pb[0].room.id, "Ložnice");
+  near(pb[0].len, 3, 0.01);
+  const qb = VP.loss(bath, house(all)), qr = VP.loss(bed, house(all));
+  const inner = qb.items.filter((i) => i.cls === "int");
+  // 3 m × 2,8 m × U inner 1,0 × (24 − 20) K
+  near(inner.reduce((s, i) => s + i.q, 0), 3 * 2.8 * 1.0 * 4, 0.1);
+  assert.equal(qr.items.filter((i) => i.cls === "int").length, 0, "the colder bedroom loses nothing to the bathroom");
+  assert.equal(qr.outLen, 4 + 3 + 4, "the shared wall is not an outer wall");
+});
+
+test("a flat: neighbours at 20 °C take nothing, the staircase by the floor, nothing through the floor and ceiling", () => {
+  const r = room("Pokoj", 0, 0, 4, 4, { ext: { "0l": "nb", "0r": "nb", "0b": "stair" } });
+  const ctx = { ...house([r]), kind: "flat", flat: { above: "nb", below: "nb", fl: 1 } };
+  const q = VP.loss(r, ctx);
+  assert.equal(q.roof, 0);
+  assert.equal(q.floor, 0);
+  const st = q.items.find((i) => i.cls === "stair");
+  // ground floor staircase 0 °C (ČSN 06 0210): b = 20 / 32, the inner wall U
+  near(st.b, 20 / 32, 0.001);
+  assert.equal(st.U, 1.0);
+  assert.ok(!q.items.some((i) => i.cls === "nb"), "a heated neighbour flat: no loss");
+  // higher up the staircase is warmer: +3 °C on floors 2–4, +6 °C from the 5th
+  assert.equal(VP.thetaOf("stair", { ...ctx, flatFl: 3 }, 0), 3);
+  assert.equal(VP.thetaOf("stair", { ...ctx, flatFl: 6 }, 0), 6);
+  assert.equal(VP.thetaOf("cellar", ctx, 0), 5);
+  assert.equal(VP.thetaOf("garage", ctx, 0), -3);
+});
+
+test("two storeys: the part of a ground floor room under the upper storey loses nothing upwards", () => {
+  const low = room("Dole", 0, 0, 6, 4), up = room("Nahoře", 0, 0, 3, 4, { level: 1 });
+  const ctx = house([low, up], { levels: [0, 1] });
+  const q = VP.loss(low, ctx);
+  // 12 m² are covered by the room above; the other 12 m² are a flat roof (exterior)
+  const roof = q.items.filter((i) => i.el === "roof");
+  assert.equal(roof.length, 1);
+  near(roof[0].A, 12, 0.01);
+  assert.equal(roof[0].cls, "out");
+  // the upper room: its own floor stands on the heated room below — no loss there
+  assert.equal(VP.loss(up, ctx).floor, 0);
+});
+
+test("checks: overlapping rooms, a forgotten gap, a living room without a window, a lone room", () => {
+  const a = room("Kuchyně", 0, 0, 4, 4), b = room("Pokoj", 3.5, 0, 4, 4);
+  const codes = (all) => VP.checks(all, house(all)).map((c) => c.code);
+  assert.ok(codes([a, b]).includes("overlap"));
+  const c = room("Ložnice", 4.6, 0, 4, 4, { op: [{ id: "w", k: "0t", pos: 1, w: 1.2, h: 1.5, t: "win" }] });
+  const d = room("Obývák", 0, 0, 4, 4, { op: [{ id: "w", k: "0t", pos: 1, w: 1.2, h: 1.5, t: "win" }] });
+  assert.ok(codes([d, c]).includes("gap"), "0,6 m between two rooms is reported");
+  assert.ok(codes([a]).includes("nowin"));
+  const e = room("Sklad", 20, 20, 2, 2, { nh: true });
+  assert.ok(codes([d, room("Chodba", 4, 0, 2, 4, { t: 15 }), e]).includes("island"));
+});
+
+test("dragging snaps to the neighbour's wall, otherwise to a 5 cm grid", () => {
+  const a = room("A", 0, 0, 4, 4), b = room("B", 4.3, 0, 3, 4);
+  const mv = VP.snapMove(b, [a, b], -0.18, 0.02);
+  assert.equal(mv.dx, -0.3, "stuck to the right wall of A");
+  assert.equal(mv.sx, true);
+  const free = VP.snapMove(b, [a, b], 3.03, 0);
+  assert.equal(free.sx, false);
+  near(free.dx, 3.05, 0.001);
+});
+
+test("templates: every one is a clean plan with plausible heat loss per m²", () => {
+  for (const t of VP.TEMPLATES) {
+    const rooms = t.rooms(), levels = t.floors > 1 ? [0, 1] : [0];
+    const ctx = house(rooms, { kind: t.kind, flat: t.flat, roof: t.roof || "attic", levels });
+    const bad = VP.checks(rooms, ctx).filter((c) => ["overlap", "gap", "island", "small"].includes(c.code));
+    assert.equal(bad.length, 0, `${t.k}: ${JSON.stringify(bad)}`);
+    const heated = rooms.filter((r) => !r.nh), area = heated.reduce((s, r) => s + VP.area(r), 0);
+    const total = heated.reduce((s, r) => s + VP.loss(r, ctx).total, 0), wm2 = total / area;
+    assert.ok(wm2 > 15 && wm2 < 90, `${t.k}: ${Math.round(wm2)} W/m²`);
+    const svg = VP.drawPlan(rooms, { level: 0, width: 760, doc: true, cz: true, ctx });
+    assert.ok(svg.startsWith("<svg") && svg.endsWith("</svg>"));
+    assert.equal((svg.match(/data-room="/g) || []).length, VP.onLevel(rooms, 0).length);
+  }
+});
+
+test("radiators stand under windows; without an outer wall — along a wall, not in the middle of the room", () => {
+  const living = room("Pokoj", 0, 0, 5, 4, { op: [{ id: "w", k: "0t", pos: 1.5, w: 2, h: 1.5, t: "win" }] });
+  const [p] = VP.radPoints(living, [living], 1);
+  near(p.x, 2.5, 0.01);
+  near(p.y, 0.12, 0.01);
+  const hall = room("Předsíň", 0, 0, 4, 2, { ext: { "0t": "nb", "0r": "nb", "0b": "stair", "0l": "nb" }, op: [{ id: "d", k: "0b", pos: 1, w: 0.9, h: 2, t: "door" }] });
+  const [h] = VP.radPoints(hall, [hall], 1);
+  assert.ok(h.y < 0.2 || h.y > 1.8 || h.x < 0.2 || h.x > 3.8, `by a wall: ${JSON.stringify(h)}`);
+  assert.ok(!(h.y > 1.8), "not on the wall with the door");
+});
+
+test("drawings: dimensions in mm in the document, labels never on top of each other", () => {
+  const rooms = VP.TEMPLATES.find((t) => t.k === "f2kk").rooms();
+  const svg = VP.drawPlan(rooms, { level: 0, width: 760, doc: true, cz: true, names: {}, marks: [
+    { x: 7, y: 4.5, kind: "stack", text: "stoupačka DN 110" }, { x: 7, y: 4.5, kind: "fx", text: "WC Um" }, { x: 7.1, y: 4.5, kind: "meter", text: "vodoměr" }
+  ] });
+  assert.ok(svg.includes(">8400<"), "the overall size 8,4 m is written as 8400");
+  const ys = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*paint-order="stroke">(stoupačka DN 110|WC Um|vodoměr)</g)].map((m) => Number(m[2]));
+  assert.equal(ys.length, 3);
+  assert.equal(new Set(ys).size, 3, `three labels at one place are moved apart: ${ys}`);
+  const iso = VP.drawIso({ width: 600, cz: true, lines: [{ pts: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 3 }], label: "HT 110" }], marks: [], floors: [] });
+  assert.ok(iso.includes("HT 110"));
+});
+
+test("photo of a paper plan: the 4 corners are straightened onto a rectangle", () => {
+  const src = [{ x: 10, y: 12 }, { x: 205, y: 30 }, { x: 190, y: 160 }, { x: 25, y: 140 }];
+  const dst = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 70 }, { x: 0, y: 70 }];
+  const H = VP.homography(src, dst);
+  src.forEach((p, i) => { const q = VP.applyH(H, p.x, p.y); near(q.x, dst[i].x, 1e-6); near(q.y, dst[i].y, 1e-6); });
+  // a 4 × 4 picture: the left half black, the right half white; straightened 1:1 it stays the same
+  const data = new Uint8ClampedArray(4 * 4 * 4);
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const v = x < 2 ? 0 : 255, o = (y * 4 + x) * 4; data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255; }
+  const out = VP.warp({ width: 4, height: 4, data }, [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }], 4, 4);
+  assert.equal(out.data[(1 * 4 + 0) * 4], 0);
+  assert.ok(out.data[(1 * 4 + 2) * 4 + 0] > 120, "right half stays light");
+  assert.equal(VP.homography([{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }, { x: 3, y: 3 }], dst), null, "corners on one line are refused");
+});
+
+test("laser meters: Bosch GLM and Leica DISTO frames give metres; nonsense is ignored; no Bluetooth — a clear message", async () => {
+  const f = new DataView(new ArrayBuffer(16));
+  [0xC0, 0x55, 0x10, 0x06].forEach((b, i) => f.setUint8(i, b));
+  f.setFloat32(7, 3.457, true);
+  assert.equal(VP.parseBosch(f), 3.457);
+  f.setUint8(2, 0x11);
+  assert.equal(VP.parseBosch(f), null, "another kind of frame");
+  const l = new DataView(new ArrayBuffer(4));
+  l.setFloat32(0, 2.105, true);
+  assert.equal(VP.parseLeica(l), 2.105);
+  l.setFloat32(0, -1, true);
+  assert.equal(VP.parseLeica(l), null);
+  await assert.rejects(VP.laserConnect(() => {}, {}), /Bluetooth/);
+});
