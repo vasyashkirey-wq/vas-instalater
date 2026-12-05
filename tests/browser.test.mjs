@@ -65,6 +65,15 @@ const noHorizontalScroll = async (page, what) => {
   assert.ok(extra <= 0, `${what}: page is ${extra}px wider than the screen`);
 };
 const appApi = (path) => fetch(`${srv.base}/api/app/${path}`, { headers: { cookie: ownerCookie } }).then((r) => r.json());
+const appSend = async (method, path, body) => {
+  const r = await fetch(`${srv.base}/api/app/${path}`, { method, headers: { cookie: ownerCookie, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await r.json();
+  assert.ok(r.ok, `${method} ${path}: ${r.status} ${JSON.stringify(data)}`);
+  return data;
+};
+const logIn = (ctx) => ctx.addCookies([{ name: "vi_s", value: ownerCookie.slice(5), url: srv.base }]);
+const pragueToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague" }).format(new Date());
+const ownerId = async () => (await appApi("team")).users.find((u) => u.role === "owner").id;
 
 test("website on a phone: pages render without errors and fit the screen", { skip }, (t) => screenshotOnFailure(t, async () => {
   const { ctx, page, errors, failed } = await open(PHONE);
@@ -167,7 +176,7 @@ test("app on a phone: log in, create a job, find it in the lists", { skip }, (t)
 
 test("app on a computer: sidebar, week board and client table", { skip }, (t) => screenshotOnFailure(t, async () => {
   const { ctx, page, errors, failed } = await open(DESK);
-  await ctx.addCookies([{ name: "vi_s", value: ownerCookie.slice(5), url: srv.base }]);
+  await logIn(ctx);
   await page.goto(srv.base + "/app/#/");
   await page.locator(".sb-brand").waitFor({ state: "visible" });
   const bar = await page.locator("#tabbar").boundingBox();
@@ -192,4 +201,152 @@ test("app on a computer: sidebar, week board and client table", { skip }, (t) =>
   assert.deepEqual(errors, []);
   assert.deepEqual(failed, []);
   await ctx.close();
+}));
+
+test("week board on a computer: drag a job to another day; clashes and days off are marked", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { ctx, page, errors, failed } = await open(DESK);
+  await logIn(ctx);
+  await page.goto(srv.base + "/app/#/zayavky");
+  await page.locator(".wk").waitFor({ state: "visible" });
+  const days = await page.locator(".wk-col").evaluateAll((els) => els.map((e) => e.dataset.d));
+  const [dayA, dayB] = [days[1], days[3]];
+  const me = await ownerId();
+  const j1 = await appSend("POST", "jobs", { client_name: "Ranní Klient", title: "Ranní", start_at: `${dayA}T09:00`, worker_id: me });
+  const j2 = await appSend("POST", "jobs", { client_name: "Druhý Klient", title: "Druhý", start_at: `${dayA}T10:00`, worker_id: me });
+  assert.equal(j2.warnings.length, 1, "the server warns about the clash too");
+  await appSend("POST", "absences", { date_from: dayB, note: "Lékař" });
+  await page.reload();
+  const colA = page.locator(`.wk-col[data-d="${dayA}"]`), colB = page.locator(`.wk-col[data-d="${dayB}"]`);
+  await colA.locator(".wk-job.clash").first().waitFor();
+  assert.equal(await colA.locator(".wk-job.clash").count(), 2, "both jobs of the clash are marked");
+  assert.match(await colB.locator(".wk-off").textContent(), /вихідний/);
+  assert.ok(await page.locator(".wk-hint").isVisible(), "the board explains dragging");
+
+  await page.locator(`[data-drag="${j2.id}"]`).dragTo(colB);
+  const warn = page.locator("#dlg .warn-list");
+  await warn.waitFor();
+  assert.match(await warn.textContent(), /цього дня не працює \(Lékař\)/);
+  await page.locator("#dlg [data-close]").click();
+  assert.equal((await appApi(`jobs/${j2.id}`)).start_at, `${dayB}T10:00`, "same time, new day");
+  await colB.locator(`[data-drag="${j2.id}"]`).waitFor();
+  assert.equal(await colA.locator(".wk-job.clash").count(), 0, "no clash left on the first day");
+
+  // A new request without a time, dragged from the top onto a day: 8:00 that day
+  const fresh = await appSend("POST", "jobs", { client_name: "Bez Termínu", title: "Kdykoli" });
+  await page.reload();
+  await page.locator(`.wk-col[data-d="${days[4]}"]`).waitFor();
+  await page.locator(`.card[data-drag="${fresh.id}"]`).dragTo(page.locator(`.wk-col[data-d="${days[4]}"]`));
+  await page.locator(`.wk-col[data-d="${days[4]}"] [data-drag="${fresh.id}"]`).waitFor();
+  assert.equal((await appApi(`jobs/${fresh.id}`)).start_at, `${days[4]}T08:00`);
+  assert.ok(j1.id);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
+test("app on a phone: «Їду» asks when, offers the message to the client, then «На місці»", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  const { id } = await appSend("POST", "jobs", { client_name: "Petra Malá", client_phone: "+420 605 111 333", title: "Kotel", address: "Slezská 3, Praha 2", start_at: `${pragueToday()}T21:00`, worker_id: await ownerId() });
+  await page.goto(`${srv.base}/app/#/job/${id}`);
+  await page.locator('[data-act="pGo"]').click();
+  await page.locator('#dlg [data-act="etaPick"][data-m="15"]').click();
+  const eta = await page.locator('#dlg input[name="eta"]').inputValue();
+  assert.match(eta, /^\d\d:\d\d$/);
+  await page.locator('#dlg button[type="submit"]').click();
+  const bubble = page.locator("#dlg .bubble");
+  await bubble.waitFor();
+  assert.ok((await bubble.textContent()).includes(eta), "the message says when we will be there");
+  assert.match(await page.locator('#dlg a[href^="sms:"]').getAttribute("href"), /^sms:\+420605111333\?body=/);
+  await page.locator("#dlg [data-close]").click();
+  let j = await appApi(`jobs/${id}`);
+  assert.ok(j.onway_at);
+  assert.equal(j.eta, eta);
+
+  await page.locator('[data-act="pArrive"]').click();
+  await page.locator('[data-act="pReset"]').waitFor();
+  j = await appApi(`jobs/${id}`);
+  assert.ok(j.arrived_at);
+  assert.equal(j.time_log.length, 1, "the work timer is running");
+  await noHorizontalScroll(page, "job on site");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
+test("a client confirms the estimate on a phone: name, signature with a finger, consent", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { id } = await appSend("POST", "jobs", { client_name: "Jana Podpisová", client_phone: "+420 606 222 444", title: "Nový kohout" });
+  await appSend("PATCH", `jobs/${id}`, { items: [{ kind: "work", name: "Montáž", unit: "шт", price: 900, qty: 1 }, { kind: "mat", name: "Kohout", unit: "шт", price: 450, qty: 2 }] });
+  const { public_token } = await appSend("POST", `jobs/${id}/share`);
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await page.goto(`${srv.base}/api/app/public/rozpocet/${public_token}`);
+  const form = page.locator("form#acc");
+  await form.waitFor();
+  assert.equal(await form.locator('input[name="name"]').inputValue(), "Jana Podpisová", "the name is filled in");
+  await form.locator('button[type="submit"]').click();
+  assert.match(await form.locator(".err").textContent(), /Podepište se/);
+
+  const box = await form.locator("canvas").boundingBox();
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 20 + i * 18, box.y + box.height / 2 + (i % 2 ? -14 : 14));
+  await page.mouse.up();
+  await form.locator('button[type="submit"]').click();
+  assert.match(await form.locator(".err").textContent(), /souhlas/);
+  await form.locator('input[name="agree"]').check();
+  await Promise.all([page.waitForLoadState("load"), form.locator('button[type="submit"]').click()]);
+  await page.getByText("✓ Potvrzeno").waitFor();
+  assert.ok(await page.locator('img[alt="Podpis zákazníka"]').isVisible());
+  await noHorizontalScroll(page, "confirmed estimate");
+  const j = await appApi(`jobs/${id}`);
+  assert.equal(j.quote_accepted_name, "Jana Podpisová");
+  assert.equal(j.quote_accepted_total, 1800);
+  assert.match(j.quote_signature, /^data:image\/png;base64,/);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+
+  // The owner sees it on the home screen
+  const owner = await open(DESK);
+  await logIn(owner.ctx);
+  await owner.page.goto(srv.base + "/app/#/");
+  const banner = owner.page.locator(`a.banner.ok[href="#/job/${id}"]`);
+  await banner.waitFor();
+  assert.match(await banner.textContent(), /Клієнт підтвердив кошторис/);
+  assert.deepEqual(owner.errors, []);
+  await owner.ctx.close();
+}));
+
+test("app: money, log, trash, service and team screens on a phone and on a computer", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const screens = [["#/zvit", "Гроші"], ["#/kasa", "Каса"], ["#/borhy", "Борги"], ["#/vytraty", "Витрати фірми"], ["#/zarplata", "Зарплата"],
+    ["#/zhurnal", "Журнал змін"], ["#/koshyk", "Кошик"], ["#/servis", "Сервіс і відгуки"], ["#/komanda", "Команда"]];
+  for (const [name, opts] of [["phone", PHONE], ["computer", DESK]]) {
+    const { ctx, page, errors, failed } = await open(opts);
+    await logIn(ctx);
+    for (const [hash, title] of screens) {
+      await page.goto(srv.base + "/app/" + hash);
+      await page.locator("#app h1", { hasText: title }).first().waitFor({ timeout: 8000 });
+      await page.waitForLoadState("networkidle");
+      await noHorizontalScroll(page, `${hash} on a ${name}`);
+    }
+    // The change log lists what happened in the tests above
+    await page.goto(srv.base + "/app/#/zhurnal");
+    await page.getByText(/Створив заявку №\d+ «Kotel»/).first().waitFor();
+
+    // A company expense added through the dialog shows up in the list and in the month's sum
+    if (name === "computer") {
+      await page.goto(srv.base + "/app/#/vytraty");
+      await page.locator('[data-act="add"]').first().click();
+      await page.locator('#dlg select[name="category"]').selectOption("fuel");
+      await page.fill('#dlg input[name="amount"]', "1350");
+      await page.fill('#dlg input[name="note"]', "Shell, plná nádrž");
+      await page.locator('#dlg button[type="submit"]').click();
+      await page.getByText("Shell, plná nádrž").waitFor();
+      const ex = await appApi(`expenses?month=${pragueToday().slice(0, 7)}`);
+      assert.equal(ex.total, 1350);
+    }
+    assert.deepEqual(errors, [], name);
+    assert.deepEqual(failed, [], name);
+    await ctx.close();
+  }
 }));

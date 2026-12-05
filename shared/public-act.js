@@ -8,6 +8,15 @@ const czDate = (iso) => {
   const d = new Date(String(iso).replace(" ", "T").slice(0, 19) + (String(iso).length <= 10 ? "T12:00:00" : ""));
   return isNaN(d) ? "" : `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
 };
+// "2026-12-05 13:20:00" (UTC from the database) → "5. 12. 2026 v 14:20" in Prague time
+const czDateTime = (iso) => {
+  const d = new Date(String(iso || "").replace(" ", "T") + (/Z$/.test(iso) ? "" : "Z"));
+  if (isNaN(d)) return "";
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.day}. ${p.month}. ${p.year} v ${p.hour}:${p.minute}`;
+};
+const plusDays = (iso, n) => { const d = new Date(String(iso || new Date().toISOString()).slice(0, 10) + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString(); };
 // SPAYD MSG must stay simple ASCII
 const ascii = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9 .,-]/g, "").slice(0, 60);
 
@@ -51,7 +60,9 @@ export function renderPublicAct({ job, client, photos, settings: s, base, kind }
   const isRozpocet = kind === "rozpocet";
   const total = (job.work_total || 0) + (job.mat_total || 0);
   const issued = job.done_at || job.created_at;
-  const due = new Date(Date.now() + 14 * 86400000).toISOString();
+  // Due date is fixed from the invoice date (it used to move with every opening of the page)
+  const dueDays = Number.isFinite(Number(s.due_days)) ? Number(s.due_days) : 14;
+  const due = plusDays(issued, dueDays);
   const paid = !isRozpocet && job.status === "paid";
   const qr = !paid && !isRozpocet && total > 0 && s.iban ? spayd({ iban: s.iban, amount: total, vs: job.invoice_no, msg: `Faktura ${job.invoice_no || job.id}` }) : "";
   const pic = (p) => `${base}/api/app/public/photo/${job.public_token}/${p.id}`;
@@ -81,6 +92,18 @@ figure{margin:0 0 12px}
 figcaption{font-weight:700;margin-bottom:6px}
 .ph{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .ph img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:#eee}
+form.acc{display:flex;flex-direction:column;gap:12px}
+form.acc label{display:flex;flex-direction:column;gap:6px;font-weight:700}
+form.acc input[type=text]{min-height:48px;border:1px solid #CDD1CB;border-radius:12px;padding:0 14px;font:600 16px Manrope,sans-serif}
+form.acc .chk{flex-direction:row;align-items:flex-start;gap:10px;font-weight:600}
+form.acc .chk input{width:22px;height:22px;margin:1px 0 0;flex:none}
+.pad{position:relative;height:170px;border:1.5px dashed #B9BFB8;border-radius:12px;background:#FCFCFA}
+.pad canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.pad span{position:absolute;left:14px;bottom:10px;color:#8A9199;font-size:13px;pointer-events:none}
+.pad button{position:absolute;right:8px;top:8px;border:1px solid #CDD1CB;background:#fff;border-radius:8px;padding:6px 10px;font:600 13px Manrope,sans-serif;cursor:pointer}
+.err{color:#B42318;font-weight:700;margin:0}
+.ok-line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+@media print{form.acc{display:none}}
 </style></head>
 <body><main>
 <section class="card head">
@@ -109,6 +132,8 @@ ${qr ? `<section class="card pay"><div id="qr" data-spayd="${esc(qr)}" role="img
 
 ${before.length || after.length ? `<section class="card"><h2>Fotodokumentace</h2>${gallery(before, "Před")}${gallery(after, "Po")}</section>` : ""}
 
+${isRozpocet ? acceptBlock(job, client, total) : ""}
+
 ${isRozpocet ? "" : `<section class="card">
   <h2>Předávací protokol</h2>
   <p style="margin-top:0">Zákazník převzal provedené práce bez výhrad.${job.note ? " " + esc(job.note) : s.warranty ? ` Záruka na práci ${esc(s.warranty)} měsíců.` : ""}</p>
@@ -118,11 +143,59 @@ ${isRozpocet ? "" : `<section class="card">
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button>
 ${s.review_link && !isRozpocet ? `<a class="btn" style="background:#15202B" href="${esc(s.review_link)}">Ohodnotit nás na Googlu ★</a>` : ""}</div>
 </main>
+${isRozpocet && canAccept(job, total) ? ACCEPT_SCRIPT : ""}
 ${qr ? `<script src="/app/vendor/qrcode.js"></script><script>
 (function(){var el=document.getElementById('qr');var q=qrcode(0,'M');q.addData(el.dataset.spayd);q.make();el.innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true});})();
 </script>` : ""}
 </body></html>`;
 }
+
+// ---- Souhlas s rozpočtem: the client confirms online (name, consent, signature) ----
+const canAccept = (job, total) => ["new", "planned"].includes(job.status) && total > 0 && !(job.quote_accepted_at && job.quote_accepted_total === total);
+function acceptBlock(job, client, total) {
+  const same = job.quote_accepted_at && job.quote_accepted_total === total;
+  if (same) {
+    return `<section class="card" id="souhlas"><h2>Souhlas s rozpočtem</h2>
+  <div class="ok-line"><span class="paid">✓ Potvrzeno</span><span>${czDateTime(job.quote_accepted_at)} — ${esc(job.quote_accepted_name || "")}</span></div>
+  ${job.quote_signature ? `<div class="sign" style="margin-top:10px"><img src="${job.quote_signature}" alt="Podpis zákazníka"><div class="muted">Podpis zákazníka</div></div>` : ""}
+  <p class="muted" style="margin:10px 0 0">Děkujeme, ozveme se vám a domluvíme termín.</p></section>`;
+  }
+  if (!canAccept(job, total)) return "";
+  return `<section class="card" id="souhlas"><h2>Souhlas s rozpočtem</h2>
+  ${job.quote_accepted_at ? `<p class="muted" style="margin-top:0">Rozpočet byl po vašem potvrzení změněn (původně ${kc(job.quote_accepted_total)}). Potvrďte prosím novou částku.</p>` : `<p class="muted" style="margin-top:0">Pokud s rozpočtem souhlasíte, potvrďte ho prosím zde. Ušetříte si telefonát a my můžeme rovnou objednat materiál.</p>`}
+  <form class="acc" id="acc" data-total="${total}" novalidate>
+    <label>Jméno a příjmení<input type="text" name="name" value="${esc(client?.name || "")}" autocomplete="name" required></label>
+    <div><div style="font-weight:700;margin-bottom:6px">Podpis</div><div class="pad"><canvas aria-label="Pole pro podpis"></canvas><span>Podepište se prstem nebo myší</span><button type="button" id="clr">Smazat</button></div></div>
+    <label class="chk"><input type="checkbox" name="agree"> <span>Souhlasím s rozpočtem na <b>${kc(total)}</b> a objednávám uvedené práce.</span></label>
+    <p class="err" role="alert"></p>
+    <button class="btn" type="submit">Potvrdit objednávku</button>
+  </form></section>`;
+}
+const ACCEPT_SCRIPT = `<script>
+(function(){
+  var f=document.getElementById('acc');if(!f)return;
+  var c=f.querySelector('canvas'),x=c.getContext('2d'),err=f.querySelector('.err'),dirty=false,down=false;
+  function size(){var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);x.lineWidth=2.4;x.lineCap='round';x.lineJoin='round';x.strokeStyle='#1D3A5C';dirty=false;}
+  size();window.addEventListener('resize',function(){if(!dirty)size();});
+  function pos(e){var r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top];}
+  c.addEventListener('pointerdown',function(e){down=true;c.setPointerCapture(e.pointerId);var p=pos(e);x.beginPath();x.moveTo(p[0],p[1]);});
+  c.addEventListener('pointermove',function(e){if(!down)return;var p=pos(e);x.lineTo(p[0],p[1]);x.stroke();dirty=true;f.querySelector('.pad span').style.display='none';});
+  c.addEventListener('pointerup',function(){down=false;});
+  document.getElementById('clr').onclick=function(){x.clearRect(0,0,c.width,c.height);dirty=false;f.querySelector('.pad span').style.display='';};
+  f.onsubmit=function(e){
+    e.preventDefault();err.textContent='';
+    if(!f.elements['name'].value.trim()){err.textContent='Napište prosím své jméno.';return;}
+    if(!dirty){err.textContent='Podepište se prosím prstem nebo myší do rámečku.';return;}
+    if(!f.elements['agree'].checked){err.textContent='Potvrďte prosím souhlas s rozpočtem.';return;}
+    var w=420,h=Math.round(w*c.height/c.width),t=document.createElement('canvas');t.width=w;t.height=h;t.getContext('2d').drawImage(c,0,0,w,h);
+    var b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='Odesílám…';
+    fetch(location.pathname.replace(/\\/$/,'')+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.elements['name'].value.trim(),agree:true,total:Number(f.dataset.total),signature:t.toDataURL('image/png')})})
+      .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||'Chyba '+r.status);});})
+      .then(function(){location.reload();})
+      .catch(function(e2){err.textContent=e2.message||'Nepodařilo se odeslat. Zkuste to prosím znovu.';b.disabled=false;b.textContent='Potvrdit objednávku';});
+  };
+})();
+</script>`;
 
 // ---- Protokol o tlakové zkoušce (voda: ČSN EN 806-4, topení: ČSN EN 14336) ----
 const n1 = (v) => (v == null || v === "" ? "—" : String(v).replace(".", ","));

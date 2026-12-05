@@ -1,5 +1,5 @@
 // Váš Instalatér — service worker: works offline (shows last loaded data) and shows push notifications.
-var SHELL = 'vi-shell-v18';
+var SHELL = 'vi-shell-v19';
 var DATA = 'vi-data-v1';
 var FILES = [
   '/app/', '/app/app.css', '/app/app.js', '/app/calc.js', '/app/vendor/qrcode.js', '/app/manifest.webmanifest',
@@ -23,7 +23,7 @@ self.addEventListener('fetch', function (e) {
 
   // App data: always fresh from the internet; without internet — the last saved copy.
   if (url.pathname.indexOf('/api/app/') === 0) {
-    if (url.pathname.indexOf('/api/app/public/') === 0 || url.pathname.indexOf('/api/app/auth/') === 0 || url.pathname === '/api/app/backup') return;
+    if (url.pathname.indexOf('/api/app/public/') === 0 || url.pathname.indexOf('/api/app/auth/') === 0 || url.pathname === '/api/app/backup' || url.pathname === '/api/app/export') return;
     e.respondWith(fetch(req).then(function (res) {
       if (res.ok) { var copy = res.clone(); caches.open(DATA).then(function (c) { c.put(req, copy); }); }
       return res;
