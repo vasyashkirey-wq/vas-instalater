@@ -16,7 +16,7 @@ content:
     format: json
     fields:
       - { name: telefon, label: "Телефон (основний)", type: string, required: true, description: "Наприклад: +420 777 123 456. На нього ведуть кнопки «Зателефонувати», WhatsApp і Viber" }
-      - { name: telefon_popis_cz, label: "Підпис основного номера (чеською)", type: string, description: "Видно лише тоді, коли є другий номер. Наприклад: Petr або Kancelář. Можна залишити порожнім" }
+      - { name: telefon_popis_cz, label: "Підпис основного номера (чеською)", type: string, description: "Видно лише тоді, коли є другий номер. Наприклад: Petro або Kancelář. Можна залишити порожнім" }
       - { name: telefon_popis_ua, label: "Підпис основного номера (українською)", type: string, description: "Порожньо — береться чеський підпис" }
       - { name: telefon_popis_en, label: "Підпис основного номера (англійською)", type: string, description: "Порожньо — береться чеський підпис" }
       - { name: telefon2, label: "Другий телефон", type: string, description: "Необовʼязково. Наприклад: +420 777 654 321. Порожньо — на сайті тільки основний номер" }
