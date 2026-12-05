@@ -441,3 +441,105 @@ test("calculator: a job's calculation is saved for the team, annual heating cost
   assert.deepEqual(failed, []);
   await ctx.close();
 }));
+
+test("plan from sizes on a phone: template, a room drawn with a finger, a window by a tap, the photo of a paper plan, drawings in the Czech document", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const job = await appSend("POST", "jobs", { title: "Byt 2+kk", address: "Lipová 7, Praha" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="plan"]').click();
+
+  // 1 · Тип: a flat from the 2+kk template
+  await page.locator('[data-act="pKind"][data-v="flat"]').click();
+  await page.locator('[data-act="pTpl"]').nth(1).click();
+  await page.locator(".psteps li.on", { hasText: "Кімнати" }).waitFor();
+  assert.equal(await page.locator("#planCv svg [data-room]").count(), 5);
+  await noHorizontalScroll(page, "plan: rooms");
+
+  // 2 · Кімнати: a tap selects a room; a finger drawn over an empty place makes a new one
+  await page.locator("#planCv svg [data-room]").first().tap();
+  await page.locator('[data-act="pGeo"]').waitFor();
+  const svg = page.locator("#planCv svg");
+  await svg.scrollIntoViewIfNeeded();
+  const box = await svg.boundingBox();
+  const k = (await svg.getAttribute("data-k")).split(",").map(Number), ratio = box.width / (await svg.evaluate((s) => s.viewBox.baseVal.width));
+  const at = (x, y) => [box.x + (k[1] + x * k[0]) * ratio, box.y + (k[2] + y * k[0]) * ratio];
+  // the 2+kk is 8,4 × 6,2 m; below it there are 2 m of free space for drawing: a 3 × 1,6 m room at y 6,3 → 7,9 m
+  const [x0, y0] = at(0, 6.3), [x1, y1] = at(3, 7.9);
+  await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 4 }); await page.mouse.move(x1, y1, { steps: 4 }); await page.mouse.up();
+  await page.locator("#dlg form").waitFor();
+  await page.fill('#dlg [name="name"]', "Komora");
+  await page.locator('#dlg [name="nh"]').check();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator("#planCv svg [data-room]").nth(5).waitFor();
+  const komora = await page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")).heat.rooms.find((r) => r.name === "Komora"));
+  assert.ok(komora && komora.nh && Math.abs(komora.g[0].w - 3) < 0.11 && Math.abs(komora.g[0].l - 1.6) < 0.11, `drawn room: ${JSON.stringify(komora && komora.g)}`);
+
+  // 3 · Вікна й двері: a tap on the bedroom's right wall adds a window
+  await page.locator('[data-act="pStep"][data-v="open"]').first().click();
+  const s3 = page.locator("#planCv svg");
+  await s3.scrollIntoViewIfNeeded();
+  const b3 = await s3.boundingBox(), k3 = (await s3.getAttribute("data-k")).split(",").map(Number), r3 = b3.width / (await s3.evaluate((s) => s.viewBox.baseVal.width));
+  const before = await page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")).heat.rooms.find((r) => r.name === "Спальня").op.length);
+  await page.mouse.click(b3.x + (k3[1] + 8.38 * k3[0]) * r3, b3.y + (k3[2] + 2.5 * k3[0]) * r3);
+  await page.getByText(/Вікно 1,2 × 1,5 м/).waitFor();
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")).heat.rooms.find((r) => r.name === "Спальня"));
+  assert.equal(after.op.length, before + 1);
+  assert.equal(after.op[after.op.length - 1].k, "0r");
+
+  // the photo of a paper plan under the drawing: 4 corners → straightened, kept for the team
+  await page.locator('[data-act="pStep"][data-v="rooms"]').first().click();
+  const png = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 400; c.height = 300; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 400, 300); g.lineWidth = 6; g.strokeRect(50, 40, 300, 220); return c.toDataURL("image/png").split(",")[1]; });
+  await page.locator('[data-act="pPhoto"]').click();
+  await page.locator("#dlg input[type=file]").setInputFiles({ name: "plan.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  const ph = page.locator("#phx:not([hidden])");
+  await ph.waitFor();
+  for (const [fx, fy] of [[50, 40], [350, 40], [350, 260], [50, 260]]) { const b = await ph.boundingBox(); await page.mouse.click(b.x + fx / 400 * b.width, b.y + fy / 300 * b.height); }
+  await page.fill('#dlg [name="pw"]', "8,4");
+  await page.fill('#dlg [name="pl"]', "6,2");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator("#planCv svg image").waitFor();
+
+  // 5 · Перевірка: checks, the heat map, the drawings; «Застосувати» fills the other calculations
+  await page.locator('[data-act="pStep"][data-v="check"]').first().click();
+  await page.locator(".pscale").waitFor();
+  await page.getByText("Найслабше місце").waitFor();
+  for (const d of ["water", "sewer", "axo"]) { await page.locator(`[data-act="pDraw"][data-v="${d}"]`).click(); await page.locator(".plan-cv svg").last().waitFor(); }
+  await noHorizontalScroll(page, "plan: check");
+  await page.locator('[data-act="pApply"]').click();
+  const st = await page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")));
+  assert.ok(st.water.lines.length >= 5, "water: a line for every fixture");
+  assert.ok(st.sewer.conn > 0.5 && st.sewer.conn < 6, `sewer branch length from the plan: ${st.sewer.conn}`);
+
+  // saved for the team: the calculation and the photo (R2)
+  let calcs = [];
+  for (let i = 0; i < 40 && !calcs.length; i++) { await page.waitForTimeout(250); calcs = await appApi(`calcs?job=${job.id}`); }
+  assert.equal(calcs.length, 1);
+  let under = null;
+  for (let i = 0; i < 40 && !(under && under.srv); i++) { await page.waitForTimeout(250); under = ((await appApi(`calcs/${calcs[0].id}`)).data.plan.under || {})[0]; }
+  assert.ok(under && under.srv, "the photo reached the team storage");
+  const img = await fetch(`${srv.base}/api/app/calcs/${calcs[0].id}/underlay/${under.key}`, { headers: { cookie: ownerCookie } });
+  assert.equal(img.status, 200);
+  assert.match(img.headers.get("content-type"), /^image\//);
+  assert.equal((await fetch(`${srv.base}/api/app/calcs/${calcs[0].id}/underlay/${under.key}`)).status, 401, "not for strangers");
+  assert.equal((await fetch(`${srv.base}/api/app/calcs/${calcs[0].id}/underlay/NOT-A-KEY`, { headers: { cookie: ownerCookie } })).status, 404);
+
+  // the Czech document: floor plans with heating and with water + sewer, the axonometry
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  const heads = await doc.locator(".scheme h2").allInnerTexts();
+  assert.deepEqual(heads.map((h) => h.toLowerCase()), ["půdorys bytu – vytápění", "půdorys bytu – vodovod a kanalizace", "axonometrie – vodovod a kanalizace (schéma, bez měřítka)"]);
+  assert.ok((await doc.locator("body").innerText()).includes("z půdorysu"), "the loss table says the areas come from the plan");
+  await noHorizontalScroll(doc, "the document with drawings on a phone");
+  await doc.close();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed.filter((f) => !/underlay\/NOT-A-KEY/.test(f)), []);
+  await ctx.close();
+}));

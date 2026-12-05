@@ -45,7 +45,7 @@ h2{font-size:19px}
 .btn.ghost{background:transparent;border:1px dashed #9AA1A9}
 .btn.danger{color:#B42318;border-color:#F1C4BF}
 .btn.big{min-height:54px;border-radius:14px;font-size:16px}
-.btn.block{width:100%}
+.btn.block{width:100%;white-space:normal;text-align:center;line-height:1.25;padding-top:6px;padding-bottom:6px}
 .btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:10px}
 .icon-btn{width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
 .btns{display:flex;gap:8px}
@@ -301,4 +301,48 @@ details.hist summary .chip{margin-left:auto}
   a.li:hover,.wk-add:hover,.tbl.rows tbody tr:hover{background:#FAFBF9}
   .tile:not(.accent):hover,.tool:hover,.wk-job:hover,a.card:hover{border-color:#C9CDC5;box-shadow:0 2px 10px rgba(21,32,43,.06)}
   .wk-add:hover{color:var(--accent);border-color:var(--accent)}
+}
+
+/* ---- «План будинку»: plan from sizes (calc.js «PLAN FROM SIZES», drawing — plan.js) ---- */
+.psteps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;counter-reset:ps}
+.psteps li{min-width:0}
+.psteps button{width:100%;min-height:44px;padding:6px 2px 4px;border:0;border-bottom:3px solid var(--line);background:transparent;color:var(--muted);font-weight:700;font-size:12px;line-height:1.15;cursor:pointer;overflow-wrap:anywhere;hyphens:auto}
+.psteps li.done button{color:var(--ink);border-bottom-color:#E9A47C}
+.psteps li.on button{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:800}
+.plan-cv{padding:6px;overflow:hidden;position:relative}
+.plan-cv svg{display:block;width:100%;height:auto;max-width:100%;user-select:none;-webkit-user-select:none}
+.plan-cv[data-edit] svg{touch-action:none;cursor:crosshair}
+.plan-cv[data-edit] svg [data-room]{cursor:grab}
+.plan-cv[data-edit] svg [data-h]{cursor:nwse-resize}
+.pnudge{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pnudge .btn{font-size:18px;font-weight:800;padding:0}
+.ptpl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ptpl>button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:left;cursor:pointer}
+.ptpl>button b{font-size:14px}
+.ptpl>button:focus-visible,.ptpl>button:active{border-color:var(--accent)}
+.ptpl-img{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:4/3;margin-bottom:4px;border-radius:9px;background:#F7F8F5;overflow:hidden}
+.ptpl-img svg{width:100%;height:100%;object-fit:contain}
+.ptpl-new{color:var(--accent);border:2px dashed #F4B48A;background:#FFFAF6}
+.ptpl-new svg{width:34px;height:34px}
+.plegend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;font-weight:700;color:var(--muted)}
+.plegend span{display:inline-flex;align-items:center;gap:6px}
+.pscale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;font-size:11px;font-weight:700;color:var(--muted)}
+.pscale span{display:flex;flex-direction:column;gap:3px;min-width:0}
+.pscale i{display:block;height:10px;border-radius:3px}
+.pchecks .li{min-height:48px;padding:10px 14px;width:100%;border-left:0;border-right:0;border-top:0;background:transparent;text-align:left;font:inherit}
+.pchecks button.li{cursor:pointer}
+.pc-dot{flex:none;width:10px;height:10px;border-radius:50%;background:#9AA3AD}
+.pc-bad .pc-dot{background:#C62828}
+.pc-warn .pc-dot{background:#E0A100}
+.pc-info .pc-dot{background:var(--blue)}
+.pc-ok .pc-dot{background:var(--green)}
+.pbadge{flex:none;font-size:13px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
+.pwhat{background:#F6FBF8;border-color:#9BD3B0}
+.phpick{position:relative}
+.phx{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#F7F8F5;cursor:crosshair;touch-action:manipulation}
+.phx canvas{display:block;width:100%;height:auto}
+.phx svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+@media (min-width:700px){
+  .ptpl{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .psteps button{font-size:13px}
 }

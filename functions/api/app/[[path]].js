@@ -1415,6 +1415,31 @@ route("DELETE", "calcs/:id", async ({ env, user, params }) => {
   return json({ ok: true });
 });
 
+// Photo of a paper plan under the drawing («План будинку» → «План з фото»): one picture per storey, already
+// straightened in the app. Key = the app's own random id, so the picture can be taken before the calc is saved.
+const UNDER_KEY = /^[a-z0-9]{6,20}$/;
+route("POST", "calcs/:id/underlay", async ({ env, request, params }) => {
+  if (!env.PHOTOS) return fail(501, "Сховище фото (R2) не підключене");
+  const k = await env.DB.prepare("SELECT id FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  const form = await request.formData();
+  const key = String(form.get("key") || ""), file = form.get("file");
+  if (!UNDER_KEY.test(key)) return fail(400, "Неправильний ключ фото");
+  if (!file || typeof file !== "object" || !file.size) return fail(400, "Немає файлу");
+  if (file.size > 5 * 1024 * 1024) return fail(413, "Фото завелике");
+  const type = /^image\/(jpeg|png|webp)$/.test(file.type) ? file.type : "image/jpeg";
+  await env.PHOTOS.put(`calcs/${k.id}/under-${key}`, file.stream(), { httpMetadata: { contentType: type } });
+  return json({ ok: true, key });
+});
+route("GET", "calcs/:id/underlay/:key", async ({ env, params }) => {
+  if (!UNDER_KEY.test(params.key)) return fail(404, "Фото не знайдено");
+  const k = await env.DB.prepare("SELECT id FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  const obj = env.PHOTOS && (await env.PHOTOS.get(`calcs/${k.id}/under-${params.key}`));
+  if (!obj) return fail(404, "Фото не знайдено");
+  return new Response(obj.body, { headers: { "content-type": (obj.httpMetadata && obj.httpMetadata.contentType) || "image/jpeg", "cache-control": "private, max-age=86400" } });
+});
+
 // The Czech document for the client: a snapshot of the results, opened by a link
 route("POST", "calcs/:id/report", async ({ env, user, request, params }) => {
   const k = await env.DB.prepare("SELECT * FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
@@ -1424,7 +1449,7 @@ route("POST", "calcs/:id/report", async ({ env, user, request, params }) => {
   try { rep = cleanReport(b.report); } catch (e) { return fail(400, e.message); }
   rep.rev = ((k.report && JSON.parse(k.report).rev) || 0) + 1;
   const s = JSON.stringify(rep);
-  if (s.length > REPORT_MAX) return fail(413, "Документ завеликий — приберіть схему або список матеріалів");
+  if (s.length > REPORT_MAX) return fail(413, "Документ завеликий — приберіть частину креслень або список матеріалів");
   const t = k.public_token || token(16);
   const r = await env.DB.prepare("UPDATE calcs SET report = ?, report_at = datetime('now'), report_by = ?, public_token = ? WHERE id = ? RETURNING report_at")
     .bind(s, user.id, t, k.id).first();

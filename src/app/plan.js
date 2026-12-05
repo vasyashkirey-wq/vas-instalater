@@ -1,0 +1,871 @@
+/* Váš Instalatér — план квартири або будинку з розмірів (window.VI_PLAN).
+   Тут немає DOM: геометрія кімнат, тепловтрати з плану (ČSN EN 12831, спрощено; температури неопалюваних
+   просторів — ČSN 06 0210), траси, шаблони, креслення SVG (вид зверху й аксонометрія), корекція фото плану
+   (гомографія) і розбір даних далекоміра по Bluetooth.
+   Кімната — один або кілька прямокутників у метрах: g: [{ x, y, w, l }], x, y — лівий верхній кут,
+   w — уздовж x (праворуч), l — уздовж y (вниз). Сторони прямокутника: t — верх, r — право, b — низ, l — ліво.
+   Ключ стіни: номер прямокутника + сторона ('0t'). Отвір: { id, k: '0t', pos (м від початку сторони), w, h, t }. */
+(function (root) {
+  'use strict';
+  var TOL = 0.35;   // rooms closer than this share a wall: people measure inside dimensions, walls are 10–30 cm thick
+  var EPS = 0.02;
+  var SIDES = ['t', 'r', 'b', 'l'];
+
+  function num(v, d) { var n = Number(String(v).replace(',', '.')); return isFinite(n) ? n : d; }
+  function r2(x) { return Math.round(x * 100) / 100; }
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function lev(r) { return num(r.level, 0); }
+  function rects(r) {
+    return ((r && r.g) || []).filter(function (g) { return g && num(g.w, 0) > 0 && num(g.l, 0) > 0; })
+      .map(function (g) { return { x: num(g.x, 0), y: num(g.y, 0), w: num(g.w, 0), l: num(g.l, 0) }; });
+  }
+  function hasGeo(r) { return rects(r).length > 0; }
+  function area(r) { return rects(r).reduce(function (s, g) { return s + g.w * g.l; }, 0); }
+  function side(g, s) {
+    if (s === 't') return { o: 'h', c: g.y, a: g.x, b: g.x + g.w, n: -1 };
+    if (s === 'b') return { o: 'h', c: g.y + g.l, a: g.x, b: g.x + g.w, n: 1 };
+    if (s === 'l') return { o: 'v', c: g.x, a: g.y, b: g.y + g.l, n: -1 };
+    return { o: 'v', c: g.x + g.w, a: g.y, b: g.y + g.l, n: 1 };
+  }
+  // s2 lies across the wall from s1 (opposite outward normals, gap 0…tol)
+  function faces(s1, s2, tol) {
+    if (s1.o !== s2.o || s1.n === s2.n) return false;
+    var gap = (s2.c - s1.c) * s1.n;
+    return gap > -EPS && gap <= tol;
+  }
+  function ov(a0, a1, b0, b1) { return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0)); }
+  function rectOverlap(g, h) { return ov(g.x, g.x + g.w, h.x, h.x + h.w) * ov(g.y, g.y + g.l, h.y, h.y + h.l); }
+  function roomOverlap(a, b) {
+    var s = 0;
+    rects(a).forEach(function (g) { rects(b).forEach(function (h) { s += rectOverlap(g, h); }); });
+    return s;
+  }
+  function bbox(list) {
+    var b = null;
+    list.forEach(function (r) {
+      rects(r).forEach(function (g) {
+        if (!b) b = { x0: g.x, y0: g.y, x1: g.x + g.w, y1: g.y + g.l };
+        else { b.x0 = Math.min(b.x0, g.x); b.y0 = Math.min(b.y0, g.y); b.x1 = Math.max(b.x1, g.x + g.w); b.y1 = Math.max(b.y1, g.y + g.l); }
+      });
+    });
+    return b;
+  }
+  function onLevel(all, l) { return all.filter(function (r) { return lev(r) === l && hasGeo(r); }); }
+  function biggest(r) { return rects(r).reduce(function (m, g) { return !m || g.w * g.l > m.w * m.l ? g : m; }, null); }
+
+  // ---------- walls: which part of each side touches what ----------
+  // kind: 'self' (another rectangle of the same room — no wall), 'room' (an internal wall to p.room), 'free' (outside the drawn rooms)
+  function pieces(room, all) {
+    var out = [], own = rects(room);
+    var others = all.filter(function (o) { return o !== room && lev(o) === lev(room) && hasGeo(o); });
+    own.forEach(function (g, i) {
+      SIDES.forEach(function (s) {
+        var sd = side(g, s), cover = [];
+        function take(o2, tag) {
+          var a = Math.max(sd.a, o2.a), b = Math.min(sd.b, o2.b);
+          if (b - a > EPS) cover.push({ a: a, b: b, tag: tag });
+        }
+        own.forEach(function (h, j) { if (j !== i) SIDES.forEach(function (s2) { var o2 = side(h, s2); if (faces(sd, o2, EPS * 2)) take(o2, { self: true }); }); });
+        others.forEach(function (o) { rects(o).forEach(function (h) { SIDES.forEach(function (s2) { var o2 = side(h, s2); if (faces(sd, o2, TOL)) take(o2, { room: o }); }); }); });
+        cover.sort(function (x, y) { return x.a - y.a; });
+        var cur = sd.a;
+        function push(a, b, tag) {
+          if (b - a <= EPS) return;
+          out.push({ key: i + s, i: i, s: s, o: sd.o, c: sd.c, n: sd.n, a: a, b: b, len: b - a, sa: sd.a,
+            kind: tag ? (tag.self ? 'self' : 'room') : 'free', room: tag && tag.room ? tag.room : null });
+        }
+        cover.forEach(function (cv) {
+          if (cv.a > cur + EPS) push(cur, cv.a, null);
+          if (cv.b > cur + EPS) push(Math.max(cur, cv.a), cv.b, cv.tag);
+          cur = Math.max(cur, cv.b);
+        });
+        if (sd.b > cur + EPS) push(cur, sd.b, null);
+      });
+    });
+    return out;
+  }
+  // a point on a wall piece: t = distance along the side from its start
+  function pt(p, t, inset) {
+    inset = inset || 0;
+    return p.o === 'h' ? { x: t, y: p.c - p.n * inset } : { x: p.c - p.n * inset, y: t };
+  }
+  function opsOf(room) { return (room.op || []).filter(function (o) { return o && num(o.w, 0) > 0; }); }
+  // parts of openings that sit on a wall piece
+  function opsOn(room, p) {
+    return opsOf(room).filter(function (o) { return o.k === p.key; }).map(function (o) {
+      var a = p.sa + num(o.pos, 0), b = a + num(o.w, 0), len = ov(a, b, p.a, p.b);
+      return len > EPS ? { op: o, a: Math.max(a, p.a), b: Math.min(b, p.b), len: len } : null;
+    }).filter(Boolean);
+  }
+
+  // ---------- what is behind a wall / ceiling / floor ----------
+  // ČSN 06 0210 (θe = −12 °C): staircase with doors outside 0 °C (+3 on floors 2–4, +6 higher), cellar under ground +5 °C,
+  // garage-like rooms (mostly outdoors, with outside doors) and attics under a tight roof without insulation θe + 9 °C.
+  var EXT = {
+    out: { ua: 'Вулиця', cz: 'exteriér' },
+    nb: { ua: 'Сусіди (опалюване, 20 °C)', cz: 'sousední byt (20 °C)', t: 20 },
+    nb15: { ua: 'Рідко опалюване (15 °C)', cz: 'zřídka vytápěný prostor (15 °C)', t: 15 },
+    stair: { ua: 'Під’їзд, сходи без опалення', cz: 'nevytápěné schodiště' },
+    cellar: { ua: 'Підвал без опалення (+5 °C)', cz: 'nevytápěný sklep (+5 °C)', t: 5 },
+    garage: { ua: 'Гараж, сарай без опалення', cz: 'nevytápěná garáž' , dte: 9 },
+    attic: { ua: 'Горище без опалення', cz: 'nevytápěná půda', dte: 9 },
+    gnd: { ua: 'Земля', cz: 'zemina' },
+    none: { ua: 'Опалюване — без втрат', cz: 'vytápěný prostor' }
+  };
+  var WALL_OUT = { out: 1, gnd: 1, garage: 1, attic: 1 };   // these walls are built as outer walls (U стін)
+  function thetaOf(cls, ctx, l) {
+    if (cls === 'out') return ctx.te;
+    if (cls === 'stair') {
+      var fl = ctx.kind === 'flat' ? num(ctx.flatFl, 1) : l + 1;
+      return (ctx.te <= -18 ? -3 : 0) + (fl >= 5 ? 6 : fl >= 2 ? 3 : 0);
+    }
+    var e = EXT[cls];
+    if (!e || cls === 'none' || cls === 'gnd') return null;
+    return e.dte != null ? ctx.te + e.dte : e.t;
+  }
+  function bOf(cls, ti, ctx, l, theta) {
+    var dt = ti - ctx.te;
+    if (!(dt > 0)) return 0;
+    if (cls === 'gnd') return 0.5;                      // floor / wall on the ground, simplified
+    var th = theta != null ? theta : thetaOf(cls, ctx, l);
+    if (th == null) return 0;
+    return clamp((ti - th) / dt, 0, 1);
+  }
+  // all levels of the plan, low → high
+  function levelsOf(ctx, all) {
+    var lv = (ctx.levels && ctx.levels.length ? ctx.levels : all.map(lev)).slice();
+    return lv.length ? lv : [0];
+  }
+
+  // ---------- heat loss of a room from the plan ----------
+  // ctx: { rooms, te, U: { wall, win, door, roof, floor, inner }, tb, H (storey height), kind: 'house' | 'flat',
+  //        flat: { above, below, fl }, roof: 'out' | 'attic', levels: [...] }
+  function loss(room, ctx) {
+    var all = ctx.rooms, L = lev(room), ti = num(room.t, 20), dt = ti - ctx.te;
+    var U = {}, k;
+    for (k in ctx.U) U[k] = ctx.U[k];
+    for (k in (room.U || {})) if (num(room.U[k], 0) > 0) U[k] = num(room.U[k], 0);
+    var H = num(ctx.H, 2.9), items = [], tbA = 0, outLen = 0, winA = 0;
+    var res = { wall: 0, win: 0, roof: 0, floor: 0, bridges: 0, air: 0, total: 0, items: items, outLen: 0, winA: 0 };
+    if (room.nh || !(dt > 0) || !hasGeo(room)) return res;
+    function add(el, cls, A, u, b, env) {
+      if (!(A > 0.005) || !(b > 0) || !(u > 0)) return;
+      var q = A * u * b * dt;
+      items.push({ el: el, cls: cls, A: A, U: u, b: b, q: q });
+      res[el === 'door' ? 'win' : el] += q;
+      if (env) tbA += A * b;
+    }
+    pieces(room, all).forEach(function (p) {
+      if (p.kind === 'self') return;
+      var cls, th = null;
+      if (p.kind === 'room') { cls = p.room.nh ? 'unh' : 'int'; th = num(p.room.t, p.room.nh ? 5 : 20); }
+      else cls = (room.ext && room.ext[p.key]) || 'out';
+      if (cls === 'none') return;
+      var b = bOf(cls, ti, ctx, L, th);
+      var env = cls !== 'int' && cls !== 'nb' && cls !== 'nb15';
+      var aOp = 0;
+      opsOn(room, p).forEach(function (x) {
+        var a = x.len * num(x.op.h, 1.5), t = x.op.t || 'win';
+        aOp += a;
+        if (cls === 'out' && (t === 'win' || t === 'bdoor')) winA += a;
+        add(t === 'win' || t === 'bdoor' ? 'win' : 'door', cls, a, t === 'win' || t === 'bdoor' ? U.win : U.door, b, env);
+      });
+      if (cls === 'out') outLen += p.len;
+      add('wall', cls, p.len * H - aOp, WALL_OUT[cls] ? U.wall : U.inner, b, env);
+    });
+    // ceiling and floor: the parts not covered by rooms of the next level
+    var lv = levelsOf(ctx, all), top = Math.max.apply(null, lv), low = Math.min.apply(null, lv);
+    var a = area(room);
+    function surf(el, dl, edgeCls) {
+      var near = onLevel(all, L + dl), cov = 0;
+      near.forEach(function (o) {
+        var x = roomOverlap(room, o);
+        if (!(x > 0.005)) return;
+        cov += x;
+        if (o.nh) add(el, 'unh', x, U.inner, bOf('unh', ti, ctx, L, num(o.t, 5)), true);
+      });
+      var rest = Math.max(0, a - cov);
+      if (rest < 0.01) return;
+      var cls = edgeCls(near.length > 0);
+      if (!cls || cls === 'none') return;
+      var outer = el === 'roof' ? (cls === 'out' || cls === 'attic') : (cls === 'gnd' || cls === 'out' || cls === 'cellar' || cls === 'garage');
+      add(el, cls, rest, outer ? (el === 'roof' ? U.roof : U.floor) : U.inner, bOf(cls, ti, ctx, L), el === 'roof' && outer);
+    }
+    var flat = ctx.kind === 'flat', fa = (ctx.flat && ctx.flat.above) || 'nb', fb = (ctx.flat && ctx.flat.below) || 'nb';
+    surf('roof', 1, function (any) {
+      if (L === top) return flat ? (fa === 'roof' ? 'out' : fa) : (ctx.roof === 'attic' ? 'attic' : 'out');
+      return any ? 'out' : 'none';           // a level above exists, nothing drawn over this part: a flat roof / terrace
+    });
+    surf('floor', -1, function (any) {
+      if (L === low) return flat ? fb : (L > 0 ? 'out' : 'gnd');
+      if (any) return L > 0 ? 'out' : 'gnd';  // over an overhang, or the part of the floor beside the cellar
+      return lv.indexOf(L - 1) >= 0 && L - 1 === -1 ? 'cellar' : 'none';
+    });
+    res.bridges = num(ctx.tb, 0.05) * tbA * dt;
+    res.air = 0.34 * num(room.n, 0.5) * a * num(room.h, 2.6) * dt;
+    res.total = res.wall + res.win + res.roof + res.floor + res.bridges + res.air;
+    res.outLen = outLen; res.winA = winA;
+    return res;
+  }
+
+  // ---------- positions for pipes ----------
+  function mdist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
+  function closestIn(room, p, inset) {
+    var best = null;
+    rects(room).forEach(function (g) {
+      var i = Math.min(inset || 0, g.w / 2, g.l / 2);
+      var q = { x: clamp(p.x, g.x + i, g.x + g.w - i), y: clamp(p.y, g.y + i, g.y + g.l - i) };
+      var d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (!best || d < best.d) best = { x: q.x, y: q.y, d: d };
+    });
+    return best ? { x: r2(best.x), y: r2(best.y) } : null;
+  }
+  function center(room) { var g = biggest(room); return g ? { x: g.x + g.w / 2, y: g.y + g.l / 2 } : { x: 0, y: 0 }; }
+  function inRoom(room, p) { return rects(room).some(function (g) { return p.x >= g.x - EPS && p.x <= g.x + g.w + EPS && p.y >= g.y - EPS && p.y <= g.y + g.l + EPS; }); }
+  // heaters stand under the widest windows; without windows — at the longest outer wall, else in the middle
+  function radPoints(room, all, n, ctx) {
+    n = Math.max(1, Math.round(n || 1));
+    var ps = pieces(room, all), cands = [];
+    ps.forEach(function (p) {
+      if (p.kind !== 'free' || ((room.ext && room.ext[p.key]) || 'out') !== 'out') return;
+      opsOn(room, p).forEach(function (x) { if ((x.op.t || 'win') === 'win') cands.push({ p: p, m: (x.a + x.b) / 2, len: x.len, w: x.len }); });
+    });
+    cands.sort(function (a, b) { return b.w - a.w; });
+    if (cands.length < n) {
+      ps.filter(function (p) { return p.kind === 'free' && ((room.ext && room.ext[p.key]) || 'out') === 'out'; })
+        .sort(function (a, b) { return b.len - a.len; })
+        .forEach(function (p) { if (cands.length < n) cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.2, p.len * 0.6), w: 0 }); });
+    }
+    if (cands.length < n) {
+      // no outer wall (a flat's hall, an inner bathroom): along the longest wall without a door
+      var doorOn = function (p) { return opsOn(room, p).some(function (x) { return (x.op.t || 'win') !== 'win'; }); };
+      ps.filter(function (p) { return p.len >= 0.8; }).sort(function (a, b) { return (doorOn(a) - doorOn(b)) || (b.len - a.len); })
+        .forEach(function (p) { if (cands.length < n) cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.0, p.len * 0.5), w: 0 }); });
+    }
+    var out = cands.slice(0, n).map(function (c) { var q = pt(c.p, c.m, 0.12); return { x: r2(q.x), y: r2(q.y), o: c.p.o, n: c.p.n, len: c.len }; });
+    while (out.length < n) { var cc = center(room); out.push({ x: r2(cc.x), y: r2(cc.y), o: 'h', n: 1, len: 1 }); }
+    return out;
+  }
+  // where the fixtures of a room are: set by hand (room.wet) or the corner nearest the stack
+  function wetPoint(room, stack) {
+    if (room.wet && inRoom(room, room.wet)) return { x: num(room.wet.x, 0), y: num(room.wet.y, 0) };
+    return stack ? closestIn(room, stack, 0.35) : center(room);
+  }
+  // an orthogonal route a → b (first along x, then along y)
+  function lpath(a, b, yFirst) {
+    if (Math.abs(a.x - b.x) < EPS || Math.abs(a.y - b.y) < EPS) return [a, b];
+    return yFirst ? [a, { x: a.x, y: b.y }, b] : [a, { x: b.x, y: a.y }, b];
+  }
+
+  // ---------- editing helpers ----------
+  // move a room by dx, dy and stick it to the edges of the rooms around (thr in metres)
+  function snapMove(room, all, dx, dy, thr) {
+    thr = thr || 0.25;
+    var gs = rects(room), others = [];
+    all.forEach(function (o) { if (o !== room && lev(o) === lev(room)) others = others.concat(rects(o)); });
+    var bx = null, by = null;
+    gs.forEach(function (g) {
+      var x0 = g.x + dx, x1 = x0 + g.w, y0 = g.y + dy, y1 = y0 + g.l;
+      others.forEach(function (h) {
+        var nearY = ov(y0 - 1, y1 + 1, h.y, h.y + h.l) > 0, nearX = ov(x0 - 1, x1 + 1, h.x, h.x + h.w) > 0;
+        if (nearY) [h.x, h.x + h.w].forEach(function (e) { [x0, x1].forEach(function (x) { var d = e - x; if (Math.abs(d) < thr && (bx == null || Math.abs(d) < Math.abs(bx))) bx = d; }); });
+        if (nearX) [h.y, h.y + h.l].forEach(function (e) { [y0, y1].forEach(function (y) { var d = e - y; if (Math.abs(d) < thr && (by == null || Math.abs(d) < Math.abs(by))) by = d; }); });
+      });
+    });
+    var g0 = gs[0] || { x: 0, y: 0 };
+    var nx = bx != null ? dx + bx : Math.round((g0.x + dx) * 20) / 20 - g0.x;   // otherwise a 5 cm grid
+    var ny = by != null ? dy + by : Math.round((g0.y + dy) * 20) / 20 - g0.y;
+    return { dx: r2(nx), dy: r2(ny), sx: bx != null, sy: by != null };
+  }
+  // the far corner of rectangle i dragged to (x, y): new size, stuck to nearby edges
+  function snapSize(room, all, i, x, y, thr) {
+    thr = thr || 0.25;
+    var g = rects(room)[i];
+    if (!g) return null;
+    var ex = x, ey = y, bx = null, by = null;
+    all.forEach(function (o) {
+      if (o === room || lev(o) !== lev(room)) return;
+      rects(o).forEach(function (h) {
+        [h.x, h.x + h.w].forEach(function (e) { var d = e - ex; if (Math.abs(d) < thr && (bx == null || Math.abs(d) < Math.abs(bx))) bx = d; });
+        [h.y, h.y + h.l].forEach(function (e) { var d = e - ey; if (Math.abs(d) < thr && (by == null || Math.abs(d) < Math.abs(by))) by = d; });
+      });
+    });
+    ex = bx != null ? ex + bx : Math.round(ex * 20) / 20;
+    ey = by != null ? ey + by : Math.round(ey * 20) / 20;
+    return { w: r2(Math.max(0.5, ex - g.x)), l: r2(Math.max(0.5, ey - g.y)) };
+  }
+  function freeAt(all, level, g, skip) {
+    return !onLevel(all, level).some(function (o) { return o !== skip && rects(o).some(function (h) { return rectOverlap(g, h) > 0.01; }); });
+  }
+  // where a new w × l room goes: beside the anchor room (where: 'r' | 'b' | 'l' | 't'), else beside everything on the level
+  function placeNext(all, level, w, l, anchor, where) {
+    var cands = [], same = onLevel(all, level);
+    if (anchor && hasGeo(anchor) && lev(anchor) === level) {
+      var a = bbox([anchor]);
+      (where ? [where] : ['r', 'b', 'l', 't']).forEach(function (s) {
+        if (s === 'r') cands.push({ x: a.x1, y: a.y0 }, { x: a.x1, y: a.y1 - l });
+        if (s === 'b') cands.push({ x: a.x0, y: a.y1 }, { x: a.x1 - w, y: a.y1 });
+        if (s === 'l') cands.push({ x: a.x0 - w, y: a.y0 }, { x: a.x0 - w, y: a.y1 - l });
+        if (s === 't') cands.push({ x: a.x0, y: a.y0 - l }, { x: a.x1 - w, y: a.y0 - l });
+      });
+    }
+    var bb = bbox(same);
+    if (!bb) return { x: 0, y: 0 };
+    cands.push({ x: bb.x1, y: bb.y0 }, { x: bb.x0, y: bb.y1 });
+    for (var i = 0; i < cands.length; i++) {
+      var c = { x: r2(cands[i].x), y: r2(cands[i].y), w: w, l: l };
+      if (freeAt(all, level, c)) return { x: c.x, y: c.y };
+    }
+    return { x: r2(bb.x1), y: r2(bb.y0) };
+  }
+  // rooms without sizes on the plan: put them in rows as squares by their area (to be adjusted by hand)
+  function autoLayout(list, all, level) {
+    var bb = bbox(onLevel(all, level)), x = bb ? bb.x0 : 0, y = bb ? bb.y1 + 1 : 0, rowH = 0, maxW = 12;
+    list.forEach(function (r) {
+      var a = Math.max(2, num(r.area, 10)), w = r2(Math.max(1.2, Math.round(Math.sqrt(a) * 10) / 10)), l = r2(Math.max(1, Math.round(a / w * 100) / 100));
+      if (x + w > (bb ? bb.x0 : 0) + maxW && rowH) { x = bb ? bb.x0 : 0; y = r2(y + rowH); rowH = 0; }
+      r.g = [{ x: r2(x), y: r2(y), w: w, l: l }];
+      x = r2(x + w); rowH = Math.max(rowH, l);
+    });
+  }
+
+  // ---------- checks of the plan ----------
+  // codes: overlap, island, noext, nowin, small, gap
+  function checks(all, ctx) {
+    var out = [];
+    var lv = levelsOf(ctx, all);
+    lv.forEach(function (l) {
+      var list = onLevel(all, l);
+      for (var i = 0; i < list.length; i++) for (var j = i + 1; j < list.length; j++) {
+        var x = roomOverlap(list[i], list[j]);
+        if (x > 0.05) out.push({ code: 'overlap', l: l, ids: [list[i].id, list[j].id], v: r2(x) });
+      }
+      list.forEach(function (r) {
+        var ps = pieces(r, all), touch = ps.some(function (p) { return p.kind === 'room'; });
+        if (list.length > 1 && !touch) out.push({ code: 'island', l: l, ids: [r.id] });
+        if (r.nh) return;
+        var free = ps.filter(function (p) { return p.kind === 'free'; });
+        var outside = free.filter(function (p) { return ((r.ext && r.ext[p.key]) || 'out') === 'out'; });
+        var wins = opsOf(r).filter(function (o) { return (o.t || 'win') === 'win' || o.t === 'bdoor'; });
+        var a = area(r);
+        // a living room needs a window (ČSN 73 4301: daylight in habitable rooms)
+        if (!wins.length && a >= 8 && num(r.t, 20) >= 20 && num(r.t, 20) < 23 && outside.length && !/коридор|передпок|хол|ванн|туалет|комор|гардероб|технічн|котельн|сход|chodba|předsíň|wc|koupel|spíž|šatna/i.test(r.name || '')) out.push({ code: 'nowin', l: l, ids: [r.id] });
+        if (a > 0 && a < 1) out.push({ code: 'small', l: l, ids: [r.id] });
+      });
+      // gaps 0,35 – 1 m between rooms facing each other: a forgotten corridor or a wall typed twice
+      list.forEach(function (r) {
+        rects(r).forEach(function (g) {
+          SIDES.forEach(function (s) {
+            var sd = side(g, s);
+            list.forEach(function (o) {
+              if (o === r) return;
+              rects(o).forEach(function (h) {
+                SIDES.forEach(function (s2) {
+                  var o2 = side(h, s2);
+                  if (sd.o !== o2.o || sd.n === o2.n) return;
+                  var gap = (o2.c - sd.c) * sd.n, ovl = ov(sd.a, sd.b, o2.a, o2.b);
+                  if (gap > TOL && gap < 0.9 && ovl > 0.8 && r.id < o.id) out.push({ code: 'gap', l: l, ids: [r.id, o.id], v: r2(gap) });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+    var seen = {};
+    return out.filter(function (c) { var k = c.code + c.ids.join(); if (seen[k]) return false; seen[k] = 1; return true; });
+  }
+
+  // ---------- templates ----------
+  // R(name, x, y, w, l, opts): opts.t °C, fx, op: [[side, pos, w, h, type]], ext: { side: class }, lv, nh, floor
+  var uidN = 0;
+  function tid() { uidN++; return 't' + Date.now().toString(36).slice(-4) + uidN.toString(36) + Math.random().toString(36).slice(2, 5); }
+  function R(name, x, y, w, l, o) {
+    o = o || {};
+    var ext = {};
+    Object.keys(o.ext || {}).forEach(function (s) { ext['0' + s] = o.ext[s]; });
+    return { id: tid(), name: name, g: [{ x: x, y: y, w: w, l: l }], area: r2(w * l), h: o.h || 2.6, t: o.t != null ? o.t : 20, rads: o.rads || 1, level: o.lv || 0,
+      fx: o.fx || {}, floor: o.floor || false, nh: !!o.nh, ext: ext,
+      op: (o.op || []).map(function (q) { return { id: tid(), k: '0' + q[0], pos: q[1], w: q[2], h: q[3], t: q[4] || 'win' }; }) };
+  }
+  var W15 = 1.5;
+  var TEMPLATES = [
+    { k: 'f1kk', kind: 'flat', ua: '1+kk', sub: 'квартира ≈ 30 м²', flat: { above: 'nb', below: 'nb', fl: 3 }, heat: 'own',
+      src: { x: 0.3, y: 3.6, l: 0 }, wAt: { x: 0.25, y: 4.75, l: 0 }, sAt: { x: 0.25, y: 4.75 },
+      rooms: function () {
+        return [
+          R('Кімната з кухнею', 0, 0, 6, 3.3, { fx: { drez: 1, mycka: 1 }, ext: { l: 'nb', r: 'nb' }, op: [['t', 0.8, 1.5, W15], ['t', 4.2, 0.9, 2.2, 'bdoor']] }),
+          R('Ванна з туалетом', 0, 3.3, 2.2, 1.7, { t: 24, fx: { sprcha: 1, umyv: 1, wc: 1, pracka: 1 }, ext: { l: 'nb', b: 'nb' } }),
+          R('Передпокій', 2.2, 3.3, 3.8, 1.7, { t: 15, ext: { b: 'stair', r: 'nb' }, op: [['b', 1.6, 0.9, 2, 'door']] })
+        ];
+      } },
+    { k: 'f2kk', kind: 'flat', ua: '2+kk', sub: 'квартира ≈ 52 м²', flat: { above: 'nb', below: 'nb', fl: 2 }, heat: 'own',
+      src: { x: 4.65, y: 4.45, l: 0 }, wAt: { x: 7.0, y: 4.6, l: 0 }, sAt: { x: 7.0, y: 4.45 },
+      rooms: function () {
+        return [
+          R('Вітальня з кухнею', 0, 0, 5, 4.2, { fx: { drez: 1, mycka: 1 }, ext: { l: 'nb' }, op: [['t', 0.7, 2, W15], ['t', 3.4, 0.9, 2.2, 'bdoor']] }),
+          R('Спальня', 5, 0, 3.4, 4.2, { ext: { r: 'nb' }, op: [['t', 1, 1.5, W15]] }),
+          R('Передпокій', 0, 4.2, 4.4, 2, { t: 15, ext: { l: 'nb', b: 'stair' }, op: [['b', 0.6, 0.9, 2, 'door']] }),
+          R('Ванна', 4.4, 4.2, 2.6, 2, { t: 24, fx: { vana: 1, umyv: 1, pracka: 1 }, ext: { b: 'nb' } }),
+          R('Туалет', 7, 4.2, 1.4, 2, { fx: { wc: 1, umyv: 1 }, ext: { r: 'nb', b: 'nb' } })
+        ];
+      } },
+    { k: 'f31p', kind: 'flat', ua: '3+1 панелák', sub: 'квартира ≈ 78 м², центральне опалення', flat: { above: 'nb', below: 'nb', fl: 4 }, heat: 'central',
+      src: { x: 5.7, y: 5.55, l: 0 }, wAt: { x: 5.7, y: 5.8, l: 0 }, sAt: { x: 5.7, y: 5.6 },
+      rooms: function () {
+        return [
+          R('Вітальня', 0, 0, 4.5, 3.9, { ext: { l: 'nb' }, op: [['t', 0.9, 2.4, W15]] }),
+          R('Спальня', 4.5, 0, 3.6, 3.9, { op: [['t', 0.9, 1.8, W15]] }),
+          R('Кухня', 8.1, 0, 2.7, 3.9, { fx: { drez: 1, mycka: 1 }, ext: { r: 'nb' }, op: [['t', 0.6, 1.5, W15]] }),
+          R('Дитяча', 0, 3.9, 3.3, 3.3, { ext: { l: 'nb' }, op: [['b', 0.9, 1.5, W15]] }),
+          R('Передпокій', 3.3, 3.9, 7.5, 1.5, { t: 15, ext: { r: 'stair' }, op: [['r', 0.3, 0.9, 2, 'door']] }),
+          R('Ванна', 3.3, 5.4, 2.4, 1.8, { t: 24, fx: { vana: 1, umyv: 1, pracka: 1 }, ext: { b: 'nb' } }),
+          R('Туалет', 5.7, 5.4, 1.2, 1.8, { fx: { wc: 1 }, ext: { b: 'nb' } }),
+          R('Комора', 6.9, 5.4, 1.5, 1.8, { t: 15, ext: { b: 'nb' } }),
+          R('Гардероб', 8.4, 5.4, 2.4, 1.8, { t: 15, ext: { r: 'nb', b: 'nb' } })
+        ];
+      } },
+    { k: 'hb4', kind: 'house', ua: 'Бунгало 4+kk', sub: 'дім 1 поверх ≈ 108 м²', floors: 1, roof: 'attic', heat: 'own',
+      src: { x: 11.6, y: 4.4, l: 0 }, wAt: { x: 11.7, y: 4.3, l: 0 }, sAt: { x: 9.8, y: 4.25 },
+      rooms: function () {
+        return [
+          R('Вітальня з кухнею', 0, 0, 7, 5, { fx: { drez: 1, mycka: 1 }, rads: 2, op: [['t', 1, 2, W15], ['t', 4, 2, W15], ['l', 1.3, 2.4, 2.2, 'bdoor']] }),
+          R('Спальня', 7, 0, 5, 4, { op: [['t', 1.8, 1.5, W15], ['r', 1.2, 1.2, W15]] }),
+          R('Ванна', 7, 4, 3, 2.4, { t: 24, fx: { vana: 1, sprcha: 1, umyv: 1, wc: 1 } }),
+          R('Технічна', 10, 4, 2, 2.4, { t: 15, fx: { pracka: 1 }, op: [['r', 0.8, 0.9, 0.9]] }),
+          R('Дитяча', 7, 6.4, 5, 2.6, { op: [['b', 1.8, 1.5, W15], ['r', 0.7, 1.2, W15]] }),
+          R('Кабінет', 0, 5, 3.6, 4, { op: [['l', 1.4, 1.2, W15], ['b', 1.2, 1.2, W15]] }),
+          R('Коридор', 3.6, 5, 3.4, 2.2, { t: 15 }),
+          R('Туалет', 3.6, 7.2, 1.6, 1.8, { fx: { wc: 1, umyv: 1 }, op: [['b', 0.5, 0.6, 0.9]] }),
+          R('Передпокій', 5.2, 7.2, 1.8, 1.8, { t: 15, op: [['b', 0.4, 1, 2.1, 'door']] })
+        ];
+      } },
+    { k: 'h2f', kind: 'house', ua: 'Двоповерховий дім 5+kk', sub: '2 поверхи по 80 м²', floors: 2, roof: 'attic', heat: 'own',
+      src: { x: 9.6, y: 0.4, l: 0 }, wAt: { x: 9.7, y: 0.3, l: 0 }, sAt: { x: 7.8, y: 5.65 },
+      rooms: function () {
+        return [
+          R('Кухня + вітальня', 0, 0, 6, 5, { fx: { drez: 1, mycka: 1 }, rads: 2, op: [['t', 0.8, 2, W15], ['t', 3.4, 2, W15], ['l', 1.6, 2.4, 2.2, 'bdoor']] }),
+          R('Кабінет', 0, 5, 3.6, 3, { op: [['l', 0.8, 1.2, W15], ['b', 1.2, 1.2, W15]] }),
+          R('Коридор', 3.6, 5, 2.4, 3, { t: 15, op: [['b', 0.7, 1, 2.1, 'door']] }),
+          R('Технічна', 6, 0, 4, 2.6, { t: 15, fx: { pracka: 1, vylevka: 1 }, op: [['t', 1.4, 1.2, 1.2]] }),
+          R('Хол зі сходами', 6, 2.6, 4, 2.8, { t: 18, op: [['r', 0.9, 1.2, W15]] }),
+          R('Ванна', 6, 5.4, 2.4, 2.6, { t: 24, fx: { sprcha: 1, umyv: 1 }, op: [['b', 0.6, 0.9, 0.9]] }),
+          R('Туалет', 8.4, 5.4, 1.6, 2.6, { fx: { wc: 1, umyv: 1 }, op: [['r', 0.9, 0.6, 0.9]] }),
+          R('Спальня', 0, 0, 5, 4.2, { lv: 1, op: [['t', 1.5, 2, W15], ['l', 1.4, 1.2, W15]] }),
+          R('Дитяча 1', 0, 4.2, 5, 3.8, { lv: 1, op: [['l', 1.3, 1.2, W15], ['b', 1.8, 1.5, W15]] }),
+          R('Дитяча 2', 5, 0, 5, 2.6, { lv: 1, op: [['t', 1.7, 1.5, W15]] }),
+          R('Хол', 5, 2.6, 5, 2.8, { lv: 1, t: 18, op: [['r', 0.8, 1.2, 1.2]] }),
+          R('Ванна', 5, 5.4, 3, 2.6, { lv: 1, t: 24, fx: { vana: 1, sprcha: 1, umyv: 2, wc: 1 }, floor: 'both', op: [['b', 1, 1, 1.2]] }),
+          R('Гардероб', 8, 5.4, 2, 2.6, { lv: 1, t: 18, op: [['r', 0.9, 0.6, 0.9]] })
+        ];
+      } }
+  ];
+
+  // ---------- drawing: the plan from above ----------
+  var C = { ink: '#15202B', muted: '#5B6470', line: '#C9CDC5', soft: '#E2E4E0', orange: '#C2410C', blue: '#1D5FA8', brown: '#7A5B3A', green: '#2F7D4F' };
+  var MAP = [[50, '#FDEBDD', C.ink], [65, '#F9C9A3', C.ink], [80, '#F2A066', C.ink], [95, '#E07A3A', '#fff'], [1e9, '#C2410C', '#fff']];
+  function mapColor(wm2) { for (var i = 0; i < MAP.length; i++) if (wm2 < MAP[i][0]) return MAP[i]; return MAP[MAP.length - 1]; }
+  function fmt(x, d) { return String(Math.round(x * Math.pow(10, d || 0)) / Math.pow(10, d || 0)).replace('.', ','); }
+  // room tags as on Czech drawings: 1.01, 1.02 … (suterén: 0.01)
+  function tags(all, l) {
+    var o = {}, list = onLevel(all, l).slice().sort(function (a, b) { var p = center(a), q = center(b); return Math.round(p.y * 2) - Math.round(q.y * 2) || p.x - q.x; });
+    list.forEach(function (r, i) { o[r.id] = (l + 1) + '.' + (i < 9 ? '0' : '') + (i + 1); });
+    return o;
+  }
+  function uniq(vals) {
+    vals.sort(function (a, b) { return a - b; });
+    var out = [];
+    vals.forEach(function (v) { if (!out.length || v - out[out.length - 1] > 0.04) out.push(r2(v)); });
+    return out;
+  }
+  // labels that must not cover each other: each new one moves up / down until it finds a free place
+  function labelSpace() {
+    var boxes = [];
+    function box(x, y, w, fs, a) { var x0 = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x; return { x0: x0 - 1, y0: y - fs, x1: x0 + w + 1, y1: y + 3 }; }
+    function free(b) { return !boxes.some(function (q) { return b.x0 < q.x1 && b.x1 > q.x0 && b.y0 < q.y1 && b.y1 > q.y0; }); }
+    return {
+      width: function (t, fs) { return String(t).length * fs * 0.58; },
+      take: function (x, y, w, fs, a) { boxes.push(box(x, y, w, fs, a)); },
+      // returns the y where the text fits (or the wanted one if the place is crowded everywhere)
+      place: function (x, y, text, fs, a) {
+        var w = String(text).length * fs * 0.58, step = fs + 3, tries = [0, step, -step, 2 * step, -2 * step, 3 * step, -3 * step];
+        for (var i = 0; i < tries.length; i++) { var b = box(x, y + tries[i], w, fs, a); if (free(b)) { boxes.push(b); return y + tries[i]; } }
+        boxes.push(box(x, y, w, fs, a));
+        return y;
+      }
+    };
+  }
+  // o: { level, width, cz, doc, sel, mode: 'rooms' | 'open' | 'fx', fill: {id: [bg, fg]}, sub: {id: [lines]},
+  //      lines: [{ pts, c, w, dash, label }], marks: [{ x, y, kind, label, len, o }], hatch: {id: true}, under, title, legend, foot, ctx }
+  function drawPlan(all, o) {
+    o = o || {};
+    var l = o.level || 0, list = onLevel(all, l), bb = bbox(list);
+    if (!bb) bb = { x0: 0, y0: 0, x1: 6, y1: 4 };
+    if (o.under && o.under.w) { bb = { x0: Math.min(bb.x0, o.under.x), y0: Math.min(bb.y0, o.under.y), x1: Math.max(bb.x1, o.under.x + o.under.w), y1: Math.max(bb.y1, o.under.y + o.under.h) }; }
+    // editing rooms: 2 m of free space on the right and below, where a finger can draw the next room
+    var grid = o.mode === 'rooms';
+    if (grid && list.length) bb = { x0: bb.x0, y0: bb.y0, x1: bb.x1 + 2, y1: bb.y1 + 2 };
+    var doc = !!o.doc, cz = !!o.cz, dims = o.dims !== false;
+    var padL = dims ? (doc ? 64 : 40) : 14, padT = dims ? (doc ? 64 : 40) : 14, padR = 16, padB = 16;
+    var W = o.width || 360, bw = Math.max(1, bb.x1 - bb.x0), bh = Math.max(1, bb.y1 - bb.y0);
+    var s = Math.min((W - padL - padR) / bw, o.maxScale || 90);
+    var titleH = o.title ? 34 : 0, legH = o.legend && o.legend.length ? 18 * Math.ceil(o.legend.length / 2) + 12 : 0, footH = o.foot ? 22 : 0;
+    var Hpx = Math.round(padT + bh * s + padB + legH + footH + titleH);
+    var ox = padL - bb.x0 * s, oy = padT + titleH - bb.y0 * s;
+    function X(x) { return Math.round((ox + x * s) * 10) / 10; }
+    function Y(y) { return Math.round((oy + y * s) * 10) / 10; }
+    var fs = doc ? 11 : 11, svg = [];
+    svg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + Hpx + '" width="' + W + '" height="' + Hpx + '" role="img" aria-label="' + esc(o.aria || (cz ? 'Půdorys' : 'План')) + '"' +
+      ' data-k="' + r2(s * 100) / 100 + ',' + r2(ox) + ',' + r2(oy) + '" style="font-family:Manrope,system-ui,sans-serif;display:block;touch-action:none;max-width:100%;height:auto">');
+    svg.push('<rect width="' + W + '" height="' + Hpx + '" fill="#fff"/>');
+    if (o.title) svg.push('<text x="' + padL + '" y="22" font-size="15" font-weight="800" fill="' + C.ink + '">' + esc(o.title) + '</text>');
+    if (o.under && o.under.href) svg.push('<image href="' + esc(o.under.href) + '" x="' + X(o.under.x) + '" y="' + Y(o.under.y) + '" width="' + r2(o.under.w * s) + '" height="' + r2(o.under.h * s) + '" opacity="' + (o.under.op || 0.55) + '" preserveAspectRatio="none"/>');
+    if (!list.length && !o.under) svg.push('<text x="' + W / 2 + '" y="' + (padT + bh * s / 2) + '" text-anchor="middle" font-size="13" fill="' + C.muted + '">' + esc(cz ? 'Bez místností' : 'Кімнат на цьому поверсі ще немає') + '</text>');
+    if (grid) {
+      // a light 1 m grid: shows the free space and the scale while drawing
+      var gp = [];
+      for (var gx = Math.ceil(bb.x0); gx <= bb.x1; gx++) gp.push('M' + X(gx) + ' ' + Y(bb.y0) + 'V' + Y(bb.y1));
+      for (var gy = Math.ceil(bb.y0); gy <= bb.y1; gy++) gp.push('M' + X(bb.x0) + ' ' + Y(gy) + 'H' + X(bb.x1));
+      svg.push('<path d="' + gp.join('') + '" stroke="#E7E9E4" stroke-width="1" fill="none" pointer-events="none"/>');
+    }
+    var tg = tags(all, l), ctx = o.ctx;
+    // floors of rooms
+    list.forEach(function (r) {
+      var sel = o.sel === r.id, f = o.fill && o.fill[r.id];
+      var bg = f ? f[0] : r.nh ? '#F1F2EE' : sel ? '#FFF4EC' : (o.under ? 'rgba(255,255,255,.35)' : '#fff');
+      svg.push('<g data-room="' + esc(r.id) + '">');
+      rects(r).forEach(function (g, i) {
+        svg.push('<rect data-ri="' + i + '" x="' + X(g.x) + '" y="' + Y(g.y) + '" width="' + r2(g.w * s) + '" height="' + r2(g.l * s) + '" fill="' + bg + '"' + (r.nh ? ' fill-opacity=".9"' : '') + '/>');
+      });
+      if (o.hatch && o.hatch[r.id]) rects(r).forEach(function (g) {
+        var d = '', step = Math.max(5, 0.15 * s), x0 = X(g.x) + 4, x1 = X(g.x + g.w) - 4, yy = Y(g.y) + 4, k = 0;
+        while (yy < Y(g.y + g.l) - 4) { d += (k ? 'L' : 'M') + (k % 2 ? x1 : x0) + ' ' + r2(yy) + 'L' + (k % 2 ? x0 : x1) + ' ' + r2(yy); yy += step; k++; }
+        if (d) svg.push('<path d="' + d + '" fill="none" stroke="' + C.orange + '" stroke-width="1" stroke-opacity=".45"/>');
+      });
+      svg.push('</g>');
+    });
+    // walls: outer thick, to neighbours / unheated grey, internal thin
+    list.forEach(function (r) {
+      var ps = pieces(r, all);
+      ps.forEach(function (p) {
+        if (p.kind === 'self') return;
+        var cls = p.kind === 'room' ? (p.room.nh ? 'unh' : 'int') : ((r.ext && r.ext[p.key]) || 'out');
+        var a = pt(p, p.a), b = pt(p, p.b), st;
+        if (cls === 'int') st = 'stroke="' + C.ink + '" stroke-width="1.3"';
+        else if (cls === 'out' || cls === 'gnd') st = 'stroke="' + C.ink + '" stroke-width="' + (doc ? 4.5 : 4) + '"';
+        else if (cls === 'nb' || cls === 'nb15' || cls === 'none') st = 'stroke="#8A929C" stroke-width="3"';
+        else st = 'stroke="#8A929C" stroke-width="3" stroke-dasharray="6 4"';
+        svg.push('<line x1="' + X(a.x) + '" y1="' + Y(a.y) + '" x2="' + X(b.x) + '" y2="' + Y(b.y) + '" ' + st + ' stroke-linecap="square"/>');
+        if (o.mode === 'open' && p.kind === 'free') svg.push('<line data-wall="' + esc(r.id) + '|' + p.key + '" x1="' + X(a.x) + '" y1="' + Y(a.y) + '" x2="' + X(b.x) + '" y2="' + Y(b.y) + '" stroke="transparent" stroke-width="22" style="cursor:pointer"/>');
+      });
+      // windows and doors
+      opsOf(r).forEach(function (op) {
+        var g = rects(r)[Number(String(op.k).charAt(0))] , sd;
+        if (!g) return;
+        sd = side(g, String(op.k).charAt(1));
+        var a0 = sd.a + num(op.pos, 0), a1 = Math.min(sd.b, a0 + num(op.w, 0));
+        if (a1 - a0 <= EPS) return;
+        var p = { o: sd.o, c: sd.c, n: sd.n }, A = pt(p, a0), B = pt(p, a1), t = op.t || 'win', th = doc ? 7 : 6;
+        var isH = sd.o === 'h', x0 = Math.min(X(A.x), X(B.x)), y0 = Math.min(Y(A.y), Y(B.y));
+        var rw = isH ? Math.abs(X(B.x) - X(A.x)) : th, rh = isH ? th : Math.abs(Y(B.y) - Y(A.y));
+        var rx = isH ? x0 : X(A.x) - th / 2, ry = isH ? Y(A.y) - th / 2 : y0;
+        var hit = o.mode === 'open' ? ' data-op="' + esc(r.id) + '|' + esc(op.id) + '" style="cursor:pointer"' : '';
+        svg.push('<g' + hit + '>');
+        svg.push('<rect x="' + r2(rx) + '" y="' + r2(ry) + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#fff" stroke="none"/>');
+        if (t === 'win' || t === 'bdoor') {
+          svg.push(isH ? '<path d="M' + r2(rx) + ' ' + r2(ry) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh / 2) + 'H' + r2(rx + rw) + '" stroke="' + C.blue + '" stroke-width="1.2" fill="none"/>'
+            : '<path d="M' + r2(rx) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw / 2) + ' ' + r2(ry) + 'V' + r2(ry + rh) + '" stroke="' + C.blue + '" stroke-width="1.2" fill="none"/>');
+          svg.push('<path d="' + (isH ? 'M' + r2(rx) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw) + ' ' + r2(ry) + 'V' + r2(ry + rh) : 'M' + r2(rx) + ' ' + r2(ry) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh) + 'H' + r2(rx + rw)) + '" stroke="' + C.ink + '" stroke-width="1.2"/>');
+        }
+        if (t === 'door' || t === 'bdoor') {
+          // the leaf opens into the room: hinge at the start of the opening, swing as a quarter circle
+          var w = (a1 - a0) * s, inx = isH ? 0 : -sd.n, iny = isH ? -sd.n : 0;
+          var hx = X(A.x), hy = Y(A.y), ex = hx + inx * w, ey = hy + iny * w, bx = X(B.x), by = Y(B.y);
+          var sweep = (isH ? (sd.n < 0 ? 0 : 1) : (sd.n < 0 ? 1 : 0));
+          svg.push('<path d="M' + r2(hx) + ' ' + r2(hy) + 'L' + r2(ex) + ' ' + r2(ey) + 'A' + r2(w) + ' ' + r2(w) + ' 0 0 ' + sweep + ' ' + r2(bx) + ' ' + r2(by) + '" fill="none" stroke="' + C.ink + '" stroke-width="1" stroke-opacity=".7"/>');
+        }
+        svg.push('</g>');
+      });
+    });
+    // pipes and devices
+    (o.lines || []).forEach(function (ln) {
+      if (!ln.pts || ln.pts.length < 2) return;
+      var d = ln.pts.map(function (q, i) { return (i ? 'L' : 'M') + X(q.x) + ' ' + Y(q.y); }).join('');
+      svg.push('<path d="' + d + '" fill="none" stroke="' + (ln.c || C.orange) + '" stroke-width="' + (ln.w || 2) + '" stroke-linejoin="round" stroke-linecap="round"' + (ln.dash ? ' stroke-dasharray="' + ln.dash + '"' : '') + '/>');
+    });
+    // room names first take their place, so the labels of pipes and devices move around them
+    var LS = labelSpace(), roomSvg = [];
+    list.forEach(function (r) {
+      var g = biggest(r), cx = X(g.x + g.w / 2), cy = Y(g.y + g.l / 2), wpx = g.w * s, f = o.fill && o.fill[r.id];
+      var fg = f ? f[1] : C.ink, maxCh = Math.max(4, Math.floor(wpx / 6.4));
+      var nm = String(o.names && o.names[r.id] || r.name || ''), lines = [];
+      if (doc && tg[r.id]) lines.push([tg[r.id], 10, 800, fg === '#fff' ? '#fff' : C.muted]);
+      lines.push([nm.length > maxCh ? nm.slice(0, maxCh - 1) + '…' : nm, wpx < 60 ? 9.5 : fs, 700, fg]);
+      lines.push([fmt(area(r), 2) + (cz ? ' m²' : ' м²') + (doc && !r.nh ? ' · ' + fmt(num(r.t, 20), 0) + ' °C' : ''), 9.5, 600, fg === '#fff' ? '#fff' : C.muted]);
+      ((o.sub && o.sub[r.id]) || []).forEach(function (t, i) { lines.push([t, i ? 9.5 : 12, i ? 600 : 800, fg]); });
+      var hpx = g.l * s, lh = 13;
+      if (hpx < lines.length * lh + 4) lines = lines.slice(0, Math.max(1, Math.floor((hpx - 4) / lh)));
+      var y0 = cy - (lines.length - 1) * lh / 2 + 4;
+      lines.forEach(function (ln, i) {
+        var ty = r2(y0 + i * lh);
+        LS.take(cx, ty, Math.min(wpx - 4, LS.width(ln[0], ln[1])), ln[1], 'middle');
+        roomSvg.push('<text x="' + cx + '" y="' + ty + '" text-anchor="middle" font-size="' + ln[1] + '" font-weight="' + ln[2] + '" fill="' + ln[3] + '" pointer-events="none">' + esc(ln[0]) + '</text>');
+      });
+      if (o.sel === r.id && o.mode === 'rooms') rects(r).forEach(function (q, i) {
+        roomSvg.push('<rect x="' + X(q.x) + '" y="' + Y(q.y) + '" width="' + r2(q.w * s) + '" height="' + r2(q.l * s) + '" fill="none" stroke="' + C.orange + '" stroke-width="2.5" pointer-events="none"/>' +
+          '<circle data-h="' + i + '" cx="' + X(q.x + q.w) + '" cy="' + Y(q.y + q.l) + '" r="11" fill="' + C.orange + '" stroke="#fff" stroke-width="3" style="cursor:nwse-resize"/>');
+      });
+    });
+    var markTxt = [];
+    (o.marks || []).forEach(function (m) {
+      var x = X(m.x), y = Y(m.y), lab = m.label ? esc(m.label) : '';
+      if (m.kind === 'rad') {
+        var len = Math.max(10, (m.len || 1) * s), th = 6;
+        var rw = m.o === 'v' ? th : len, rh = m.o === 'v' ? len : th;
+        svg.push('<rect x="' + r2(x - rw / 2) + '" y="' + r2(y - rh / 2) + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#FDEBDD" stroke="' + C.orange + '" stroke-width="1.5"/>');
+      } else if (m.kind === 'boiler') {
+        svg.push('<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="10" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>');
+      } else if (m.kind === 'meter') {
+        svg.push('<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">' + (lab || 'V') + '</text>');
+      } else if (m.kind === 'stack') {
+        svg.push('<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M' + (x - 5.5) + ' ' + (y - 5.5) + 'L' + (x + 5.5) + ' ' + (y + 5.5) + 'M' + (x + 5.5) + ' ' + (y - 5.5) + 'L' + (x - 5.5) + ' ' + (y + 5.5) + '" stroke="' + C.brown + '" stroke-width="1.5"/>');
+      } else if (m.kind === 'fx') {
+        svg.push('<circle cx="' + x + '" cy="' + y + '" r="5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.5"/>');
+      } else if (m.kind === 'riser') {
+        svg.push('<circle cx="' + x + '" cy="' + y + '" r="4" fill="' + C.orange + '"/>');
+      }
+      if (m.text) {
+        var tx = x + (m.dx != null ? m.dx : 12), fz = m.fs || 10, ty = LS.place(tx, y + (m.dy != null ? m.dy : 4), m.text, fz, m.a || 'start');
+        markTxt.push('<text x="' + r2(tx) + '" y="' + r2(ty) + '" font-size="' + fz + '" font-weight="800" fill="' + (m.c || C.ink) + '" text-anchor="' + (m.a || 'start') + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(m.text) + '</text>');
+      }
+    });
+    svg.push(roomSvg.join(''), markTxt.join(''));
+    // dimension chains: every edge of the rooms along the top and the left, plus the overall size
+    if (dims && list.length) {
+      var xs = [], ys = [];
+      list.forEach(function (r) { rects(r).forEach(function (g) { xs.push(g.x, g.x + g.w); ys.push(g.y, g.y + g.l); }); });
+      xs = uniq(xs); ys = uniq(ys);
+      var unit = doc ? function (v) { return String(Math.round(v * 1000)); } : function (v) { return fmt(v, 2); };
+      var tY1 = padT + titleH - (doc ? 36 : 24), tY2 = padT + titleH - (doc ? 16 : 10), lX1 = padL - (doc ? 36 : 24), lX2 = padL - (doc ? 16 : 10);
+      var dimStyle = 'stroke="' + C.muted + '" stroke-width=".8"';
+      function tick(x, y) { return '<path d="M' + r2(x - 3) + ' ' + r2(y + 3) + 'L' + r2(x + 3) + ' ' + r2(y - 3) + '" ' + dimStyle + '/>'; }
+      // chain along the top (inner chain) and the overall (outer chain) — only in documents, on screen one chain
+      function chainX(vals, y, big) {
+        svg.push('<line x1="' + X(vals[0]) + '" y1="' + y + '" x2="' + X(vals[vals.length - 1]) + '" y2="' + y + '" ' + dimStyle + '/>');
+        vals.forEach(function (v, i) {
+          svg.push(tick(X(v), y));
+          if (i) { var a = vals[i - 1], len = v - a, wp = len * s; if (wp > (doc ? 22 : 26)) svg.push('<text x="' + r2((X(a) + X(v)) / 2) + '" y="' + (y - 4) + '" text-anchor="middle" font-size="' + (big ? 10.5 : 9.5) + '" font-weight="' + (big ? 800 : 600) + '" fill="' + C.ink + '">' + unit(len) + '</text>'); }
+        });
+      }
+      function chainY(vals, x, big) {
+        svg.push('<line x1="' + x + '" y1="' + Y(vals[0]) + '" x2="' + x + '" y2="' + Y(vals[vals.length - 1]) + '" ' + dimStyle + '/>');
+        vals.forEach(function (v, i) {
+          svg.push(tick(x, Y(v)));
+          if (i) { var a = vals[i - 1], len = v - a, hp = len * s; if (hp > (doc ? 22 : 26)) { var cy = r2((Y(a) + Y(v)) / 2); svg.push('<text transform="translate(' + (x - 4) + ' ' + cy + ') rotate(-90)" text-anchor="middle" font-size="' + (big ? 10.5 : 9.5) + '" font-weight="' + (big ? 800 : 600) + '" fill="' + C.ink + '">' + unit(len) + '</text>'); } }
+        });
+      }
+      if (doc) { chainX([xs[0], xs[xs.length - 1]], tY1, true); chainY([ys[0], ys[ys.length - 1]], lX1, true); chainX(xs, tY2); chainY(ys, lX2); }
+      else { chainX(xs.length > 7 ? [xs[0], xs[xs.length - 1]] : xs, tY2, xs.length > 7); chainY(ys.length > 7 ? [ys[0], ys[ys.length - 1]] : ys, lX2, ys.length > 7); }
+    }
+    // legend, scale bar, footer
+    var ly = Math.round(padT + titleH + bh * s + padB + 8);
+    if (legH) {
+      o.legend.forEach(function (it, i) {
+        var col = i % 2, row = Math.floor(i / 2), x = padL + col * Math.round((W - padL - 10) / 2), y = ly + row * 18;
+        svg.push(legendIcon(it[0], x, y) + '<text x="' + (x + 30) + '" y="' + (y + 4) + '" font-size="10.5" fill="' + C.ink + '">' + esc(it[1]) + '</text>');
+      });
+      ly += legH;
+    }
+    if (o.foot) svg.push('<text x="' + padL + '" y="' + (ly + 6) + '" font-size="10" fill="' + C.muted + '">' + esc(o.foot) + '</text>');
+    if (doc) {
+      // a 2 m scale bar in the bottom-right corner
+      var sb = 2 * s, sx = W - padR - sb, sy = ly + 2;
+      svg.push('<path d="M' + r2(sx) + ' ' + sy + 'H' + r2(sx + sb) + 'M' + r2(sx) + ' ' + (sy - 4) + 'V' + (sy + 4) + 'M' + r2(sx + sb / 2) + ' ' + (sy - 3) + 'V' + (sy + 3) + 'M' + r2(sx + sb) + ' ' + (sy - 4) + 'V' + (sy + 4) + '" stroke="' + C.ink + '" stroke-width="1.2"/>' +
+        '<text x="' + r2(sx + sb / 2) + '" y="' + (sy - 7) + '" text-anchor="middle" font-size="9.5" fill="' + C.ink + '">2 m</text>');
+    }
+    svg.push('</svg>');
+    return svg.join('');
+  }
+  function legendIcon(kind, x, y) {
+    var p = 'M' + x + ' ' + y + 'H' + (x + 24);
+    if (kind === 'out') return '<path d="' + p + '" stroke="' + C.ink + '" stroke-width="4"/>';
+    if (kind === 'nb') return '<path d="' + p + '" stroke="#8A929C" stroke-width="3"/>';
+    if (kind === 'unh') return '<path d="' + p + '" stroke="#8A929C" stroke-width="3" stroke-dasharray="6 4"/>';
+    if (kind === 'win') return '<rect x="' + x + '" y="' + (y - 3) + '" width="24" height="6" fill="#fff" stroke="' + C.blue + '" stroke-width="1.2"/>';
+    if (kind === 'supply') return '<path d="' + p + '" stroke="' + C.orange + '" stroke-width="2.4"/>';
+    if (kind === 'return') return '<path d="' + p + '" stroke="' + C.blue + '" stroke-width="2.4" stroke-dasharray="5 3"/>';
+    if (kind === 'cold') return '<path d="' + p + '" stroke="' + C.blue + '" stroke-width="2.4"/>';
+    if (kind === 'hot') return '<path d="' + p + '" stroke="' + C.orange + '" stroke-width="2.4" stroke-dasharray="5 3"/>';
+    if (kind === 'sewer') return '<path d="' + p + '" stroke="' + C.brown + '" stroke-width="3"/>';
+    if (kind === 'rad') return '<rect x="' + (x + 2) + '" y="' + (y - 3) + '" width="20" height="6" fill="#FDEBDD" stroke="' + C.orange + '" stroke-width="1.5"/>';
+    if (kind === 'fh') return '<path d="M' + x + ' ' + (y - 4) + 'H' + (x + 24) + 'L' + x + ' ' + y + 'H' + (x + 24) + 'L' + x + ' ' + (y + 4) + 'H' + (x + 24) + '" fill="none" stroke="' + C.orange + '" stroke-width="1" stroke-opacity=".6"/>';
+    if (kind === 'boiler') return '<rect x="' + (x + 6) + '" y="' + (y - 6) + '" width="12" height="12" rx="2" fill="#fff" stroke="' + C.orange + '" stroke-width="1.5"/>';
+    if (kind === 'meter') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="6" fill="#fff" stroke="' + C.blue + '" stroke-width="1.5"/>';
+    if (kind === 'stack') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="6" fill="#fff" stroke="' + C.brown + '" stroke-width="2"/>';
+    if (kind === 'fx') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="4.5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.5"/>';
+    return '';
+  }
+
+  // ---------- drawing: axonometry of water and sewer pipes ----------
+  // o: { width, cz, lines: [{ pts: [{x,y,z}], c, w, dash }], marks: [{ x, y, z, kind, text }], floors: [{ z, bb, label }], title }
+  var COS = Math.cos(Math.PI / 6), SIN = Math.sin(Math.PI / 6);
+  function drawIso(o) {
+    o = o || {};
+    var pts = [];
+    (o.lines || []).forEach(function (ln) { pts = pts.concat(ln.pts); });
+    (o.marks || []).forEach(function (m) { pts.push(m); });
+    (o.floors || []).forEach(function (f) { if (f.bb) pts.push({ x: f.bb.x0, y: f.bb.y0, z: f.z }, { x: f.bb.x1, y: f.bb.y0, z: f.z }, { x: f.bb.x0, y: f.bb.y1, z: f.z }, { x: f.bb.x1, y: f.bb.y1, z: f.z }); });
+    function P(q) { return { u: (q.x - q.y) * COS, v: (q.x + q.y) * SIN - (q.z || 0) }; }
+    var W = o.width || 360, titleH = o.title ? 30 : 0;
+    if (!pts.length) return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' 80" width="' + W + '" height="80"><text x="' + W / 2 + '" y="44" text-anchor="middle" font-size="13" fill="' + C.muted + '">' + esc(o.cz ? 'Bez potrubí' : 'Немає труб для схеми') + '</text></svg>';
+    var u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    pts.forEach(function (q) { var p = P(q); u0 = Math.min(u0, p.u); u1 = Math.max(u1, p.u); v0 = Math.min(v0, p.v); v1 = Math.max(v1, p.v); });
+    var pad = 30, s = Math.min((W - pad * 2 - 40) / Math.max(1, u1 - u0), o.maxScale || 40), H = Math.round((v1 - v0) * s + pad * 2 + titleH + 10);
+    function X(q) { return r2(pad + 20 + (P(q).u - u0) * s); }
+    function Y(q) { return r2(pad + titleH + (P(q).v - v0) * s); }
+    var svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + esc(o.aria || (o.cz ? 'Axonometrie potrubí' : 'Аксонометрія труб')) + '" style="font-family:Manrope,system-ui,sans-serif;display:block;max-width:100%;height:auto"><rect width="' + W + '" height="' + H + '" fill="#fff"/>'];
+    if (o.title) svg.push('<text x="' + pad + '" y="20" font-size="15" font-weight="800" fill="' + C.ink + '">' + esc(o.title) + '</text>');
+    (o.floors || []).forEach(function (f) {
+      if (!f.bb) return;
+      var c = [{ x: f.bb.x0, y: f.bb.y0, z: f.z }, { x: f.bb.x1, y: f.bb.y0, z: f.z }, { x: f.bb.x1, y: f.bb.y1, z: f.z }, { x: f.bb.x0, y: f.bb.y1, z: f.z }];
+      svg.push('<path d="M' + c.map(function (q) { return X(q) + ' ' + Y(q); }).join('L') + 'Z" fill="#F7F8F5" stroke="' + C.soft + '" stroke-dasharray="3 4"/>');
+      if (f.label) svg.push('<text x="' + (X(c[3]) - 4) + '" y="' + (Y(c[3]) + 4) + '" text-anchor="end" font-size="10" font-weight="800" fill="' + C.muted + '">' + esc(f.label) + '</text>');
+    });
+    var lineTxt = [];
+    (o.lines || []).forEach(function (ln) {
+      if (!ln.pts || ln.pts.length < 2) return;
+      var d = ln.pts.map(function (q, i) { return (i ? 'L' : 'M') + X(q) + ' ' + Y(q); }).join('');
+      if (ln.halo !== false) svg.push('<path d="' + d + '" fill="none" stroke="#fff" stroke-width="' + ((ln.w || 2) + 4) + '" stroke-linejoin="round"/>');
+      svg.push('<path d="' + d + '" fill="none" stroke="' + (ln.c || C.blue) + '" stroke-width="' + (ln.w || 2) + '" stroke-linejoin="round" stroke-linecap="round"' + (ln.dash ? ' stroke-dasharray="' + ln.dash + '"' : '') + '/>');
+      if (ln.label) {
+        var i = Math.max(0, Math.min(ln.pts.length - 2, ln.li != null ? ln.li : ln.pts.length - 2)), a = ln.pts[i], b = ln.pts[i + 1];
+        lineTxt.push([(X(a) + X(b)) / 2 + 4, (Y(a) + Y(b)) / 2 - 5, ln.label, ln.c || C.blue]);
+      }
+    });
+    // devices first (they sit at the ends of pipes), then the pipe sizes find free places around them
+    var LS = labelSpace(), txt = [];
+    (o.marks || []).forEach(function (m) {
+      var x = X(m), y = Y(m);
+      if (m.kind === 'fx') svg.push('<rect x="' + (x - 7) + '" y="' + (y - 5) + '" width="14" height="10" rx="2.5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.4"/>');
+      else if (m.kind === 'meter') svg.push('<circle cx="' + x + '" cy="' + y + '" r="6" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/>');
+      else if (m.kind === 'heater') svg.push('<rect x="' + (x - 12) + '" y="' + (y - 9) + '" width="24" height="18" rx="4" fill="#fff" stroke="' + C.orange + '" stroke-width="1.5"/>');
+      if (m.kind) LS.take(x - 8, y + 5, 16, 10, 'start');
+      if (m.text) {
+        var tx = x + (m.dx != null ? m.dx : 10), ty = LS.place(tx, y + (m.dy != null ? m.dy : 4), m.text, 10, m.a || 'start');
+        txt.push('<text x="' + r2(tx) + '" y="' + r2(ty) + '" font-size="10" font-weight="700" fill="' + (m.c || C.ink) + '" text-anchor="' + (m.a || 'start') + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(m.text) + '</text>');
+      }
+    });
+    lineTxt.forEach(function (t) {
+      var ty = LS.place(t[0], t[1], t[2], 9.5, 'start');
+      txt.push('<text x="' + r2(t[0]) + '" y="' + r2(ty) + '" font-size="9.5" font-weight="800" fill="' + t[3] + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(t[2]) + '</text>');
+    });
+    svg.push(txt.join(''), '</svg>');
+    return svg.join('');
+  }
+
+  // ---------- photo of a paper plan: perspective correction ----------
+  // homography H that maps the 4 points src → dst (each [{x,y}] × 4); returns 9 numbers (h33 = 1)
+  function homography(src, dst) {
+    var A = [], b = [];
+    for (var i = 0; i < 4; i++) {
+      var x = src[i].x, y = src[i].y, u = dst[i].x, v = dst[i].y;
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+    }
+    var h = solve(A, b);
+    return h ? h.concat([1]) : null;
+  }
+  function solve(A, b) {
+    var n = b.length, M = A.map(function (row, i) { return row.concat([b[i]]); });
+    for (var c = 0; c < n; c++) {
+      var p = c;
+      for (var r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-12) return null;
+      var t = M[c]; M[c] = M[p]; M[p] = t;
+      for (var r2_ = 0; r2_ < n; r2_++) {
+        if (r2_ === c) continue;
+        var f = M[r2_][c] / M[c][c];
+        for (var k = c; k <= n; k++) M[r2_][k] -= f * M[c][k];
+      }
+    }
+    return M.map(function (row, i) { return row[n] / row[i]; });
+  }
+  function applyH(H, x, y) { var w = H[6] * x + H[7] * y + H[8]; return { x: (H[0] * x + H[1] * y + H[2]) / w, y: (H[3] * x + H[4] * y + H[5]) / w }; }
+  // straighten a photo: corners (top-left, top-right, bottom-right, bottom-left) in the source image land on dst
+  // (default: the corners of the outW × outH result; pass an inner quad to keep a margin around the house)
+  // src / result: { width, height, data: Uint8ClampedArray RGBA }
+  function warp(src, corners, outW, outH, dst) {
+    var H = homography(dst || [{ x: 0, y: 0 }, { x: outW, y: 0 }, { x: outW, y: outH }, { x: 0, y: outH }], corners);
+    if (!H) return null;
+    var out = new Uint8ClampedArray(outW * outH * 4), sw = src.width, sh = src.height, d = src.data;
+    for (var y = 0; y < outH; y++) {
+      for (var x = 0; x < outW; x++) {
+        var p = applyH(H, x + 0.5, y + 0.5), fx = p.x - 0.5, fy = p.y - 0.5, o = (y * outW + x) * 4;
+        var x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= sw || y0 + 1 >= sh) { out[o] = out[o + 1] = out[o + 2] = 255; out[o + 3] = 255; continue; }
+        for (var c = 0; c < 4; c++) {
+          var i00 = (y0 * sw + x0) * 4 + c, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+          out[o + c] = (d[i00] * (1 - ax) + d[i10] * ax) * (1 - ay) + (d[i01] * (1 - ax) + d[i11] * ax) * ay;
+        }
+      }
+    }
+    return { width: outW, height: outH, data: out };
+  }
+
+  // ---------- laser distance meters (Bluetooth LE) ----------
+  // Leica DISTO: service 3ab10100-…, the distance comes as float32 little-endian metres (characteristic 3ab10101 or 3ab1010d).
+  // Bosch GLM 50C / 100C: service 02a6c0d0-…, characteristic 02a6c0d1-…; after the command C0 55 02 01 00 1A the meter
+  // sends every measurement as a frame C0 55 10 06 … with the distance as float32 LE in bytes 7–10.
+  var LASER = {
+    leica: { service: '3ab10100-f831-4395-b29d-570977d5bf94', chars: ['3ab10101-f831-4395-b29d-570977d5bf94', '3ab1010d-f831-4395-b29d-570977d5bf94'] },
+    bosch: { service: '02a6c0d0-0451-4000-b000-fb3210111989', char: '02a6c0d1-0451-4000-b000-fb3210111989', sync: [0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A] }
+  };
+  function dv(v) { return v instanceof DataView ? v : new DataView(v.buffer ? v.buffer : v, v.byteOffset || 0, v.byteLength); }
+  function sane(m) { return isFinite(m) && m > 0.02 && m < 300 ? Math.round(m * 1000) / 1000 : null; }
+  function parseLeica(v) { v = dv(v); return v.byteLength >= 4 ? sane(v.getFloat32(0, true)) : null; }
+  function parseBosch(v) {
+    v = dv(v);
+    if (v.byteLength < 11 || v.getUint8(0) !== 0xC0 || v.getUint8(1) !== 0x55 || v.getUint8(2) !== 0x10 || v.getUint8(3) !== 0x06) return null;
+    return sane(v.getFloat32(7, true));
+  }
+  // connect to a meter; onValue(metres) for each measurement; resolves with { name, stop() }
+  function laserConnect(onValue, nav) {
+    nav = nav || (typeof navigator !== 'undefined' ? navigator : null);
+    if (!nav || !nav.bluetooth) return Promise.reject(new Error('Цей браузер не бачить Bluetooth. Працює Chrome на Android або на комп’ютері; на iPhone — ні.'));
+    var dev;
+    return nav.bluetooth.requestDevice({
+      filters: [{ services: [LASER.leica.service] }, { services: [LASER.bosch.service] }, { namePrefix: 'DISTO' }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }],
+      optionalServices: [LASER.leica.service, LASER.bosch.service]
+    }).then(function (d) { dev = d; return d.gatt.connect(); }).then(function (server) {
+      return server.getPrimaryService(LASER.bosch.service).then(function (svc) {
+        return svc.getCharacteristic(LASER.bosch.char).then(function (ch) {
+          ch.addEventListener('characteristicvaluechanged', function (e) { var m = parseBosch(e.target.value); if (m) onValue(m); });
+          return ch.startNotifications().then(function () { return ch.writeValue(new Uint8Array(LASER.bosch.sync)); });
+        });
+      }).catch(function () {
+        return server.getPrimaryService(LASER.leica.service).then(function (svc) {
+          return svc.getCharacteristics().then(function (list) {
+            // DISTO sends only after the notifications of its characteristics are switched on
+            return Promise.all(list.filter(function (ch) { return ch.properties && (ch.properties.notify || ch.properties.indicate); }).map(function (ch) {
+              if (LASER.leica.chars.indexOf(String(ch.uuid).toLowerCase()) >= 0) ch.addEventListener('characteristicvaluechanged', function (e) { var m = parseLeica(e.target.value); if (m) onValue(m); });
+              return ch.startNotifications().catch(function () {});
+            }));
+          });
+        });
+      });
+    }).then(function () {
+      return { name: dev.name || 'Далекомір', stop: function () { try { dev.gatt.disconnect(); } catch (e) {} } };
+    });
+  }
+
+  root.VI_PLAN = {
+    TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
+    num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
+    bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
+    snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
+    mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon,
+    homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect
+  };
+})(typeof window !== 'undefined' ? window : this);
