@@ -253,3 +253,6 @@ dt{color:#5B6470}dd{margin:0;font-weight:600}
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>
 </main></body></html>`;
 }
+
+// Shared with the calculation report (shared/calc-report.js)
+export { esc, czDate, czDateTime, brandOf, firmBlock, BASE_CSS };

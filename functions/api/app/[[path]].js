@@ -4,6 +4,7 @@
 // Push keys are generated automatically (shared/push.js); VAPID_PUBLIC / VAPID_PRIVATE may override them.
 import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
+import { cleanReport, renderCalcReport, REPORT_MAX } from "../../../shared/calc-report.js";
 import { pragueNow, todayFree } from "../../../shared/booking.js";
 import { clientIp, used, add, allow } from "../../../shared/ratelimit.js";
 import { audit, shortWhen, kc } from "../../../shared/audit.js";
@@ -138,7 +139,9 @@ function cleanItems(raw) {
     unit: str(it.unit, 20) || "шт",
     price: Math.max(0, Math.round(Number(it.price) || 0)),
     qty: Math.max(0, Number(it.qty) || 0),
-    stock_id: it.stock_id ? int(it.stock_id) : null
+    stock_id: it.stock_id ? int(it.stock_id) : null,
+    // норма часу на одиницю (год) — з шаблонів і розрахунку; за нею калібрується коефіцієнт
+    norm_h: it.kind !== "mat" && Number(it.norm_h) > 0 ? Math.min(200, Math.round(Number(it.norm_h) * 1000) / 1000) : undefined
   }));
 }
 
@@ -248,7 +251,8 @@ route("GET", "me", async ({ env, user }) => {
   const settings = await getSettings(env);
   const { results: team } = await env.DB.prepare("SELECT id, name, role, color FROM users ORDER BY id").all();
   const { logo, ...lite } = settings;
-  return json({ user, team, settings: canSeeMoney(user) ? lite : { firm: settings.firm, tech_cert: settings.tech_cert, review_link: settings.review_link || "" }, vapid: (await vapidKeys(env).catch(() => null))?.pub || null });
+  return json({ user, team, settings: canSeeMoney(user) ? lite : { firm: settings.firm, tech_cert: settings.tech_cert, review_link: settings.review_link || "", owner_name: settings.owner_name || "",
+    hour_rate: settings.hour_rate || "", norm_k: settings.norm_k || "", norms: settings.norms || "", energy: settings.energy || "" }, vapid: (await vapidKeys(env).catch(() => null))?.pub || null });
 });
 
 function jobVisibility(user, alias = "j") {
@@ -1191,7 +1195,7 @@ route("GET", "audit", async ({ env, user, url }) => {
   if (!canSeeMoney(user)) return fail(403, "Журнал бачить лише власник або партнер");
   const where = [], args = [];
   const KIND = {
-    jobs: "entity IN ('job', 'client')",
+    jobs: "entity IN ('job', 'client', 'calc')",
     money: "(action IN ('job.paid', 'job.unpaid', 'job.finish', 'job.pay_reminded', 'job.quote_accepted', 'export') OR entity IN ('cash', 'expense', 'payout'))",
     stock: "entity IN ('stock', 'catalog')",
     team: "entity IN ('team', 'settings')"
@@ -1314,13 +1318,171 @@ route("DELETE", "team/:id", async ({ env, user, params }) => {
   return json({ ok: true });
 });
 
+// --- calculations («Розрахунок»): saved per object, linked to a job / client, the whole team sees them ---
+const CALC_MAX = 300000;
+const CALC_LIST = `SELECT k.id, k.title, k.job_id, k.client_id, k.ver, k.created_by, k.updated_at, k.report_at, k.public_token,
+  c.name AS client_name, j.title AS job_title, j.address AS job_address, u.name AS updated_by_name
+  FROM calcs k LEFT JOIN clients c ON c.id = k.client_id LEFT JOIN jobs j ON j.id = k.job_id LEFT JOIN users u ON u.id = k.updated_by
+  WHERE k.deleted_at IS NULL`;
+const calcName = (k) => `«${k.title || "Розрахунок"}»`;
+function calcData(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "Немає даних розрахунку" };
+  const s = JSON.stringify(v);
+  return s.length > CALC_MAX ? { error: "Розрахунок завеликий для збереження" } : { json: s };
+}
+async function calcLinks(env, b) {
+  const jobId = int(b.job_id) || null;
+  let clientId = int(b.client_id) || null;
+  if (jobId) {
+    const j = await env.DB.prepare("SELECT client_id FROM jobs WHERE id = ? AND deleted_at IS NULL").bind(jobId).first();
+    if (!j) return { error: "Заявку не знайдено" };
+    if (!clientId) clientId = j.client_id || null;
+  }
+  if (clientId && !(await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(clientId).first())) return { error: "Клієнта не знайдено" };
+  return { jobId, clientId };
+}
+async function loadCalc(env, id) {
+  return env.DB.prepare(CALC_LIST.replace("SELECT k.id", "SELECT k.data, k.report, k.id") + " AND k.id = ?").bind(id).first();
+}
+
+route("GET", "calcs", async ({ env, url }) => {
+  let q = CALC_LIST;
+  const args = [], job = int(url.searchParams.get("job")), client = int(url.searchParams.get("client")), text = str(url.searchParams.get("q"), 60);
+  if (job) { q += " AND k.job_id = ?"; args.push(job); }
+  if (client) { q += " AND (k.client_id = ? OR j.client_id = ?)"; args.push(client, client); }
+  if (text) { q += " AND (k.title LIKE ? OR c.name LIKE ? OR j.address LIKE ?)"; args.push(`%${text}%`, `%${text}%`, `%${text}%`); }
+  return json((await env.DB.prepare(q + " ORDER BY k.updated_at DESC, k.id DESC LIMIT 200").bind(...args).all()).results);
+});
+
+route("GET", "calcs/:id", async ({ env, params }) => {
+  const k = await loadCalc(env, params.id);
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  k.data = JSON.parse(k.data || "{}");
+  k.report = !!k.report;
+  return json(k);
+});
+
+route("POST", "calcs", async ({ env, user, request }) => {
+  const b = await body(request);
+  const d = calcData(b.data);
+  if (d.error) return fail(400, d.error);
+  const l = await calcLinks(env, b);
+  if (l.error) return fail(404, l.error);
+  const title = str(b.title, 120) || "Розрахунок";
+  const k = await env.DB.prepare(
+    "INSERT INTO calcs(title, job_id, client_id, data, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, ver, updated_at"
+  ).bind(title, l.jobId, l.clientId, d.json, user.id, user.id).first();
+  await audit(env.DB, user, "calc.create", "calc", k.id, `Зберіг розрахунок ${calcName({ title })}` + (l.jobId ? ` до заявки №${l.jobId}` : ""));
+  return json({ id: k.id, ver: k.ver, updated_at: k.updated_at, job_id: l.jobId, client_id: l.clientId });
+});
+
+// ver = the version the app last loaded: if somebody saved in between, 409 and nothing is overwritten
+route("PATCH", "calcs/:id", async ({ env, user, request, params }) => {
+  const k = await env.DB.prepare("SELECT * FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  const b = await body(request);
+  const conflict = async () => {
+    const now = await env.DB.prepare("SELECT k.ver, k.updated_at, u.name FROM calcs k LEFT JOIN users u ON u.id = k.updated_by WHERE k.id = ?").bind(k.id).first();
+    return json({ error: `Цей розрахунок щойно зберіг ${now.name || "інший користувач"} (${shortWhen(now.updated_at)} UTC). Відкрийте свіжу версію або збережіть свою поверх.`,
+      conflict: true, ver: now.ver, updated_by_name: now.name || null, updated_at: now.updated_at }, 409);
+  };
+  if (b.ver != null && !b.force && int(b.ver) !== k.ver) return conflict();
+  const set = [], args = [];
+  const put = (col, val) => { set.push(`${col} = ?`); args.push(val); };
+  if ("title" in b) put("title", str(b.title, 120) || "Розрахунок");
+  if ("data" in b) { const d = calcData(b.data); if (d.error) return fail(400, d.error); put("data", d.json); }
+  let linked = null;
+  if ("job_id" in b || "client_id" in b) {
+    const l = await calcLinks(env, { job_id: "job_id" in b ? b.job_id : k.job_id, client_id: "client_id" in b ? b.client_id : (int(b.job_id) ? null : k.client_id) });
+    if (l.error) return fail(404, l.error);
+    put("job_id", l.jobId); put("client_id", l.clientId);
+    if (l.jobId !== k.job_id) linked = l.jobId;
+  }
+  if (!set.length) return json({ ver: k.ver, updated_at: k.updated_at });
+  const r = await env.DB.prepare(`UPDATE calcs SET ${set.join(", ")}, ver = ver + 1, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND ver = ? RETURNING ver, updated_at, job_id, client_id`)
+    .bind(...args, user.id, k.id, k.ver).first();
+  if (!r) return conflict();
+  if (linked) await audit(env.DB, user, "calc.update", "calc", k.id, `Привʼязав розрахунок ${calcName({ title: b.title || k.title })} до заявки №${linked}`);
+  return json(r);
+});
+
+route("DELETE", "calcs/:id", async ({ env, user, params }) => {
+  const k = await env.DB.prepare("SELECT * FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  if (!canSeeMoney(user) && k.created_by !== user.id) return fail(403, "Видалити може той, хто створив розрахунок, або власник");
+  await env.DB.prepare("UPDATE calcs SET deleted_at = datetime('now'), public_token = NULL WHERE id = ?").bind(k.id).run();
+  await audit(env.DB, user, "calc.delete", "calc", k.id, `Видалив розрахунок ${calcName(k)}`);
+  return json({ ok: true });
+});
+
+// The Czech document for the client: a snapshot of the results, opened by a link
+route("POST", "calcs/:id/report", async ({ env, user, request, params }) => {
+  const k = await env.DB.prepare("SELECT * FROM calcs WHERE id = ? AND deleted_at IS NULL").bind(params.id).first();
+  if (!k) return fail(404, "Розрахунок не знайдено");
+  const b = await body(request);
+  let rep;
+  try { rep = cleanReport(b.report); } catch (e) { return fail(400, e.message); }
+  rep.rev = ((k.report && JSON.parse(k.report).rev) || 0) + 1;
+  const s = JSON.stringify(rep);
+  if (s.length > REPORT_MAX) return fail(413, "Документ завеликий — приберіть схему або список матеріалів");
+  const t = k.public_token || token(16);
+  const r = await env.DB.prepare("UPDATE calcs SET report = ?, report_at = datetime('now'), report_by = ?, public_token = ? WHERE id = ? RETURNING report_at")
+    .bind(s, user.id, t, k.id).first();
+  await audit(env.DB, user, "calc.report", "calc", k.id, `Склав документ «Technická zpráva» TZ-${k.id}${rep.rev > 1 ? "/" + rep.rev : ""} до розрахунку ${calcName(k)}`);
+  return json({ public_token: t, report_at: r.report_at, rev: rep.rev, number: `TZ-${k.id}${rep.rev > 1 ? "/" + rep.rev : ""}` });
+});
+
+route("GET", "public/vypocet/:token", async ({ env, params }) => {
+  const k = await env.DB.prepare("SELECT id, report, report_at FROM calcs WHERE public_token = ? AND deleted_at IS NULL AND report IS NOT NULL").bind(params.token).first();
+  if (!k) return new Response("Dokument nenalezen", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  return new Response(renderCalcReport({ calc: k, report: JSON.parse(k.report), settings: await getSettings(env) }), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" }
+  });
+}, { public: true });
+
+// Norm-hours against real time: done jobs whose estimate came from norms (items with norm_h)
+// and whose time was measured on site. The median of actual / planned is the suggested coefficient.
+route("GET", "norms/calibration", async ({ env, user }) => {
+  if (!canSeeMoney(user)) return fail(403, "Немає доступу");
+  const { results } = await env.DB.prepare(
+    "SELECT id, title, items, time_log, done_at FROM jobs WHERE deleted_at IS NULL AND status IN ('done', 'paid') AND done_at >= datetime('now', '-400 days') ORDER BY done_at DESC LIMIT 500"
+  ).all();
+  const jobs = [];
+  for (const j of results) {
+    const planned = JSON.parse(j.items || "[]").reduce((s, it) => s + (it.kind === "work" && Number(it.norm_h) > 0 ? Number(it.norm_h) * (Number(it.qty) || 0) : 0), 0);
+    const actual = JSON.parse(j.time_log || "[]").reduce((s, x) => {
+      const a = Date.parse(x.start), e = Date.parse(x.end);
+      return s + (a && e && e > a && e - a < 16 * 3600000 ? (e - a) / 3600000 : 0);
+    }, 0);
+    if (planned >= 0.5 && actual >= 0.25) jobs.push({ id: j.id, title: j.title, day: String(j.done_at || "").slice(0, 10), planned: Math.round(planned * 100) / 100, actual: Math.round(actual * 100) / 100, ratio: Math.round(actual / planned * 100) / 100 });
+  }
+  const sorted = jobs.map((x) => x.ratio).sort((a, b) => a - b);
+  const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : null;
+  const s = await getSettings(env);
+  return json({ jobs: jobs.slice(0, 60), count: jobs.length, median: median == null ? null : Math.round(median * 100) / 100, suggest: median == null ? null : Math.min(2, Math.max(0.5, Math.round(median * 20) / 20)), norm_k: Number(s.norm_k) || 1 });
+});
+
 // --- settings (firm data for invoices, QR payment, review link) ---
 const SETTING_KEYS = ["firm", "owner_name", "ico", "address", "phone", "email", "iban", "account", "review_link", "dph", "warranty", "sms_lang", "logo", "brand", "tech_cert",
-  "booking_on", "booking_days", "booking_windows", "booking_ahead", "booking_capacity", "booking_lead", "due_days"];
+  "booking_on", "booking_days", "booking_windows", "booking_ahead", "booking_capacity", "booking_lead", "due_days",
+  "hour_rate", "norm_k", "norms", "energy"];
 const SETTING_UA = { firm: "назва фірми", owner_name: "імʼя", ico: "IČO", address: "адреса", phone: "телефон", email: "e-mail", iban: "IBAN", account: "номер рахунку",
   review_link: "посилання на відгуки", dph: "платник DPH", warranty: "гарантія", sms_lang: "мова SMS", logo: "логотип", brand: "колір", tech_cert: "посвідчення",
   booking_on: "онлайн-запис", booking_days: "робочі дні", booking_windows: "часові вікна", booking_ahead: "днів наперед", booking_capacity: "заявок на вікно",
-  booking_lead: "годин до початку", due_days: "термін оплати фактури" };
+  booking_lead: "годин до початку", due_days: "термін оплати фактури",
+  hour_rate: "ставка за годину", norm_k: "коефіцієнт норм", norms: "нормо-години", energy: "ціни енергії" };
+// {"key": number} for the norm-hours table and the energy prices; anything else is dropped
+function numMap(v, maxKeys, maxVal) {
+  let o = v;
+  if (typeof o === "string") { try { o = JSON.parse(o); } catch { o = null; } }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return "";
+  const out = {};
+  for (const [k, x] of Object.entries(o).slice(0, maxKeys)) {
+    const n = Number(String(x).replace(",", "."));
+    if (/^[a-z0-9_]{1,32}$/.test(k) && Number.isFinite(n) && n >= 0 && n <= maxVal) out[k] = Math.round(n * 1000) / 1000;
+  }
+  return Object.keys(out).length ? JSON.stringify(out) : "";
+}
 // --- backup (owner): all business data as one JSON file. Passwords, sessions, invite links
 // and server keys are left out; photo files stay in R2 (only their list is included).
 route("GET", "backup", async ({ env, user }) => {
@@ -1330,7 +1492,7 @@ route("GET", "backup", async ({ env, user }) => {
     clients: "SELECT * FROM clients", jobs: "SELECT * FROM jobs", photos: "SELECT * FROM photos",
     catalog: "SELECT * FROM catalog", stock: "SELECT * FROM stock", equipment: "SELECT * FROM equipment",
     notes: "SELECT * FROM notes", settings: "SELECT * FROM settings",
-    expenses: "SELECT * FROM expenses", payouts: "SELECT * FROM payouts", absences: "SELECT * FROM absences", audit_log: "SELECT * FROM audit_log"
+    expenses: "SELECT * FROM expenses", payouts: "SELECT * FROM payouts", absences: "SELECT * FROM absences", audit_log: "SELECT * FROM audit_log", calcs: "SELECT * FROM calcs"
   };
   const data = { app: "Váš Instalatér", exported_at: new Date().toISOString(), tables: {} };
   for (const [name, sql] of Object.entries(tables)) data.tables[name] = (await env.DB.prepare(sql).all()).results;
@@ -1356,6 +1518,10 @@ route("PATCH", "settings", async ({ env, user, request }) => {
     if (k === "logo") v = typeof b.logo === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(b.logo) && b.logo.length < 250000 ? b.logo : "";
     if (k === "brand") v = /^#[0-9a-fA-F]{6}$/.test(v) ? v : "";
     if (k === "due_days") v = /^\d{1,3}$/.test(v) && Number(v) <= 120 ? String(Number(v)) : "14";
+    if (k === "hour_rate") v = /^\d{1,5}$/.test(v) && Number(v) <= 20000 ? String(Number(v)) : "";
+    if (k === "norm_k") { const n = Number(v.replace(",", ".")); v = Number.isFinite(n) && n >= 0.5 && n <= 2 ? String(Math.round(n * 100) / 100) : ""; }
+    if (k === "norms") v = numMap(b.norms, 300, 500);
+    if (k === "energy") v = numMap(b.energy, 60, 10000000);
     await env.DB.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)").bind(k, v).run();
     if ((before[k] ?? "") !== v) changed.push(SETTING_UA[k] || k);
   }

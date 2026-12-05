@@ -350,3 +350,94 @@ test("app: money, log, trash, service and team screens on a phone and on a compu
     await ctx.close();
   }
 }));
+
+test("calculator: a job's calculation is saved for the team, annual heating cost, the Czech document by link", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const cl = await appSend("POST", "clients", { name: "Eva Malá", phone: "+420 604 555 666", address: "Polní 3, Praha" });
+  const job = await appSend("POST", "jobs", { client_id: cl.id, title: "Výměna kotle", address: "Polní 3, Praha" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+
+  // The calculation numbers themselves (the same code the screens use)
+  await page.goto(srv.base + "/app/#/vypocet");
+  await page.locator("#cproj").waitFor();
+  const unit = await page.evaluate(() => {
+    const T = window.VI_CALC_TEST;
+    return { lmtd: T.lmtd(75, 65, 20), same: T.lmtd(50, 50, 20), cold: T.lmtd(30, 25, 30), room: T.roomCz("Ванна") + "|" + T.roomCz("Кухня 2") + "|" + T.roomCz("Комора") };
+  });
+  assert.ok(Math.abs(unit.lmtd - 49.83) < 0.01, `EN 442 ΔTln at 75/65/20 is 49.83 K, got ${unit.lmtd}`);
+  assert.equal(unit.same, 30);
+  assert.equal(unit.cold, 0);
+  assert.equal(unit.room, "Koupelna|Kuchyně 2|Spíž");
+
+  // From the job: a new calculation linked to it
+  await page.goto(srv.base + `/app/#/job/${job.id}`);
+  await page.locator(`a[href="#/vypocet?job=${job.id}&new=1"]`).click();
+  await page.locator("#cproj", { hasText: "Eva Malá" }).waitFor();
+
+  // Annual cost: 9 kW in Praha, a well-insulated house (season from 12 °C), night setback:
+  // 24 × 0.85 × 0.9 × 9 kW × 216 d × (20 − 4) / (20 + 12) = 17 846 kWh
+  await page.locator('.chips [data-act="mode"][data-v="cost"]').click();
+  await page.fill('[data-bind="cost.loss"]', "9");
+  await page.locator('[data-bind="cost.loss"]').blur();
+  await page.getByText("17 846 кВт·год").waitFor();
+  await page.getByText(/3 973 кВт·год/).waitFor();
+  await page.getByText(/окупиться за/).first().waitFor();
+  const cost = await page.evaluate(() => { const r = window.VI_CALC_TEST.calcCost(); return { D: r.D, qh: Math.round(r.qh), gas: r.rows.find((x) => x.k === "gas_old"), hp: r.rows.find((x) => x.k === "hp") }; });
+  assert.equal(cost.D, 3456);
+  assert.equal(cost.qh, 17846);
+  // old gas boiler: energy × 2.10 Kč/kWh + 3 000 Kč a year (the firm's typical prices with DPH)
+  assert.equal(cost.gas.eta, 0.8);
+  assert.equal(cost.gas.kwh, 2.1);
+  assert.equal(cost.gas.fix, 3000);
+  assert.ok(Math.abs(cost.gas.cost - (cost.gas.energy * 2.1 + 3000)) < 1);
+  assert.ok(cost.hp.cost < cost.gas.cost, "a heat pump costs less a year than an old gas boiler");
+  assert.ok(cost.hp.payback > 0 && cost.hp.payback < 30);
+  await noHorizontalScroll(page, "annual cost on a phone");
+
+  // Saved for the team a few seconds later, linked to the job and its client
+  let calcs = [];
+  for (let i = 0; i < 40 && !calcs.length; i++) { await page.waitForTimeout(250); calcs = await appApi(`calcs?job=${job.id}`); }
+  assert.equal(calcs.length, 1, "the calculation was saved in the database");
+  assert.equal(calcs[0].client_id, cl.id);
+  await page.locator("#cpStat", { hasText: "Збережено" }).waitFor();
+  assert.equal((await appApi(`calcs/${calcs[0].id}`)).data.cost.loss, 9);
+
+  // The Czech document: built, shared by link, opened by the client
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  assert.match(link, /\/api\/app\/public\/vypocet\/[0-9a-f]{32}$/);
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  await doc.getByText("Technická zpráva – výpočet").first().waitFor();
+  await doc.getByText(/Roční náklady na vytápění/).first().waitFor();
+  await doc.getByText(/ČKAIT/).waitFor();
+  assert.ok((await doc.locator("body").innerText()).includes("17 846"), "the document has the same numbers");
+  await noHorizontalScroll(doc, "the Czech document on a phone");
+  await doc.close();
+  await page.locator('#dlg [data-close]').last().click();
+
+  // The job shows its calculation with the document number
+  await page.goto(srv.base + `/app/#/job/${job.id}`);
+  await page.locator(`a[href="#/vypocet?calc=${calcs[0].id}"]`, { hasText: `TZ-${calcs[0].id}` }).waitFor();
+
+  // Estimate in two minutes: the boiler template adds work by norm-hours
+  await page.goto(srv.base + `/app/#/job/${job.id}/estimate`);
+  await page.locator('[data-act="normTpl"]').click();
+  await page.locator('#dlg [data-act="tplPick"][data-k="bojler"]').click();
+  await page.locator("#tplF #tplPrev", { hasText: "нормо-год" }).waitFor();
+  await page.locator('#tplF button[type="submit"]').click();
+  await page.getByText(/нормо-год/).first().waitFor();
+  await page.locator('[data-act="save"]').first().click();
+  await page.getByText("Кошторис збережено").waitFor();
+  const items = (await appApi(`jobs/${job.id}`)).items;
+  assert.ok(items.some((i) => i.kind === "work" && i.norm_h > 0), "work items carry their norm-hours");
+  assert.ok(items.some((i) => i.kind === "mat"), "and the material for the boiler");
+  await noHorizontalScroll(page, "estimate on a phone");
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));

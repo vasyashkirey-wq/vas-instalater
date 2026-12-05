@@ -80,7 +80,7 @@ test("data files are valid JSON", () => {
 });
 
 test("scripts of the site and the app have no syntax errors", () => {
-  for (const f of ["src/assets/main.js", "src/app/app.js", "src/app/calc.js", "src/app/sw.js"]) {
+  for (const f of ["src/assets/main.js", "src/app/app.js", "src/app/norms.js", "src/app/calc.js", "src/app/sw.js"]) {
     execFileSync(process.execPath, ["--check", f]);
   }
   JSON.parse(readFileSync("src/app/manifest.webmanifest", "utf8"));
