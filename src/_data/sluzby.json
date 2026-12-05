@@ -5,15 +5,61 @@
     "nazev_cz": "Havárie a úniky vody",
     "popis_cz": "Rychle najdeme únik, vyměníme poškozenou trubku nebo ventil.",
     "text_cz": "Když teče voda, rozhodují minuty. Nejdřív zavřete hlavní uzávěr vody, vypněte bojler a spotřebiče ze zásuvky a zavolejte. Čas příjezdu vám řekneme hned do telefonu.\n\nNa místě najdeme příčinu úniku, provizorně nebo rovnou trvale ho opravíme a vyměníme poškozený díl. Pokud bude potřeba doklad pro pojišťovnu, vystavíme fakturu s popisem opravy.",
-    "body_cz": ["Prasklé a netěsné trubky", "Vadné ventily a uzávěry", "Únik pod umyvadlem, vanou nebo WC", "Doklad o opravě pro pojišťovnu"],
+    "body_cz": [
+      "Prasklé a netěsné trubky",
+      "Vadné ventily a uzávěry",
+      "Únik pod umyvadlem, vanou nebo WC",
+      "Doklad o opravě pro pojišťovnu"
+    ],
     "nazev_ua": "Аварії та протікання",
     "popis_ua": "Швидко знайдемо витік, замінимо пошкоджену трубу чи кран.",
     "text_ua": "Коли тече вода, рахунок іде на хвилини. Спершу перекрийте головний кран, вимкніть бойлер і техніку з розетки й телефонуйте. Час приїзду скажемо одразу.\n\nНа місці знайдемо причину протікання, усунемо її тимчасово або одразу назавжди і замінимо пошкоджену деталь. Якщо потрібен документ для страхової, виставимо fakturu з описом ремонту.",
-    "body_ua": ["Тріснуті й негерметичні труби", "Несправні вентилі та крани", "Протікання під раковиною, ванною чи унітазом", "Документ про ремонт для страхової"],
+    "body_ua": [
+      "Тріснуті й негерметичні труби",
+      "Несправні вентилі та крани",
+      "Протікання під раковиною, ванною чи унітазом",
+      "Документ про ремонт для страхової"
+    ],
     "nazev_en": "Leaks and burst pipes",
     "popis_en": "We find the leak fast and replace the damaged pipe or valve.",
     "text_en": "When water is leaking, minutes matter. First shut off the main water valve, unplug the water heater and appliances, then call us. We'll tell you our arrival time on the phone.\n\nOn site we find the cause, fix it temporarily or permanently, and replace the damaged part. If you need paperwork for your insurer, we'll issue an invoice describing the repair.",
-    "body_en": ["Cracked and leaking pipes", "Faulty valves and stopcocks", "Leaks under sinks, baths and toilets", "Repair invoice for your insurer"]
+    "body_en": [
+      "Cracked and leaking pipes",
+      "Faulty valves and stopcocks",
+      "Leaks under sinks, baths and toilets",
+      "Repair invoice for your insurer"
+    ]
+  },
+  {
+    "slug": "hledani-uniku",
+    "cena": "",
+    "nazev_cz": "Hledání úniků vody",
+    "popis_cz": "Zjistíme, kudy uniká voda, a únik opravíme. Doklad pro pojišťovnu.",
+    "text_cz": "Vysoký účet za vodu, vlhká skvrna na stropě nebo vodoměr, který se točí, i když nikdo vodu nepouští, často znamenají skrytý únik. Postupně zkontrolujeme baterie, WC, ventily a spoje, podle vodoměru ověříme, zda voda uniká, a místo úniku zúžíme.\n\nKdyž únik najdeme, rovnou ho opravíme. Pro pojišťovnu nebo správce domu vystavíme fakturu s popisem opravy.",
+    "body_cz": [
+      "Kontrola vodoměru a spotřebičů",
+      "Skryté úniky v bytě",
+      "Vlhké stěny a stropy",
+      "Oprava a doklad pro pojišťovnu"
+    ],
+    "nazev_ua": "Пошук протікання",
+    "popis_ua": "Знайдемо, звідки тече вода, і усунемо протікання. Документ для страхової.",
+    "text_ua": "Високий рахунок за воду, мокра пляма на стелі чи лічильник, що крутиться, коли ніхто не відкриває воду, часто означають приховане протікання. Послідовно перевіримо змішувачі, унітази, вентилі та з’єднання, за лічильником з’ясуємо, чи йде вода, і звузимо місце протікання.\n\nКоли знайдемо протікання, одразу його усунемо. Для страхової чи управителя будинку виставимо fakturu з описом ремонту.",
+    "body_ua": [
+      "Перевірка лічильника й техніки",
+      "Приховані протікання в квартирі",
+      "Вологі стіни та стелі",
+      "Ремонт і документ для страхової"
+    ],
+    "nazev_en": "Leak detection",
+    "popis_en": "We find where the water is escaping and fix it. Paperwork for your insurer.",
+    "text_en": "A high water bill, a damp patch on the ceiling or a water meter that turns when nobody is using water often means a hidden leak. We check taps, toilets, valves and joints step by step, use the meter to confirm that water is escaping and narrow down where.\n\nOnce we find the leak, we fix it straight away. For your insurer or building manager we issue an invoice describing the repair.",
+    "body_en": [
+      "Checking the meter and appliances",
+      "Hidden leaks in the flat",
+      "Damp walls and ceilings",
+      "Repair plus paperwork for insurers"
+    ]
   },
   {
     "slug": "baterie-a-sifony",
@@ -21,15 +67,30 @@
     "nazev_cz": "Baterie a sifony",
     "popis_cz": "Výměna a oprava v kuchyni i koupelně, odstranění kapání.",
     "text_cz": "Kapající baterie zbytečně protéká peníze a sifon, který zapáchá nebo teče, se nevyplatí odkládat. Vyměníme nebo opravíme baterie u umyvadla, dřezu, vany i sprchy.\n\nNovou baterii můžete koupit sami, nebo ji nakoupíme za vás. Starou odvezeme a namontovanou baterii s vámi vyzkoušíme.",
-    "body_cz": ["Výměna umyvadlových, dřezových a vanových baterií", "Termostatické a podomítkové baterie", "Výměna a čištění sifonů", "Odstranění kapání a netěsností"],
+    "body_cz": [
+      "Výměna umyvadlových, dřezových a vanových baterií",
+      "Termostatické a podomítkové baterie",
+      "Výměna a čištění sifonů",
+      "Odstranění kapání a netěsností"
+    ],
     "nazev_ua": "Змішувачі та сифони",
     "popis_ua": "Заміна і ремонт на кухні та у ванній, усунення крапання.",
     "text_ua": "Змішувач, що капає, марно витрачає гроші, а сифон, який тече чи тхне, краще не відкладати. Замінимо або відремонтуємо змішувачі для раковини, мийки, ванни й душу.\n\nНовий змішувач можете купити самі або доручити це нам. Старий заберемо, а встановлений перевіримо разом із вами.",
-    "body_ua": ["Заміна змішувачів для раковини, мийки й ванни", "Термостатичні та вбудовані змішувачі", "Заміна і чищення сифонів", "Усунення крапання й протікань"],
+    "body_ua": [
+      "Заміна змішувачів для раковини, мийки й ванни",
+      "Термостатичні та вбудовані змішувачі",
+      "Заміна і чищення сифонів",
+      "Усунення крапання й протікань"
+    ],
     "nazev_en": "Taps and traps",
     "popis_en": "Replacement and repair in kitchens and bathrooms, no more dripping.",
     "text_en": "A dripping tap wastes money, and a leaking or smelly trap shouldn't wait. We replace or repair taps for basins, kitchen sinks, baths and showers.\n\nYou can buy the new tap yourself or we can buy it for you. We take the old one away and test the new one with you.",
-    "body_en": ["Basin, sink and bath taps", "Thermostatic and concealed mixers", "Trap replacement and cleaning", "Fixing drips and leaks"]
+    "body_en": [
+      "Basin, sink and bath taps",
+      "Thermostatic and concealed mixers",
+      "Trap replacement and cleaning",
+      "Fixing drips and leaks"
+    ]
   },
   {
     "slug": "wc-a-predstenove-systemy",
@@ -37,15 +98,30 @@
     "nazev_cz": "WC a předstěnové systémy",
     "popis_cz": "Montáž závěsných i stojících WC, Geberit, výměna nádržek.",
     "text_cz": "Montujeme stojící i závěsná WC včetně předstěnových systémů Geberit a dalších značek. Při výměně starého WC zkontrolujeme odpad a připojení vody, aby nové nikde neteklo.\n\nOpravíme také protékající nádržku, vadné splachovací tlačítko nebo plovák.",
-    "body_cz": ["Montáž stojících a závěsných WC", "Předstěnové systémy Geberit a další", "Výměna nádržky, ventilu a tlačítka", "Odstranění protékání"],
+    "body_cz": [
+      "Montáž stojících a závěsných WC",
+      "Předstěnové systémy Geberit a další",
+      "Výměna nádržky, ventilu a tlačítka",
+      "Odstranění protékání"
+    ],
     "nazev_ua": "Унітази та інсталяції",
     "popis_ua": "Монтаж підвісних і підлогових унітазів, Geberit, заміна бачків.",
     "text_ua": "Встановлюємо підлогові й підвісні унітази, зокрема інсталяції Geberit та інших марок. Під час заміни старого унітазу перевіряємо каналізацію і підключення води, щоб новий ніде не протікав.\n\nТакож ремонтуємо бачок, що протікає, несправну кнопку змиву чи поплавок.",
-    "body_ua": ["Монтаж підлогових і підвісних унітазів", "Інсталяції Geberit та інші", "Заміна бачка, клапана і кнопки", "Усунення протікання"],
+    "body_ua": [
+      "Монтаж підлогових і підвісних унітазів",
+      "Інсталяції Geberit та інші",
+      "Заміна бачка, клапана і кнопки",
+      "Усунення протікання"
+    ],
     "nazev_en": "Toilets and concealed cisterns",
     "popis_en": "Wall-hung and floor toilets, Geberit frames, cistern repairs.",
     "text_en": "We install floor-standing and wall-hung toilets, including Geberit and other concealed cistern frames. When replacing an old toilet we check the waste pipe and water supply so the new one doesn't leak anywhere.\n\nWe also fix running cisterns, faulty flush buttons and fill valves.",
-    "body_en": ["Floor-standing and wall-hung toilets", "Geberit and other concealed frames", "Cistern, valve and button replacement", "Fixing a running toilet"]
+    "body_en": [
+      "Floor-standing and wall-hung toilets",
+      "Geberit and other concealed frames",
+      "Cistern, valve and button replacement",
+      "Fixing a running toilet"
+    ]
   },
   {
     "slug": "cisteni-odpadu",
@@ -53,15 +129,30 @@
     "nazev_cz": "Čištění odpadů",
     "popis_cz": "Mechanické čištění umyvadel, van, WC a kanalizace.",
     "text_cz": "Pomalu odtékající voda nebo zápach z odpadu obvykle znamenají usazeniny v potrubí. Odpady čistíme mechanicky spirálou, bez agresivní chemie, která potrubí poškozuje.\n\nPokud se ucpávání opakuje, zjistíme příčinu a navrhneme trvalé řešení.",
-    "body_cz": ["Umyvadla, dřezy, vany a sprchy", "Ucpané WC", "Odpadní potrubí v bytě", "Zjištění příčiny opakovaného ucpávání"],
+    "body_cz": [
+      "Umyvadla, dřezy, vany a sprchy",
+      "Ucpané WC",
+      "Odpadní potrubí v bytě",
+      "Zjištění příčiny opakovaného ucpávání"
+    ],
     "nazev_ua": "Засори",
     "popis_ua": "Механічне прочищення раковин, ванн, унітазів і каналізації.",
     "text_ua": "Якщо вода стікає повільно або з каналізації тхне, найчастіше в трубах накопичився бруд. Прочищаємо механічно, тросом, без агресивної хімії, яка шкодить трубам.\n\nЯкщо засор повторюється, знайдемо причину і запропонуємо постійне рішення.",
-    "body_ua": ["Раковини, мийки, ванни й душові", "Засмічений унітаз", "Каналізаційні труби в квартирі", "Пошук причини повторних засорів"],
+    "body_ua": [
+      "Раковини, мийки, ванни й душові",
+      "Засмічений унітаз",
+      "Каналізаційні труби в квартирі",
+      "Пошук причини повторних засорів"
+    ],
     "nazev_en": "Blocked drains",
     "popis_en": "Mechanical cleaning of basins, baths, toilets and waste pipes.",
     "text_en": "Slow-draining water or a bad smell usually means build-up in the pipes. We clear drains mechanically with a drain snake, without harsh chemicals that damage pipes.\n\nIf the blockage keeps coming back, we find out why and suggest a lasting fix.",
-    "body_en": ["Basins, sinks, baths and showers", "Blocked toilets", "Waste pipes inside the flat", "Finding the cause of repeat blockages"]
+    "body_en": [
+      "Basins, sinks, baths and showers",
+      "Blocked toilets",
+      "Waste pipes inside the flat",
+      "Finding the cause of repeat blockages"
+    ]
   },
   {
     "slug": "bojlery-a-spotrebice",
@@ -69,15 +160,30 @@
     "nazev_cz": "Bojlery a spotřebiče",
     "popis_cz": "Instalace bojlerů, zapojení praček a myček.",
     "text_cz": "Vyměníme starý bojler za nový nebo ho nainstalujeme na nové místo, včetně pojistného ventilu a připojení vody. Zapojíme pračku a myčku k vodě i k odpadu.\n\nElektrické připojení bojleru musí podle předpisů provést elektrikář s oprávněním. Pokud ho nemáte, poradíme vám.",
-    "body_cz": ["Výměna a montáž bojlerů", "Pojistné ventily a připojení vody", "Zapojení pračky a myčky", "Odvoz starého bojleru po domluvě"],
+    "body_cz": [
+      "Výměna a montáž bojlerů",
+      "Pojistné ventily a připojení vody",
+      "Zapojení pračky a myčky",
+      "Odvoz starého bojleru po domluvě"
+    ],
     "nazev_ua": "Бойлери та техніка",
     "popis_ua": "Встановлення бойлерів, підключення пральних і посудомийних машин.",
     "text_ua": "Замінимо старий бойлер на новий або встановимо його на нове місце, разом із запобіжним клапаном і підключенням води. Підключимо пральну й посудомийну машину до води та каналізації.\n\nЕлектричне підключення бойлера за чеськими правилами має робити електрик з дозволом. Якщо такого немає, підкажемо.",
-    "body_ua": ["Заміна і монтаж бойлерів", "Запобіжні клапани та підключення води", "Підключення пральної та посудомийної машини", "Вивіз старого бойлера за домовленістю"],
+    "body_ua": [
+      "Заміна і монтаж бойлерів",
+      "Запобіжні клапани та підключення води",
+      "Підключення пральної та посудомийної машини",
+      "Вивіз старого бойлера за домовленістю"
+    ],
     "nazev_en": "Water heaters and appliances",
     "popis_en": "Water heater installation, washing machine and dishwasher hook-up.",
     "text_en": "We replace old water heaters or install them in a new place, including the safety valve and water connection. We connect washing machines and dishwashers to water and waste.\n\nUnder Czech rules, the electrical connection of a water heater must be done by a licensed electrician. If you don't have one, we can advise.",
-    "body_en": ["Water heater replacement and installation", "Safety valves and water connection", "Washing machine and dishwasher hook-up", "Old heater removal by arrangement"]
+    "body_en": [
+      "Water heater replacement and installation",
+      "Safety valves and water connection",
+      "Washing machine and dishwasher hook-up",
+      "Old heater removal by arrangement"
+    ]
   },
   {
     "slug": "koupelna-na-klic",
@@ -85,14 +191,184 @@
     "nazev_cz": "Koupelna na klíč",
     "popis_cz": "Nové rozvody vody a kanalizace, montáž veškeré sanity.",
     "text_cz": "Při rekonstrukci koupelny uděláme nové rozvody vody a kanalizace a po obkladech namontujeme veškerou sanitu. Cenu připravíme podle rozpočtu po prohlídce.\n\nS obkladačem nebo stavební firmou se domluvíme na postupu, aby rozvody byly na správném místě dřív, než se začne obkládat.",
-    "body_cz": ["Nové rozvody vody a kanalizace", "Montáž vany, sprchy a umyvadel", "WC a předstěnové systémy", "Rozpočet předem po prohlídce"],
+    "body_cz": [
+      "Nové rozvody vody a kanalizace",
+      "Montáž vany, sprchy a umyvadel",
+      "WC a předstěnové systémy",
+      "Rozpočet předem po prohlídce"
+    ],
     "nazev_ua": "Ванна під ключ",
     "popis_ua": "Нова розводка води й каналізації, монтаж усієї сантехніки.",
     "text_ua": "Під час ремонту ванної робимо нову розводку води й каналізації, а після плитки встановлюємо всю сантехніку. Ціну складаємо кошторисом після огляду.\n\nДомовимося з плиточником чи будівельною фірмою про порядок робіт, щоб труби були на правильному місці ще до плитки.",
-    "body_ua": ["Нова розводка води й каналізації", "Монтаж ванни, душу та раковин", "Унітази та інсталяції", "Кошторис наперед після огляду"],
+    "body_ua": [
+      "Нова розводка води й каналізації",
+      "Монтаж ванни, душу та раковин",
+      "Унітази та інсталяції",
+      "Кошторис наперед після огляду"
+    ],
     "nazev_en": "Bathroom refits",
     "popis_en": "New water and waste pipework, installation of all sanitary ware.",
     "text_en": "During a bathroom refit we run new water and waste pipes and, after tiling, install all the sanitary ware. We price the job with a written estimate after inspection.\n\nWe coordinate with your tiler or builder so the pipework is in the right place before tiling starts.",
-    "body_en": ["New water and waste pipework", "Baths, showers and basins", "Toilets and concealed cisterns", "Written estimate after inspection"]
+    "body_en": [
+      "New water and waste pipework",
+      "Baths, showers and basins",
+      "Toilets and concealed cisterns",
+      "Written estimate after inspection"
+    ]
+  },
+  {
+    "slug": "sprchove-kouty",
+    "cena": "",
+    "nazev_cz": "Sprchové kouty a žlaby",
+    "popis_cz": "Sprchové kouty, vaničky a odtokové žlaby, i sprcha v úrovni podlahy.",
+    "text_cz": "Namontujeme sprchový kout, vaničku nebo zástěnu a připojíme sprchovou baterii. Pro sprchu v úrovni podlahy osadíme odtokový žlab nebo vpust se správným spádem.\n\nŽlab je potřeba osadit dřív, než se začne obkládat, proto se s obkladačem domluvíme na postupu. Po montáži zkontrolujeme těsnost a odtok.",
+    "body_cz": [
+      "Sprchové kouty a zástěny",
+      "Sprchové vaničky",
+      "Odtokové žlaby a vpusti",
+      "Sprcha v úrovni podlahy"
+    ],
+    "nazev_ua": "Душові та трапи",
+    "popis_ua": "Душові кабіни, піддони й лінійні трапи, зокрема душ урівень з підлогою.",
+    "text_ua": "Встановимо душову кабіну, піддон або скляну перегородку й підключимо душовий змішувач. Для душу врівень з підлогою поставимо лінійний трап або точковий злив із правильним ухилом.\n\nТрап треба встановити ще до плитки, тож домовимося з плиточником про порядок робіт. Після монтажу перевіримо герметичність і стік.",
+    "body_ua": [
+      "Душові кабіни й перегородки",
+      "Душові піддони",
+      "Лінійні трапи та зливи",
+      "Душ урівень з підлогою"
+    ],
+    "nazev_en": "Showers and drains",
+    "popis_en": "Shower enclosures, trays and linear drains, including walk-in showers.",
+    "text_en": "We install shower enclosures, trays and screens and connect the shower mixer. For a walk-in shower we fit a linear drain or floor gully with the correct fall.\n\nThe drain has to go in before tiling, so we agree the order of work with your tiler. After installation we check for leaks and proper drainage.",
+    "body_en": [
+      "Shower enclosures and screens",
+      "Shower trays",
+      "Linear drains and gullies",
+      "Walk-in showers"
+    ]
+  },
+  {
+    "slug": "podlahove-topeni",
+    "cena": "",
+    "nazev_cz": "Podlahové topení",
+    "popis_cz": "Teplovodní i elektrické podlahové topení v koupelně i v celém bytě.",
+    "text_cz": "Podlahové topení hřeje rovnoměrně a v koupelně je to největší rozdíl v pohodlí. Teplovodní topení položíme na izolaci, napojíme na rozdělovač a vyzkoušíme tlakovou zkouškou ještě před litím podlahy.\n\nElektrické topné rohože nebo kabel se hodí hlavně do koupelen a menších místností. Připojení k elektrické síti musí podle předpisů provést elektrikář s oprávněním. Pokud ho nemáte, poradíme vám.",
+    "body_cz": [
+      "Teplovodní podlahové topení",
+      "Elektrické topné rohože a kabely",
+      "Rozdělovače a regulace",
+      "Tlaková zkouška před litím podlahy"
+    ],
+    "nazev_ua": "Тепла підлога",
+    "popis_ua": "Водяна й електрична тепла підлога у ванній і в усій квартирі.",
+    "text_ua": "Тепла підлога гріє рівномірно, а у ванній це найвідчутніша різниця в комфорті. Водяну підлогу вкладаємо на утеплення, підключаємо до колектора й перевіряємо опресуванням ще до заливання стяжки.\n\nЕлектричні нагрівальні мати чи кабель підходять насамперед для ванних і невеликих кімнат. Підключення до електромережі за чеськими правилами має робити електрик з дозволом. Якщо такого немає, підкажемо.",
+    "body_ua": [
+      "Водяна тепла підлога",
+      "Електричні мати й кабель",
+      "Колектори та регулювання",
+      "Опресування до заливання стяжки"
+    ],
+    "nazev_en": "Underfloor heating",
+    "popis_en": "Wet and electric underfloor heating, in a bathroom or the whole flat.",
+    "text_en": "Underfloor heating warms the room evenly, and in a bathroom it makes the biggest difference to comfort. We lay wet systems on insulation, connect them to a manifold and pressure-test them before the screed is poured.\n\nElectric heating mats or cable suit bathrooms and smaller rooms best. Under Czech rules, the connection to the mains must be done by a licensed electrician. If you don't have one, we can advise.",
+    "body_en": [
+      "Wet (water) underfloor heating",
+      "Electric heating mats and cable",
+      "Manifolds and controls",
+      "Pressure test before screeding"
+    ]
+  },
+  {
+    "slug": "topeni-a-radiatory",
+    "cena": "",
+    "nazev_cz": "Topení, radiátory a kotle",
+    "popis_cz": "Výměna radiátorů, termostatické hlavice, rozvody topení a připojení kotle.",
+    "text_cz": "Vyměníme starý radiátor za nový, osadíme termostatické ventily a hlavice a uděláme nové rozvody topení. Systém napustíme, odvzdušníme a zkontrolujeme tlak.\n\nKotel připojíme k topení a k vodě. Připojení k plynu a uvedení kotle do provozu provádí servisní technik s oprávněním. Pokud ho nemáte, poradíme vám.",
+    "body_cz": [
+      "Výměna a montáž radiátorů",
+      "Termostatické ventily a hlavice",
+      "Nové rozvody topení",
+      "Připojení kotle k topení a vodě"
+    ],
+    "nazev_ua": "Опалення, радіатори й котли",
+    "popis_ua": "Заміна радіаторів, термоголовки, розводка опалення й підключення котла.",
+    "text_ua": "Замінимо старий радіатор на новий, поставимо термостатичні вентилі й головки та зробимо нову розводку опалення. Систему заповнимо, видалимо повітря й перевіримо тиск.\n\nКотел підключимо до опалення й води. Підключення до газу та запуск котла робить сервісний технік з дозволом. Якщо такого немає, підкажемо.",
+    "body_ua": [
+      "Заміна й монтаж радіаторів",
+      "Термостатичні вентилі та головки",
+      "Нова розводка опалення",
+      "Підключення котла до опалення й води"
+    ],
+    "nazev_en": "Heating, radiators and boilers",
+    "popis_en": "Radiator replacement, thermostatic valves, heating pipework and boiler hook-up.",
+    "text_en": "We replace old radiators, fit thermostatic valves and heads, and run new heating pipework. We then fill and bleed the system and check the pressure.\n\nWe connect boilers to the heating and water. The gas connection and commissioning are done by a licensed service technician. If you don't have one, we can advise.",
+    "body_en": [
+      "Radiator replacement and installation",
+      "Thermostatic valves and heads",
+      "New heating pipework",
+      "Boiler hook-up to heating and water"
+    ]
+  },
+  {
+    "slug": "rozvody-vody",
+    "cena": "",
+    "nazev_cz": "Rozvody vody a kanalizace",
+    "popis_cz": "Nové rozvody vody a odpadů v bytě i domě, výměna starého potrubí.",
+    "text_cz": "Staré ocelové nebo olověné trubky zarůstají a rezaví. Vyměníme je za nové plastové nebo vícevrstvé a uděláme nové rozvody vody a kanalizace pro kuchyň, koupelnu i celý byt nebo dům.\n\nNové rozvody vždy vyzkoušíme tlakovou zkouškou, ještě než se zazdí. Osadíme uzávěry, aby šlo v budoucnu zavřít vodu jen v jedné místnosti.",
+    "body_cz": [
+      "Výměna starého potrubí",
+      "Rozvody vody v bytě i domě",
+      "Kanalizace a odpady",
+      "Tlaková zkouška před zazděním"
+    ],
+    "nazev_ua": "Розводка води й каналізації",
+    "popis_ua": "Нова розводка води й каналізації в квартирі та будинку, заміна старих труб.",
+    "text_ua": "Старі сталеві чи свинцеві труби заростають і іржавіють. Замінимо їх на нові пластикові або металопластикові й зробимо нову розводку води й каналізації для кухні, ванної або всієї квартири чи будинку.\n\nНову розводку завжди перевіряємо опресуванням, ще до того, як її закриють у стіні. Ставимо крани, щоб надалі можна було перекрити воду лише в одному приміщенні.",
+    "body_ua": [
+      "Заміна старих труб",
+      "Розводка води в квартирі й будинку",
+      "Каналізація",
+      "Опресування до закриття в стіні"
+    ],
+    "nazev_en": "Water and waste pipework",
+    "popis_en": "New water and waste pipes in flats and houses, replacing old pipework.",
+    "text_en": "Old steel or lead pipes clog up and rust. We replace them with new plastic or multilayer pipes and run new water and waste pipework for a kitchen, a bathroom or a whole flat or house.\n\nWe always pressure-test new pipework before it is closed into the wall, and fit isolation valves so you can later shut off the water to a single room.",
+    "body_en": [
+      "Replacing old pipework",
+      "Water pipes for flats and houses",
+      "Waste pipes",
+      "Pressure test before closing walls"
+    ]
+  },
+  {
+    "slug": "filtry-vody",
+    "cena": "",
+    "nazev_cz": "Filtry a změkčovače vody",
+    "popis_cz": "Filtry, změkčovače a redukční ventily, které chrání spotřebiče i baterie.",
+    "text_cz": "Voda v Praze a okolí bývá tvrdá a vodní kámen zkracuje život bojlerům, pračkám i bateriím. Za hlavní uzávěr osadíme mechanický filtr nebo změkčovač vody, do kuchyně filtr pod dřez.\n\nPokud je v domě příliš vysoký tlak, osadíme redukční ventil, který chrání baterie, hadice a spotřebiče před poškozením.",
+    "body_cz": [
+      "Mechanické filtry",
+      "Změkčovače vody",
+      "Filtry pod dřez",
+      "Redukční ventily tlaku"
+    ],
+    "nazev_ua": "Фільтри й пом’якшувачі води",
+    "popis_ua": "Фільтри, пом’якшувачі й редуктори тиску, що захищають техніку та змішувачі.",
+    "text_ua": "Вода в Празі й околицях часто жорстка, а накип скорочує життя бойлерам, пральним машинам і змішувачам. Після головного крана поставимо механічний фільтр або пом’якшувач води, на кухню — фільтр під мийку.\n\nЯкщо тиск у будинку зависокий, поставимо редуктор тиску, який захистить змішувачі, шланги й техніку від пошкодження.",
+    "body_ua": [
+      "Механічні фільтри",
+      "Пом’якшувачі води",
+      "Фільтри під мийку",
+      "Редуктори тиску"
+    ],
+    "nazev_en": "Water filters and softeners",
+    "popis_en": "Filters, softeners and pressure reducers that protect appliances and taps.",
+    "text_en": "Water in and around Prague is often hard, and limescale shortens the life of water heaters, washing machines and taps. We fit a sediment filter or a water softener after the main valve, and an under-sink filter in the kitchen.\n\nIf the water pressure in the building is too high, we fit a pressure-reducing valve to protect taps, hoses and appliances.",
+    "body_en": [
+      "Sediment filters",
+      "Water softeners",
+      "Under-sink filters",
+      "Pressure-reducing valves"
+    ]
   }
 ]

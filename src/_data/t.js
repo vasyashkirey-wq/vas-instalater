@@ -7,7 +7,7 @@ const base = {
   cz: {
     code: "cz", htmlLang: "cs", ogLocale: "cs_CZ", url: "/", servicesPath: "/sluzby/", hreflang: "cs",
     title: "Váš Instalatér – instalatér v Praze | opravy, montáž, havárie vody",
-    description: "Instalatér v Praze: výměna baterií a WC, čištění odpadů, bojlery, havárie vody, koupelny na klíč. Cena předem, záruka, faktura.",
+    description: "Instalatér v Praze: baterie a WC, odpady, bojlery, havárie vody, koupelny na klíč, podlahové topení a radiátory. Cena předem, záruka, faktura.",
     ogTitle: "Váš Instalatér – instalatér v Praze",
     ogDesc: "Opravy a montáž sanity, havárie vody, koupelny na klíč. Cena předem, záruka, faktura.",
     font: "manrope-latin-wght-normal.woff2",
@@ -59,7 +59,7 @@ const base = {
   ua: {
     code: "ua", htmlLang: "uk", ogLocale: "uk_UA", url: "/uk/", servicesPath: "/uk/posluhy/", hreflang: "uk",
     title: "Váš Instalatér – сантехнік у Празі | ремонт, монтаж, аварії",
-    description: "Сантехнік у Празі, говоримо українською: заміна змішувачів і унітазів, засори, бойлери, аварії, ванна під ключ. Ціна наперед, гарантія, faktura.",
+    description: "Сантехнік у Празі, говоримо українською: змішувачі й унітази, засори, бойлери, аварії, ванна під ключ, тепла підлога й опалення. Ціна наперед, гарантія.",
     ogTitle: "Váš Instalatér – сантехнік у Празі",
     ogDesc: "Ремонт і монтаж сантехніки, аварії, ванна під ключ. Ціна наперед, гарантія, faktura. Говоримо українською.",
     font: "manrope-cyrillic-wght-normal.woff2",
@@ -111,7 +111,7 @@ const base = {
   en: {
     code: "en", htmlLang: "en", ogLocale: "en_GB", url: "/en/", servicesPath: "/en/services/", hreflang: "en",
     title: "Váš Instalatér – plumber in Prague | repairs, installation, leaks",
-    description: "Plumber in Prague: taps and toilets, blocked drains, water heaters, leaks and bathroom refits. Fixed price agreed up front, warranty, invoice.",
+    description: "Plumber in Prague: taps and toilets, drains, water heaters, leaks, bathroom refits, underfloor heating and radiators. Price agreed up front, warranty, invoice.",
     ogTitle: "Váš Instalatér – plumber in Prague",
     ogDesc: "Plumbing repairs and installation, leaks, bathroom refits. Price agreed up front, warranty, invoice.",
     font: "manrope-latin-wght-normal.woff2",
