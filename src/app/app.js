@@ -126,7 +126,7 @@
       return r.json().catch(function () { return null; }).then(function (j) {
         if (r.status === 401 && path.indexOf('auth/') !== 0) { ME = null; go('#/login'); throw new Error('Потрібно увійти'); }
         if (left()) return never();
-        if (!r.ok) throw new Error((j && j.error) || ('Помилка ' + r.status));
+        if (!r.ok) { var err = new Error((j && j.error) || ('Помилка ' + r.status)); err.status = r.status; err.data = j; throw err; }
         return j;
       });
     });
@@ -248,7 +248,12 @@
     var a = e.target.closest('[data-act]');
     if (!a) return;
     var fn = ACT[a.dataset.act] || GLOBAL_ACT[a.dataset.act];
-    if (fn) { e.preventDefault(); Promise.resolve(fn(a, e)).catch(function (err) { toast(err.message); }); }
+    if (fn) {
+      e.preventDefault();
+      var p;
+      try { p = Promise.resolve(fn(a, e)); } catch (err) { p = Promise.reject(err); }   // a check that throws at once also ends in a toast
+      p.catch(function (err) { toast(err.message); });
+    }
   });
   dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
 
@@ -735,8 +740,8 @@
   }
 
   function viewJob(q, id) {
-    return Promise.all([api('GET', 'jobs/' + id), money() ? api('GET', 'audit?job=' + id).catch(function () { return null; }) : Promise.resolve(null)]).then(function (res) {
-      var j = res[0], hist = res[1] && res[1].list;
+    return Promise.all([api('GET', 'jobs/' + id), money() ? api('GET', 'audit?job=' + id).catch(function () { return null; }) : Promise.resolve(null), api('GET', 'calcs?job=' + id).catch(function () { return []; })]).then(function (res) {
+      var j = res[0], hist = res[1] && res[1].list, calcs = res[2] || [];
       var c = j.client || {}, l = lang(c);
       var d = j.start_at ? j.start_at.slice(0, 10) : '', t = timeOf(j.start_at);
       var total = j.work_total + j.mat_total;
@@ -890,6 +895,8 @@
         '<div class="btns">' + micBtn('#vn', 'Голосом') + '<button type="button" class="btn" data-act="saveVoice">Зберегти</button></div></section>';
 
       html += workBlock(j);
+      html += '<section class="section"><div class="row-between"><span class="label">Розрахунки й технічні звіти</span><a class="btn sm" href="#/vypocet?job=' + j.id + '&new=1">' + icon('plus', 16) + 'Новий</a></div>' +
+        (calcs.length ? calcList(calcs) : '<div class="hint">Труби, опалення, тепла підлога, вартість опалення за рік — розрахунок зберігається тут, і з нього складається документ для клієнта.</div>') + '</section>';
 
       if (j.status !== 'cancel') {
         html += '<section class="section"><div class="grid2"><a class="btn big" href="#/job/' + j.id + '/estimate">' + icon('calc', 20) + 'Кошторис</a>' +
@@ -903,6 +910,15 @@
       app.innerHTML = page(html);
       flushWarn();
     });
+  }
+
+  // Saved calculations (Розрахунок): title, who changed it last, whether a document for the client exists
+  function calcList(list) {
+    return '<div class="list">' + list.map(function (k) {
+      var sub = [k.job_id && k.job_title ? '№' + k.job_id + ' ' + k.job_title : '', k.client_name, (k.updated_by_name ? firstName(k.updated_by_name) + ', ' : '') + whenLocal(k.updated_at)].filter(Boolean).join(' · ');
+      return '<a class="li" href="#/vypocet?calc=' + k.id + '">' + icon('calc', 20, '#1D5FA8') + '<span class="grow"><span class="t">' + esc(k.title || 'Розрахунок') + '</span><span class="s">' + esc(sub) + '</span></span>' +
+        (k.report_at ? '<span class="chip done">TZ-' + k.id + '</span>' : '') + '</a>';
+    }).join('') + '</div>';
   }
 
   // ---------- time, costs, protocols on a job ----------
@@ -1024,7 +1040,8 @@
       function sum(kind) { return items.reduce(function (s, i) { return s + (i.kind === kind ? Math.round(i.price * i.qty) : 0); }, 0); }
       function save() { return api('PATCH', 'jobs/' + id, { items: items }).then(function () { dirty = false; }); }
       function rowHtml(i, idx) {
-        return '<div class="li"><span class="grow"><span class="t">' + esc(i.name) + '</span><button type="button" class="price-btn" data-act="price" data-i="' + idx + '">' + esc(i.unit) + ' · ' + kc(i.price) + '</button></span>' +
+        var nh = i.kind === 'work' && i.norm_h ? ' · ' + String(Math.round(i.norm_h * i.qty * 10) / 10).replace('.', ',') + ' нормо-год' : '';
+        return '<div class="li"><span class="grow"><span class="t">' + esc(i.name) + '</span><button type="button" class="price-btn" data-act="price" data-i="' + idx + '">' + esc(i.unit) + ' · ' + (i.price ? kc(i.price) : '<span style="color:#B42318">ціна?</span>') + nh + '</button></span>' +
           '<span class="qty"><button type="button" aria-label="Менше" data-act="dec" data-i="' + idx + '">−</button><span>' + String(i.qty).replace('.', ',') + '</span><button type="button" aria-label="Більше" data-act="inc" data-i="' + idx + '">+</button></span></div>';
       }
       function draw() {
@@ -1032,6 +1049,7 @@
         items.forEach(function (i, idx) { (i.kind === 'mat' ? mats : works).push(rowHtml(i, idx)); });
         var ws = sum('work'), ms = sum('mat');
         app.innerHTML = page(top('Кошторис', '#/job/' + id, [(j.client && j.client.name), j.address].filter(Boolean).join(' · ')) +
+          '<button type="button" class="btn primary big block" data-act="normTpl">' + icon('doc', 20) + 'Шаблон: ванна, бойлер, котел</button>' +
           '<section class="section"><span class="label">Роботи</span><div class="list">' + (works.join('') || '<div class="li muted">Ще нічого не додано</div>') +
           '<button type="button" class="btn block" style="border:0;border-top:1px solid var(--line2);border-radius:0" data-act="addWork">' + icon('plus', 18) + 'Додати роботу</button></div></section>' +
           '<section class="section"><span class="label">Матеріали</span><div class="list">' + (mats.join('') || '<div class="li muted">Без матеріалів</div>') +
@@ -1099,6 +1117,9 @@
         },
         rm: function (el) { items.splice(el.dataset.i, 1); dirty = true; dlg.close(); draw(); },
         addWork: function () { addFromList('work'); },
+        normTpl: function () {
+          window.VI_NORMS.templateDlg(catalog, stock, function (add) { window.VI_NORMS.merge(items, add); dirty = true; draw(); toast('Додано ' + add.length + ' позицій — перевірте кількість і ціни'); });
+        },
         addMat: function () { addFromList('mat'); },
         save: function () { return save().then(function () { toast('Кошторис збережено'); }); },
         send: function () {
@@ -1265,7 +1286,8 @@
   }
 
   function viewClient(q, id) {
-    return api('GET', 'clients/' + id).then(function (c) {
+    return Promise.all([api('GET', 'clients/' + id), api('GET', 'calcs?client=' + id).catch(function () { return []; })]).then(function (r) {
+      var c = r[0], calcs = r[1] || [];
       var today = ymd(new Date());
       ACT = {
         edit: function () {
@@ -1308,7 +1330,8 @@
         }).join('') + '</div>' : '<div class="hint">Додайте бойлер, котел, фільтр — програма нагадає про гарантію і сервіс.</div>') + '</section>' +
         '<section class="section"><span class="label">Історія</span>' + (c.jobs.length ? '<div class="list">' + c.jobs.map(function (j) {
           return '<a class="li" href="#/job/' + j.id + '"><span class="grow"><span class="t">' + esc(j.title || 'Виклик') + '</span><span class="s">' + shortDate(j.start_at || j.created_at) + '</span></span>' + (money() && j.total ? '<b>' + kc(j.total) + '</b>' : '') + chip(j.status) + '</a>';
-        }).join('') + '</div>' : '<div class="empty">Ще не було викликів</div>') + '</section>';
+        }).join('') + '</div>' : '<div class="empty">Ще не було викликів</div>') + '</section>' +
+        (calcs.length ? '<section class="section"><span class="label">Розрахунки</span>' + calcList(calcs) + '</section>' : '');
       app.innerHTML = page(html);
     });
   }
@@ -1680,7 +1703,7 @@
           var dd = utcDate(a.at), day = dd ? ymd(dd) : '', head = '';
           if (day !== last) { last = day; head = '<div class="li day-h">' + (day === today ? 'Сьогодні' : day === yest ? 'Вчора' : esc(dayLabel(day))) + '</div>'; }
           var body = '<span class="time small">' + hhmm(a.at) + '</span><span class="grow"><span>' + esc(a.text) + '</span><span class="s">' + esc(a.user_name || '—') + '</span></span>';
-          return head + (a.entity === 'job' && a.entity_id ? '<a class="li" href="#/job/' + a.entity_id + '">' + body + '</a>' : a.entity === 'client' && a.entity_id ? '<a class="li" href="#/klient/' + a.entity_id + '">' + body + '</a>' : '<div class="li">' + body + '</div>');
+          return head + (a.entity === 'job' && a.entity_id ? '<a class="li" href="#/job/' + a.entity_id + '">' + body + '</a>' : a.entity === 'client' && a.entity_id ? '<a class="li" href="#/klient/' + a.entity_id + '">' + body + '</a>' : a.entity === 'calc' && a.entity_id && a.action !== 'calc.delete' ? '<a class="li" href="#/vypocet?calc=' + a.entity_id + '">' + body + '</a>' : '<div class="li">' + body + '</div>');
         }).join('');
         app.innerHTML = page(top('Журнал змін', '#/more', 'Хто, коли й що змінив', '<a class="btn sm" href="#/koshyk">' + icon('trash', 16) + 'Кошик</a>') +
           '<div class="toolbar">' + seg([['', 'Усе'], ['jobs', 'Заявки'], ['money', 'Гроші'], ['stock', 'Склад'], ['team', 'Команда']], audKind, 'kind') +
@@ -1959,7 +1982,15 @@
         },
         logout: function () { return api('POST', 'auth/logout').then(function () { ME = null; go('#/login'); }); },
         logoDel: function () { return api('PATCH', 'settings', { logo: '' }).then(function (ns) { ME.settings = ns; viewSettings(); }); },
-        brand: function () { return api('PATCH', 'settings', { brand: $('#brandIn').value }).then(function (ns) { ME.settings = ns; toast('Колір збережено'); }); }
+        brand: function () { return api('PATCH', 'settings', { brand: $('#brandIn').value }).then(function (ns) { ME.settings = ns; toast('Колір збережено'); }); },
+        normsTable: function () {
+          window.VI_NORMS.normsDlg(function (o) { return api('PATCH', 'settings', { norms: o }).then(function (ns) { ME.settings = ns; toast('Норми збережено'); }); });
+        },
+        normsCal: function () {
+          return window.VI_NORMS.calibrationDlg(function (k) {
+            return api('PATCH', 'settings', { norm_k: String(k) }).then(function (ns) { ME.settings = ns; dlg.close(); toast('Коефіцієнт ' + String(k).replace('.', ',') + ' збережено'); viewSettings(); });
+          });
+        }
       };
       var html = top('Налаштування', '#/more', ME.user.name + ' · ' + ROLE[ME.user.role]);
       html += '<section class="card"><div class="row-between" style="align-items:center"><span><b>Сповіщення на телефон</b><br><span class="small muted">' +
@@ -1998,6 +2029,12 @@
           fld('Мінімум годин до початку вікна', 'booking_lead', s.booking_lead == null ? '2' : s.booking_lead, 'number', 'inputmode="numeric" min="0" max="48"') +
           '<span class="hint">Вікно зайняте, якщо в календарі вже є виклик у цей час, тож плануйте виклики в програмі. Час із сайту — це побажання клієнта: заявка приходить як нова, і час ви підтверджуєте дзвінком.</span>' +
           '<p class="err" id="be"></p><button class="btn dark big">Зберегти запис</button></form>';
+        html += '<form id="nf" class="section"><span class="label">Ставка й нормо-години (кошторис за шаблоном і з розрахунку)</span>' +
+          '<div class="grid2">' + fld('Ставка за годину, Kč', 'hour_rate', s.hour_rate || '', 'number', 'inputmode="numeric" min="0" placeholder="' + window.VI_NORMS.DEFAULT_RATE + '"') +
+          fld('Коефіцієнт норм', 'norm_k', s.norm_k || '', 'number', 'inputmode="decimal" step="0.05" min="0.5" max="2" placeholder="1"') + '</div>' +
+          '<span class="hint">Ціна роботи = нормо-години × ставка × коефіцієнт. Коефіцієнт більше 1 — ваша бригада працює довше за норму, менше 1 — швидше.</span>' +
+          '<div class="btns"><button type="button" class="btn" data-act="normsTable">' + icon('edit', 18) + 'Таблиця норм</button><button type="button" class="btn" data-act="normsCal">' + icon('clock', 18) + 'Звірити з реальним часом</button></div>' +
+          '<p class="err" id="ne"></p><button class="btn dark big">Зберегти ставку</button></form>';
       }
       html += '<div class="list"><a class="li" href="#/katalog">' + icon('calc', 20, '#1D5FA8') + '<span class="grow t">Прайс</span>' + icon('right', 18, '#5B6470') + '</a>' +
         '<a class="li" href="#/komanda">' + icon('users', 20, '#1D5FA8') + '<span class="grow t">Команда</span>' + icon('right', 18, '#5B6470') + '</a>' +
@@ -2026,6 +2063,13 @@
         fd.forEach(function (v, k) { b[k] = v; });
         b.dph = fd.get('dph') ? '1' : '0';
         api('PATCH', 'settings', b).then(function (ns) { ME.settings = ns; toast('Збережено'); }).catch(function (err) { $('#e').textContent = err.message; });
+      };
+      var nf = $('#nf');
+      if (nf) nf.onsubmit = function (e) {
+        e.preventDefault();
+        var fd = new FormData(nf);
+        api('PATCH', 'settings', { hour_rate: String(fd.get('hour_rate') || '').trim(), norm_k: String(fd.get('norm_k') || '').trim().replace(',', '.') })
+          .then(function (ns) { ME.settings = ns; toast('Ставку збережено'); viewSettings(); }).catch(function (err) { $('#ne').textContent = err.message; });
       };
       var bk = $('#bk');
       if (bk) bk.onsubmit = function (e) {
@@ -2107,7 +2151,7 @@
   window.VI = {
     api: api, esc: esc, kc: kc, icon: icon, page: page, top: top, fld: fld, seg: seg, toast: toast, go: go,
     openDlg: openDlg, dlgButtons: dlgButtons, confirmDlg: confirmDlg, shareDlg: shareDlg, dlg: dlg, app: app,
-    setAct: function (a) { ACT = a; }, me: function () { return ME; }, money: money, shortDate: shortDate, timeOf: timeOf
+    setAct: function (a) { ACT = a; }, getAct: function () { return ACT; }, me: function () { return ME; }, calcList: calcList, money: money, shortDate: shortDate, timeOf: timeOf
   };
 
   window.addEventListener('hashchange', render);
