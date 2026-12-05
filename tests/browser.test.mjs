@@ -617,3 +617,95 @@ test("plan accuracy on a phone: wall thickness, U from layers, mansard, hot wate
   assert.deepEqual(failed, []);
   await ctx.close();
 }));
+
+test("heat pump, gas, rainwater and waste water on a phone: bivalence chart, D57d, subsidies, gas pipes, tank, soakaway, the Czech document, the estimate", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const job = await appSend("POST", "jobs", { title: "Rodinný dům", address: "Lesní 7, Říčany" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")));
+  const setVal = async (sel, v) => { await page.fill(sel, v); await page.locator(sel).blur(); };
+  await page.locator('.chips [data-act="mode"][data-v="tools"]').click();
+
+  // 1 · the heat pump: bivalence chart with a tooltip and a table, D57d, the subsidy into the annual cost
+  await page.locator('[data-act="ttab"][data-v="tc"]').click();
+  await setVal('input[data-bind="tools.tc.loss"]', "8");
+  await page.locator(".biv svg").waitFor();
+  assert.ok(await page.locator(".biv svg text", { hasText: "бівалентна точка" }).count(), "the bivalence point is marked");
+  const box = await page.locator(".biv svg").boundingBox();
+  await page.locator(".biv svg").tap({ position: { x: box.width * 0.3, y: box.height * 0.5 } });
+  await page.locator(".biv-tip", { hasText: "потреба" }).waitFor();
+  await page.locator("details summary", { hasText: "Таблицею" }).click();
+  await page.locator("details table.tbl tbody tr").first().waitFor();
+  await page.getByText("Тариф D57d — чи пройде").waitFor();
+  await page.selectOption('select[data-bind="tools.tc.amps"]', "32");
+  await page.locator(".li", { hasText: "від автомата 22,1 кВт" }).waitFor();
+  await page.locator('[data-act="tcSub"]').click();
+  await page.getByText("враховано дотацію 150 000 Kč").waitFor();
+  let st = await state();
+  assert.equal(st.cost.sub.hp, 150000);
+  await noHorizontalScroll(page, "heat pump");
+
+  // 2 · gas: a condensing boiler and a cooker → pipes per section, the room checks
+  await page.locator('[data-act="ttab"][data-v="gas"]').click();
+  await page.locator('[data-act="gasApp"]').last().click();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator('[data-act="gasApp"]').last().click();
+  await page.selectOption('#dlg [name="kind"]', "hob");
+  assert.equal(await page.inputValue('#dlg [name="kw"]'), "8");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator(".dark-card", { hasText: "Найгірша гілка" }).waitFor();
+  await page.locator(".li .chip", { hasText: "DN" }).first().waitFor();
+  st = await state();
+  assert.deepEqual(st.tools.gas.apps.map((a) => [a.kind, a.type, a.g]), [["cond", "C", "k3"], ["hob", "A", "k1"]]);
+  await noHorizontalScroll(page, "gas");
+
+  // 3 · rainwater: a roof → the tank; the overflow into the ground
+  await page.locator('[data-act="ttab"][data-v="rain"]').click();
+  await setVal('input[data-bind="tools.rain.surf.0.a"]', "150");
+  await page.locator(".dark-card", { hasText: "Бак на дощову воду" }).waitFor();
+  await page.locator(".dark-card", { hasText: "Площа дна пристрою" }).waitFor();
+  await page.locator(".dark-card", { hasText: "Спорожниться за" }).waitFor();
+  await noHorizontalScroll(page, "rainwater");
+
+  // 4 · waste water: a cesspool chosen
+  await page.locator('[data-act="ttab"][data-v="cov"]').click();
+  await page.locator('input[type=radio][value="cess"]').check();
+  await page.locator('input[type=radio][value="cess"]:checked').waitFor();
+  st = await state();
+  assert.equal(st.tools.cov.kind, "cess");
+  await noHorizontalScroll(page, "waste water");
+
+  // 5 · the Czech document with the four new sections
+  let calcs = [];
+  for (let i = 0; i < 40 && !calcs.length; i++) { await page.waitForTimeout(250); calcs = await appApi(`calcs?job=${job.id}`); }
+  assert.equal(calcs.length, 1);
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  for (const v of ["tc", "gas", "rain", "cov"]) assert.equal(await page.locator(`#dlg input[name="part"][value="${v}"]`).isChecked(), true, `part ${v}`);
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  const body = await doc.locator("body").textContent();   // headings are upper-case on screen
+  for (const s of ["Tepelné čerpadlo – bivalence a připojení", "Bod bivalence", "Distribuční sazba D57d", "Plynovod a odvod spalin", "Dimenzování plynovodu po úsecích", "TPG 704 01",
+    "Hospodaření se srážkovými vodami", "Akumulační nádrž", "ČSN 75 9010", "Odpadní vody bez napojení na kanalizaci", "Žumpa (ČSN 75 6081)", "tepelné čerpadlo, plynovod"]) assert.ok(body.includes(s), `the document has «${s}»`);
+  await noHorizontalScroll(doc, "the document with the new sections on a phone");
+  await doc.close();
+  await page.locator("#dlg [data-close]").first().click();
+
+  // 6 · «Додати в кошторис» from a tool adds that tool's material (not the boiler's)
+  await page.locator('[data-act="ttab"][data-v="gas"]').click();
+  await page.locator('[data-act="toEstimate"]').click();
+  await page.waitForURL(/#\/job\/\d+\/estimate/);
+  const items = (await appApi(`jobs/${job.id}`)).items.map((x) => x.name);
+  assert.ok(items.some((n) => /Труба сталева для газу DN/.test(n)), items.join(" | "));
+  assert.ok(items.includes("Кульовий кран для газу (перед приладом)"));
+  assert.ok(!items.some((n) => /Бойлер/.test(n)), "no boiler from another tab");
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));

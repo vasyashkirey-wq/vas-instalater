@@ -49,10 +49,10 @@ export function cleanReport(r) {
     object: { name: text(r.object && r.object.name, 140), address: text(r.object && r.object.address, 240) },
     author: text(r.author, 120),
     cert: text(r.cert, 200),
-    scope: list(r.scope, 14, 160),
+    scope: list(r.scope, 20, 160),
     basis: list(r.basis, 24, 400),
-    sections: (Array.isArray(r.sections) ? r.sections : []).slice(0, 16).map(cleanSection).filter(Boolean),
-    norms: list(r.norms, 24, 240),
+    sections: (Array.isArray(r.sections) ? r.sections : []).slice(0, 20).map(cleanSection).filter(Boolean),
+    norms: list(r.norms, 40, 240),
     images
   };
   if (!out.sections.length) throw new Error("У документі немає жодного розділу з даними");
