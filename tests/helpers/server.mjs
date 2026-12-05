@@ -21,12 +21,13 @@ function freePort() {
   });
 }
 
-export async function startServer() {
+// vars: extra Worker variables for this run, e.g. { ANTHROPIC_API_KEY: "test" }
+export async function startServer({ vars = {} } = {}) {
   if (!existsSync(join(ROOT, "_site/index.html"))) throw new Error("No built site in _site — run `npm run build` first");
   const [port, inspector] = [await freePort(), await freePort()];
   const dir = mkdtempSync(join(tmpdir(), "vi-test-"));
   const child = spawn("npx", ["wrangler", "dev", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspector),
-    "--persist-to", dir, "--var", `OWNER_SETUP_CODE:${OWNER_CODE}`, "--log-level", "warn", "--show-interactive-dev-session=false"], {
+    "--persist-to", dir, "--var", `OWNER_SETUP_CODE:${OWNER_CODE}`, ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]), "--log-level", "warn", "--show-interactive-dev-session=false"], {
     cwd: ROOT,
     env: { ...process.env, WRANGLER_SEND_METRICS: "false", NO_COLOR: "1", CI: "1" },
     stdio: ["ignore", "pipe", "pipe"],

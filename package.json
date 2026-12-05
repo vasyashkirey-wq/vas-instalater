@@ -13,5 +13,8 @@
     "wrangler": "4.169.1"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
 }

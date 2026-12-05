@@ -339,6 +339,14 @@ test("limit: 10 registration attempts an hour from one address", async () => {
   assert.equal((await app("POST", "auth/register", { ip, body: { name: "X", phone: "+420 777 000 000", password: "heslo123", invite: "x" } })).status, 429);
 });
 
+test("model search without an Anthropic key says how to connect it", async () => {
+  const r = await app("POST", "lookup", { cookie: owner, body: { kind: "bojler", query: "Dražice OKCE 200" } });
+  assert.equal(r.status, 501);
+  assert.match(r.data.error, /ANTHROPIC_API_KEY/);
+  assert.match(r.data.error, /вручну/);
+  assert.equal((await app("POST", "lookup", { cookie: owner, body: { kind: "nic", query: "x" } })).status, 400);
+});
+
 // ---------- static site through the Worker ----------
 test("pages come with security headers; the app is hidden from Google", async () => {
   const home = await call("GET", "/");
