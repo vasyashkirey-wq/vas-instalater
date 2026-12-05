@@ -6,6 +6,7 @@ import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
 import { pragueNow, todayFree } from "../../../shared/booking.js";
 import { clientIp, used, add, allow } from "../../../shared/ratelimit.js";
+import Anthropic from "@anthropic-ai/sdk";
 
 const DAY = 86400000;
 const SESSION_DAYS = 60;
@@ -806,7 +807,7 @@ const SPEC_SCHEMA = {
 };
 const SPEC_WHAT = { kotel: "kotle (zdroje tepla)", bojler: "zásobníku teplé vody (bojleru)", kolektor: "rozdělovače / kolektoru", radiator: "otopného tělesa (výkon dle EN 442 při 75/65/20 °C)", cerpadlo: "oběhového čerpadla nebo čerpadlové skupiny", tc: "tepelného čerpadla (výkon při A-7/W35, A2/W35 a A-7/W55 podle EN 14511)" };
 
-route("POST", "lookup", async ({ env, request }) => {
+route("POST", "lookup", async ({ env, request, user }) => {
   const b = await body(request);
   const kind = SPEC_SCHEMA[b.kind] ? b.kind : null;
   const q = str(b.query, 120);
@@ -816,7 +817,9 @@ route("POST", "lookup", async ({ env, request }) => {
     const hit = await env.DB.prepare("SELECT data FROM specs WHERE key = ? AND created_at > datetime('now', '-90 days')").bind(key).first().catch(() => null);
     if (hit) return json({ ...JSON.parse(hit.data), cached: true });
   }
-  if (!env.ANTHROPIC_API_KEY) return fail(501, "Пошук в інтернеті ще не підключений (ANTHROPIC_API_KEY, див. README). Дані можна вписати вручну.");
+  if (!env.ANTHROPIC_API_KEY) return fail(501, "Пошук в інтернеті ще не підключений: потрібен ключ Anthropic (секрет ANTHROPIC_API_KEY у Cloudflare, див. README). Поки що впишіть дані вручну.");
+  // Each search costs money: a stuck phone or a mistake can't run up the bill
+  if (!(await allow(env.DB, `lookup:user:${user.id}`, 30, 3600))) return fail(429, "Забагато пошуків за годину. Спробуйте пізніше або впишіть дані вручну.");
 
   const prompt = `Najdi technické parametry ${SPEC_WHAT[kind]}: "${q}".
 Hledej na webu, přednostně v technických listech a návodech výrobce, případně u českých prodejců.
@@ -826,19 +829,38 @@ Pravidla: čísla v uvedených jednotkách (kW, l, °C, bar, m), desetinná teč
 "name" = přesný název modelu. Pokud existuje více variant, vyber tu, která nejlépe odpovídá zadání, a varianty zmiň v "notes" (česky, krátce).
 "sources" = 1–4 stránky, ze kterých jsi čísla vzal.`;
 
-  let messages = [{ role: "user", content: prompt }], resp = null;
-  for (let i = 0; i < 4; i++) {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: env.ANTHROPIC_MODEL || "claude-sonnet-5-5", max_tokens: 2000, messages,
-        tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] })
-    });
-    resp = await r.json().catch(() => null);
-    if (!r.ok || !resp) return fail(502, "Помилка пошуку: " + ((resp && resp.error && resp.error.message) || r.status));
-    if (resp.stop_reason === "pause_turn") { messages = [messages[0], { role: "assistant", content: resp.content }]; continue; }
-    break;
+  // ANTHROPIC_BASE_URL is only for the automatic tests (a local stand-in for the API)
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined, timeout: 150_000 });
+  const messages = [{ role: "user", content: prompt }];
+  let resp = null, container = null;
+  try {
+    // A long search can pause (pause_turn): every paused part is sent back unchanged and the search continues
+    for (let i = 0; i < 4; i++) {
+      resp = await client.beta.messages.create({
+        model: env.ANTHROPIC_MODEL || "claude-opus-5-5",
+        // Thinking counts toward max_tokens, so leave room for it besides the JSON answer
+        max_tokens: 16000,
+        output_config: { effort: "medium" },
+        // Dynamic filtering: only the relevant parts of the found pages are read, fewer tokens to pay for
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }],
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        messages,
+        ...(container ? { container } : {})
+      });
+      if (resp.container?.id) container = resp.container.id;
+      if (resp.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: resp.content });
+    }
+  } catch (e) {
+    console.log("lookup failed", e && e.status, e && e.message);
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return fail(502, "Ключ Anthropic не підходить (ANTHROPIC_API_KEY): перевірте його в Cloudflare.");
+    if (e instanceof Anthropic.RateLimitError) return fail(502, "Сервіс пошуку зараз перевантажений. Спробуйте за хвилину.");
+    if (e instanceof Anthropic.BadRequestError) return fail(502, "Пошук відхилено: " + e.message + " (якщо йдеться про кредит — поповніть баланс на platform.claude.com → Billing).");
+    if (e instanceof Anthropic.APIError) return fail(502, "Помилка пошуку: " + (e.message || e.status));
+    throw e;
   }
+  if (resp.stop_reason === "refusal") return fail(502, "Пошук не вдався для цієї моделі. Впишіть дані вручну.");
   let text = "";
   const cites = [];
   for (const c of resp.content || []) {
