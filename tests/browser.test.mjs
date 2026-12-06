@@ -622,7 +622,8 @@ test("plan accuracy on a phone: wall thickness, U from layers, mansard, hot wate
   const doc = await ctx.newPage();
   await doc.goto(link);
   const body = await doc.locator("body").innerText();
-  for (const s of ["Dimenzování otopné soustavy po úsecích", "Dimenzování vodovodu po úsecích", "Skladba: Obvodová stěna", "Porotherm 44 EKO+ Profi", "Doba dodávky teplé vody", "vnější (ČSN 73 0540-4", "šikmým stropem"]) assert.ok(body.includes(s), `the document has «${s}»`);
+  for (const s of ["Dimenzování otopné soustavy po úsecích", "Dimenzování vodovodu po úsecích", "Skladba: Obvodová stěna", "Porotherm 44 EKO+ Profi", "Doba dodávky teplé vody", "vnější (ČSN 73 0540-4", "šikmým stropem", "Podlaha na zemině (ČSN EN 12831, ČSN EN ISO 13370)"]) assert.ok(body.includes(s), `the document has «${s}»`);
+  assert.match(body, /fg1 = 1,45 · fg2 = 0,\d+ \(θm,e = [\d,]+ °C\) · Gw = 1,0 · Uequiv = 0,\d+ W\/\(m²·K\) pro B′ = [\d,]+ m \(plocha \d+ m², obvod [\d,]+ m\)/, "the floor on the ground by ČSN EN ISO 13370");
   await noHorizontalScroll(doc, "the document with section tables on a phone");
   await doc.close();
 
@@ -856,6 +857,122 @@ test("documents on a phone: the balancing protocol from the calculation signed o
   await page.goto(srv.base + `/app/#/job/${job.id}/estimate`);
   await page.getByText("Клієнт обрав «Kotel a montáž ve 2 dnech»").waitFor();
   assert.ok(await page.locator('[data-act="vRow"]').nth(1).locator(".chip", { hasText: "у кошторисі" }).count());
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
+test("reliability on a phone: the same house from another program room by room, the real consumption from the bills, the firm's coefficient, both in the Czech document", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const client = await appSend("POST", "clients", { name: "Jan Dvořák", phone: "+420 603 222 444", address: "Lesní 8, Kolín" });
+  const job = await appSend("POST", "jobs", { client_id: client.id, title: "Nový kotel – kontrola výpočtu", address: "Lesní 8, Kolín" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="heat"]').click();
+  await page.locator('[data-act="hExample"]').click();
+
+  // 1 · Звірка з іншим розрахунком: TechCON gave every room 5 % less than we have, the bedroom 30 % less
+  const ref = page.locator("#hRef");
+  await ref.locator("summary").click();
+  await ref.locator('[data-bind="heat.ref.src"]').fill("TechCON");
+  await ref.locator('[data-bind="heat.ref.src"]').blur();
+  const ours = await page.evaluate(() => window.VI_CALC_TEST.heatRooms());
+  assert.ok(ours.length >= 3, `example rooms: ${JSON.stringify(ours)}`);
+  const theirs = ours.map((x, i) => Math.round(x.q / (i === 1 ? 1.3 : 1.05)));
+  for (let i = 0; i < ours.length; i++) {
+    const inp = page.locator(`#hRef [data-bind="heat.ref.rooms.${ours[i].id}"]`);
+    await inp.fill(String(theirs[i]));
+    await inp.blur();
+  }
+  await ref.getByText(new RegExp(`Кімнати з числами \\(${ours.length} з ${ours.length}\\)`)).waitFor();
+  await ref.getByText(/понад ±20 %: 1/).waitFor();
+  assert.equal(await ref.locator(".li .chip", { hasText: "+30 %" }).count(), 1, "the bedroom is marked red");
+  assert.equal(await ref.locator(".li .chip", { hasText: "+5 %" }).count(), ours.length - 1);
+  const dev = await page.evaluate(() => { const T = window.VI_CALC_TEST; return T.refCalc(T.calcHeat()).dev; });
+  const sumO = ours.reduce((s, x) => s + x.q, 0), sumT = theirs.reduce((s, x) => s + x, 0);
+  assert.ok(Math.abs(dev - (sumO - sumT) / sumT) < 0.002, `total deviation ${dev}`);
+  await noHorizontalScroll(page, "comparison with another program");
+
+  // 2 · Звірка з фактурами: the same house (its heat loss from the calculation), 1 650 m³ of gas a year
+  // with hot water for 4 and a gas cooker, an old atmospheric boiler (η 0,80 heating, 0,75 hot water)
+  await page.locator('.chips [data-act="mode"][data-v="cost"]').click();
+  const bills = page.locator("#cBills");
+  await bills.locator("summary").click();
+  await bills.locator('[data-bind="cost.bills.amount"]').fill("1650");
+  await bills.locator('[data-bind="cost.bills.amount"]').blur();
+  await bills.locator('[data-bind="cost.bills.cook"]').check();
+  await bills.getByText(/Будинок бере насправді/).waitFor();
+  const r = await page.evaluate(() => { const c = window.VI_CALC_TEST.calcCost(); return { qh0: c.qh0, qtvAll: c.qtvAll, lossKw: c.lossKw, bill: c.bill, cal: c.cal, qh: c.qh }; });
+  const heat = (1650 * 10.55 - 400 - r.qtvAll / 0.75) * 0.8;
+  assert.ok(Math.abs(r.bill.heat - heat) < 1, `heat from the bills ${r.bill.heat} ≠ ${heat}`);
+  assert.ok(Math.abs(r.bill.k - heat / r.qh0) < 1e-9);
+  assert.ok(r.lossKw > 1 && Math.abs(r.bill.kw - r.bill.k * r.lossKw) < 1e-9, "the power the house really asks for");
+  assert.equal(r.cal, null, "nothing changes the cost until it is switched on");
+  await bills.getByText(new RegExp("× " + (Math.round(r.bill.k * 100) / 100).toFixed(2).replace(".", ","))).first().waitFor();
+  await bills.locator('[data-bind="cost.bills.apply"]').check();
+  await page.getByText(/Скориговано × \d,\d+ — за фактурами цього будинку/).waitFor();
+  const applied = await page.evaluate(() => { const c = window.VI_CALC_TEST.calcCost(); return { qh: c.qh, qh0: c.qh0, k: c.cal && c.cal.k }; });
+  assert.ok(Math.abs(applied.qh - applied.qh0 * r.bill.k) < 1e-6);
+  await noHorizontalScroll(page, "bills on a phone");
+
+  // Saved with its k, so the firm can learn from every house
+  let saved = null;
+  for (let i = 0; i < 40 && !(saved && saved.cost && saved.cost.bills && saved.cost.bills.apply); i++) {
+    await page.waitForTimeout(250);
+    const list = await appApi(`calcs?job=${job.id}`);
+    if (list.length) saved = (await appApi(`calcs/${list[0].id}`)).data;
+  }
+  assert.ok(Math.abs(saved.cost.bills.k - Math.round(r.bill.k * 1000) / 1000) < 1e-9, `stored k ${saved && JSON.stringify(saved.cost.bills)}`);
+  assert.equal(saved.heat.ref.src, "TechCON");
+
+  // 3 · the firm's coefficient: a second house that took 20 % more than calculated → median of the two
+  await appSend("POST", "calcs", { title: "Rodinný dům Kolín 2", data: { cost: { bills: { fuel: "gas_m3", amount: 2000, k: 1.2 } } } });
+  const cal = await appApi("calcs/calibration");
+  assert.equal(cal.n, 2);
+  const kk = [Math.round(r.bill.k * 1000) / 1000, 1.2].sort((a, b) => a - b);
+  assert.equal(cal.median, Math.round(((kk[0] + kk[1]) / 2) * 1000) / 1000);
+  await page.locator('[data-act="calFirm"]').click();
+  await page.locator("#dlg", { hasText: "Медіана з 2" }).waitFor();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Коефіцієнт фірми × \d,\d+ застосовано/).waitFor();
+  assert.equal(JSON.parse((await appApi("settings")).energy).calib, Math.min(2, Math.max(0.3, cal.median)));
+
+  // in this house its own bills still win; without them the firm's coefficient is used and can be switched off
+  await bills.locator('[data-bind="cost.bills.apply"]').uncheck();
+  await page.getByText(/коефіцієнт фірми з фактур \(2 об’єкти\)/).waitFor();
+  assert.equal(await page.evaluate(() => window.VI_CALC_TEST.calcCost().cal.src), "firm");
+  await page.locator('[data-bind="cost.firmCal"]').uncheck();
+  assert.equal(await page.evaluate(() => window.VI_CALC_TEST.calcCost().cal), null);
+  await bills.locator('[data-bind="cost.bills.apply"]').check();
+  await page.getByText(/Скориговано × \d,\d+ — за фактурами цього будинку/).waitFor();
+
+  // 4 · the Czech document: «Porovnání s jiným výpočtem» and the real consumption in the annual cost
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  await page.locator('#dlg [data-close]').last().click();
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  await doc.getByText("Porovnání s jiným výpočtem").first().waitFor();
+  const text = await doc.locator("body").innerText();
+  assert.match(text, /Celkem tento výpočet \/ TechCON/);
+  assert.match(text, /Místnosti s odchylkou nad 20 % \(Ložnice\)/);
+  assert.match(text, /Skutečná spotřeba \(vyúčtování\)/);
+  assert.match(text, /1 650 m³\/rok – zemní plyn/);
+  assert.match(text, /Skutečnost \/ výpočet/);
+  assert.match(text, /podle skutečné spotřeby/);
+  await noHorizontalScroll(doc, "the document with the comparison on a phone");
+  await doc.close();
+
+  // the firm's coefficient off again, so the other tests keep the plain calculation
+  await page.locator('[data-act="calFirm"]').click();
+  await page.locator("#dlg [data-calstop]").click();
+  await page.getByText("Коефіцієнт фірми вимкнено").waitFor();
+  assert.equal(JSON.parse((await appApi("settings")).energy).calib, 0);
 
   assert.deepEqual(errors, []);
   assert.deepEqual(failed, []);

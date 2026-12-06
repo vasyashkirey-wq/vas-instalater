@@ -15,6 +15,13 @@ const U = { wall: 0.3, win: 1.2, door: 1.5, roof: 0.2, floor: 0.4, inner: 1.0 };
 const house = (rooms, more = {}) => ({ rooms, te: -12, U, tb: 0.05, H: 2.8, kind: "house", roof: "attic", levels: [0], ...more });
 const room = (id, x, y, w, l, more = {}) => ({ id, name: id, g: [{ x, y, w, l }], h: 2.6, t: 20, level: 0, ext: {}, op: [], ...more });
 const near = (a, b, eps = 0.5) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
+// Floor on the ground by hand: ČSN EN 12831 H_T,ig = fg1·fg2·A·U_equiv·Gw, U_equiv of the slab by ČSN EN ISO 13370
+// (λ = 2,0 W/(m·K), Rsi = 0,17, Rse = 0,04 m²K/W), θm,e = 4,3 °C (Praha, ČSN 38 3350) unless given
+const groundW = ({ A, P, U, w = 0.3, ti = 20, te = -12, tm = 4.3 }) => {
+  const B = A / (0.5 * P), dt = w + 2.0 * (0.17 + (1 / U - 0.17 - 0.04) + 0.04);
+  const ue = dt < B ? (2 * 2.0) / (Math.PI * B + dt) * Math.log((Math.PI * B) / dt + 1) : 2.0 / (0.457 * B + dt);
+  return 1.45 * ((ti - tm) / (ti - te)) * A * ue * 1.0 * (ti - te);
+};
 
 test("a free-standing room: walls, window, attic, ground, thermal bridges and air, counted by hand", () => {
   const r = room("Obývák", 0, 0, 4, 5, { op: [{ id: "w", k: "0t", pos: 1, w: 1.5, h: 1.5, t: "win" }] });
@@ -24,13 +31,15 @@ test("a free-standing room: walls, window, attic, ground, thermal bridges and ai
   near(q.win, 2.25 * 1.2 * 32);
   // attic without heating: θ = θe + 9 = −3 °C (ČSN 06 0210), b = 23/32
   near(q.roof, 20 * 0.2 * (23 / 32) * 32);
-  // floor on the ground, b = 0,5
-  near(q.floor, 20 * 0.4 * 0.5 * 32);
+  // floor on the ground: B′ = 20 / (0,5 · 18) = 2,22 m, dt = 0,3 + 2·(1/0,4) = 5,3 m ≥ B′ → U_equiv = 2 / (0,457·2,22 + 5,3) = 0,317;
+  // fg2 = (20 − 4,3) / 32 = 0,491 → 1,45 · 0,491 · 20 · 0,317 · 32 = 144 W
+  near(q.floor, groundW({ A: 20, P: 18, U: 0.4 }));
+  near(q.floor, 144.2, 0.1);
   // ΔUtb · Σ(A·b) of the envelope (walls + windows + roof) · Δθ
   near(q.bridges, 0.05 * (50.4 + 20 * 23 / 32) * 32);
   // ventilation 0,34 · n · V · Δθ
   near(q.air, 0.34 * 0.5 * 20 * 2.6 * 32);
-  near(q.total, 462.24 + 86.4 + 92 + 128 + 103.64 + 282.88, 1);
+  near(q.total, 462.24 + 86.4 + 92 + 144.18 + 103.64 + 282.88, 1);
   assert.equal(q.outLen, 18);
   assert.equal(q.winA, 2.25);
 });
@@ -180,7 +189,8 @@ test("external dimensions (ČSN 73 0540-4): outer corners add the wall thickness
   // outer perimeter 2·(4,8 + 5,8) = 21,2 m; the slab under the walls belongs to the roof and the floor: 4,8 · 5,8 = 27,84 m²
   near(ext.wall, 21.2 * 2.8 * 0.3 * 32);
   near(ext.roof, 27.84 * 0.2 * 32);
-  near(ext.floor, 27.84 * 0.4 * 0.5 * 32);
+  // the ground slab in outer sizes too: A = 27,84 m², P = 21,2 m, w = 0,4 m
+  near(ext.floor, groundW({ A: 27.84, P: 21.2, U: 0.4, w: 0.4 }));
   // a neighbour on the right: its wall counts to the axis (+0,075 m), the shared wall itself takes nothing (both 20 °C)
   const a = room("a", 0, 0, 4, 5), b = room("b", 4, 0, 3, 5);
   const qa = VP.loss(a, house([a, b], { roof: "out", wt: 0.4, wi: 0.15 }));
