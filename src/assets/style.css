@@ -283,6 +283,13 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
 .card-link h3 a::after{content:"";position:absolute;inset:0;border-radius:inherit}
 .card-link:hover{border-color:var(--accent);box-shadow:0 8px 24px rgba(16,38,47,.06)}
 .card-link:focus-within{border-color:var(--accent)}
+/* a service shown across the whole row (sluzby.json "siroka"), with its "what we do" points */
+.card-wide{grid-column:1/-1;background:linear-gradient(120deg,var(--bg-soft),#fff 70%);border-color:#CFE3E9}
+.card-wide p{max-width:780px}
+.card-points{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.card-points li{padding:7px 12px;border-radius:999px;background:#fff;border:1px solid #D5E4E9;font-size:14px;font-weight:700}
+@media (max-width:600px){.card-points{flex-direction:column;gap:6px}.card-points li{position:relative;padding:0 0 0 26px;border:0;background:none;border-radius:0;line-height:1.4}
+  .card-points li::before{content:"";position:absolute;left:3px;top:4px;width:12px;height:7px;border-left:2.5px solid var(--accent);border-bottom:2.5px solid var(--accent);transform:rotate(-45deg)}}
 .card-link .more{margin-top:auto;font-size:14px;font-weight:800;color:var(--accent)}
 
 .about{display:flex;flex-wrap:wrap;gap:48px;align-items:center}

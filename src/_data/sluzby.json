@@ -370,5 +370,37 @@
       "Under-sink filters",
       "Pressure-reducing valves"
     ]
+  },
+  {
+    "slug": "vypocet-tepelnych-ztrat",
+    "cena": "",
+    "siroka": true,
+    "nazev_cz": "Výpočet tepelných ztrát a návrh topení",
+    "popis_cz": "Než koupíte kotel nebo tepelné čerpadlo: výpočet každé místnosti, správný výkon zdroje i radiátorů a technická zpráva.",
+    "text_cz": "Byt nebo dům zaměříme a spočítáme tepelné ztráty každé místnosti podle ČSN EN 12831: stěny, okna, střechu, podlahu i větrání. Podle výsledku navrhneme výkon kotle nebo tepelného čerpadla a velikosti radiátorů nebo podlahového topení. Zdroj tak nebude zbytečně velký a drahý, ani slabý na mrazivé dny.\n\nU tepelného čerpadla ověříme bod bivalence a podmínky sazby D57d. Spočítáme také roční náklady na topení a porovnáme je s plynem nebo elektřinou. Pokud máte faktury za energie z minulých let, výpočet s nimi porovnáme.\n\nVýsledek dostanete jako technickou zprávu v češtině s plánem, tabulkou místností a návrhem. Průkaz energetické náročnosti budovy (PENB) zpracovává energetický specialista s oprávněním. Pokud ho potřebujete, poradíme vám.",
+    "body_cz": [
+      "Tepelné ztráty každé místnosti (ČSN EN 12831)",
+      "Výkon kotle nebo tepelného čerpadla",
+      "Radiátory a podlahové topení",
+      "Roční náklady a technická zpráva"
+    ],
+    "nazev_ua": "Розрахунок тепловтрат і підбір опалення",
+    "popis_ua": "Перед купівлею котла чи теплового насоса: розрахунок кожної кімнати, правильна потужність і радіатори, технічний звіт.",
+    "text_ua": "Обміряємо квартиру чи будинок і порахуємо тепловтрати кожної кімнати за ČSN EN 12831: стіни, вікна, дах, підлога й провітрювання. За результатом підберемо потужність котла чи теплового насоса та розміри радіаторів або теплої підлоги. Тож котел не буде завеликим і дорогим, але й тепла в мороз вистачить.\n\nДля теплового насоса перевіримо точку бівалентності та умови тарифу D57d. Також порахуємо, скільки коштуватиме опалення за рік, і порівняємо з газом чи електрикою. Якщо маєте рахунки за енергію за минулі роки, звіримо розрахунок і з ними.\n\nРезультат отримаєте як технічний звіт чеською з планом, таблицею кімнат і пропозицією. Енергетичний паспорт будинку (PENB) складає енергетичний спеціаліст з дозволом. Якщо він вам потрібен, підкажемо.",
+    "body_ua": [
+      "Тепловтрати кожної кімнати (ČSN EN 12831)",
+      "Потужність котла чи теплового насоса",
+      "Радіатори й тепла підлога",
+      "Витрати за рік і технічний звіт"
+    ],
+    "nazev_en": "Heat loss calculation and heating design",
+    "popis_en": "Before you buy a boiler or heat pump: a room-by-room calculation, the right output and radiator sizes, and a technical report.",
+    "text_en": "We measure your flat or house and calculate the heat loss of every room according to ČSN EN 12831: walls, windows, roof, floor and ventilation. From the result we size the boiler or heat pump and the radiators or underfloor heating, so the system is neither oversized and expensive nor too weak on frosty days.\n\nFor a heat pump we check the bivalence point and the conditions of the D57d tariff. We also estimate your annual heating costs and compare them with gas or electricity. If you have energy bills from previous years, we compare the calculation with them too.\n\nYou receive a technical report in Czech with a floor plan, a room table and our proposal. An energy performance certificate (PENB) is issued by a licensed energy specialist. If you need one, we can advise.",
+    "body_en": [
+      "Room-by-room heat loss (ČSN EN 12831)",
+      "Boiler or heat pump output",
+      "Radiators and underfloor heating",
+      "Annual costs and technical report"
+    ]
   }
 ]
