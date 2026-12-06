@@ -351,6 +351,19 @@ test("app: money, log, trash, service and team screens on a phone and on a compu
   }
 }));
 
+test("calculator opened straight from a link while the big calc.js is still loading (slow mobile network)", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  // the login check answers at once, calc.js (≈ 0,5 MB) arrives two seconds later
+  await page.route("**/app/calc.js", async (route) => { await new Promise((r) => setTimeout(r, 2000)); await route.continue(); });
+  await page.goto(srv.base + "/app/#/vypocet");
+  await page.locator("#cproj").waitFor();
+  assert.equal(await page.locator(".empty", { hasText: "VI_CALC" }).count(), 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
 test("calculator: a job's calculation is saved for the team, annual heating cost, the Czech document by link", { skip }, (t) => screenshotOnFailure(t, async () => {
   const cl = await appSend("POST", "clients", { name: "Eva Malá", phone: "+420 604 555 666", address: "Polní 3, Praha" });
   const job = await appSend("POST", "jobs", { client_id: cl.id, title: "Výměna kotle", address: "Polní 3, Praha" });

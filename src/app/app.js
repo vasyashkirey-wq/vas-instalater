@@ -2240,7 +2240,7 @@
     [/^#\/katalog$/, viewKatalog, { tab: 'more' }],
     [/^#\/komanda$/, viewKomanda, { tab: 'more' }],
     [/^#\/settings$/, viewSettings, { tab: 'more' }],
-    [/^#\/vypocet$/, function (q) { return window.VI_CALC(q); }, { tab: 'more' }]
+    [/^#\/vypocet$/, function (q) { return scriptsReady().then(function () { return window.VI_CALC(q); }); }, { tab: 'more' }]
   ];
 
   function refreshMe() { return api('GET', 'me').then(function (m) { ME = m; }); }
@@ -2267,6 +2267,10 @@
     });
   }
 
+  function scriptsReady() {
+    return document.readyState === 'loading' ? new Promise(function (ok) { document.addEventListener('DOMContentLoaded', ok, { once: true }); }) : Promise.resolve();
+  }
+
   // Shared helpers for calc.js (calculator screen)
   window.VI = {
     api: api, esc: esc, kc: kc, icon: icon, page: page, top: top, fld: fld, seg: seg, toast: toast, go: go,
@@ -2277,5 +2281,7 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installPrompt = e; });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(function () {});
-  render();
+  // The first screen waits for all scripts: on a slow network the login check can answer
+  // before calc.js (≈ 0,5 MB) has arrived, and the calculator opened by a link would be missing.
+  scriptsReady().then(render);
 })();
