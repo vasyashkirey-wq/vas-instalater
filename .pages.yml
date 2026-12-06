@@ -192,6 +192,7 @@ content:
     fields:
       - { name: slug, label: "Адреса сторінки", type: string, required: true, description: "Латиницею, без пробілів: cisteni-odpadu. Після запуску краще не змінювати" }
       - { name: cena, label: "Ціна від, Kč", type: string, description: "Тільки число, напр. 590. Або текст, напр. «dle rozpočtu». Порожньо — «na dotaz»" }
+      - { name: siroka, label: "Широка картка на головній", type: boolean, default: false, description: "Картка на весь ряд разом із пунктами «Що робимо»" }
       - { name: nazev_cz, label: "Назва (чеською)", type: string, required: true }
       - { name: popis_cz, label: "Короткий опис (чеською)", type: text }
       - { name: text_cz, label: "Текст сторінки (чеською)", type: text, description: "Абзаци розділяйте порожнім рядком" }
