@@ -383,6 +383,11 @@
         ua: 'Добрий день! Кошторис (rozpočet), разом ' + kc(total) + ': ' + link + ' ' + firm(),
         en: 'Hello, here is the estimate (rozpočet), total ' + kc(total) + ': ' + link + ' ' + firm() }[l];
     },
+    offer: function (l, n, link) {
+      return { cz: 'Dobrý den, posíláme nabídku ve ' + (n === 2 ? 'dvou' : 'třech') + ' variantách. Vyberte si prosím a potvrďte online: ' + link + ' ' + firm(),
+        ua: 'Добрий день! Пропозиція у ' + n + ' варіантах — оберіть і підтвердьте онлайн: ' + link + ' ' + firm(),
+        en: 'Hello, here is our offer in ' + n + ' variants. Please choose one and confirm online: ' + link + ' ' + firm() }[l];
+    },
     act: function (l) {
       return { cz: 'Dobrý den, děkujeme! Předávací protokol a fakturu najdete zde:',
         ua: 'Добрий день, дякуємо! Акт і рахунок (faktura) тут:',
@@ -855,7 +860,7 @@
       // The client confirmed the estimate online (name, time, signature); warn when it changed afterwards
       if (j.quote_accepted_at) {
         var changed = j.quote_accepted_total !== total;
-        html += '<section class="card ' + (changed ? 'warn' : 'ok') + '"><b class="h-ic">' + icon(changed ? 'alert' : 'check', 20, changed ? '#B45309' : '#2F7D4F') + 'Клієнт підтвердив кошторис</b>' +
+        html += '<section class="card ' + (changed ? 'warn' : 'ok') + '"><b class="h-ic">' + icon(changed ? 'alert' : 'check', 20, changed ? '#B45309' : '#2F7D4F') + (j.quote_variant ? 'Клієнт обрав варіант «' + esc(j.quote_variant) + '»' : 'Клієнт підтвердив кошторис') + '</b>' +
           '<span class="small">' + esc(j.quote_accepted_name || '') + ' · ' + whenLocal(j.quote_accepted_at) + ' · ' + kc(j.quote_accepted_total) + '</span>' +
           (j.quote_signature ? '<img class="sig" src="' + esc(j.quote_signature) + '" alt="Підпис клієнта">' : '') +
           (changed ? '<span class="small"><b>Після підтвердження кошторис змінився: тепер ' + kc(total) + '.</b> Надішліть клієнту новий — він підтвердить ще раз.</span><a class="btn sm" style="align-self:flex-start" href="#/job/' + j.id + '/estimate">' + icon('calc', 18) + 'Кошторис</a>' : '') + '</section>';
@@ -945,11 +950,12 @@
       html += '</section>';
     }
     var ps = j.protocols || [];
-    html += '<section class="section"><div class="row-between"><span class="label">Протоколи tlakové zkoušky</span><a class="btn sm" href="#/job/' + j.id + '/protokol/new">' + icon('plus', 16) + 'Новий</a></div>' +
+    html += '<section class="section"><div class="row-between"><span class="label">Протоколи (tlaková zkouška, vyvážení)</span><a class="btn sm" href="#/job/' + j.id + '/protokol/new">' + icon('plus', 16) + 'Новий</a></div>' +
       (ps.length ? '<div class="list">' + ps.map(function (x) {
-        return '<a class="li" href="#/job/' + j.id + '/protokol/' + x.id + '"><span class="grow"><span class="t">' + (x.kind === 'heat' ? 'Опалення' : 'Вода') + (x.system ? ' — ' + esc(x.system) : '') + '</span><span class="s">' + shortDate(x.date) + ' · ' + n1(x.p_test) + ' бар</span></span>' +
-          '<span class="chip ' + (x.result === 'ok' ? 'done' : 'new') + '">' + (x.result === 'ok' ? 'пройдено' : x.result === 'bad' ? 'не пройшла' : 'чернетка') + '</span></a>';
-      }).join('') + '</div>' : '<span class="hint">Перед тим як закрити стіни чи залити стяжку: тиснемо систему й записуємо протокол для клієнта.</span>') + '</section>';
+        var pl = protoLine(x);
+        return '<a class="li" href="#/job/' + j.id + '/protokol/' + x.id + '"><span class="grow"><span class="t">' + esc(pl.t) + '</span><span class="s">' + esc(pl.s) + '</span></span>' +
+          '<span class="chip ' + pl.st[0] + '">' + pl.st[1] + '</span></a>';
+      }).join('') + '</div>' : '<span class="hint">Перед тим як закрити стіни чи залити стяжку: тиснемо систему й записуємо протокол для клієнта. Після запуску опалення — протокол вирівнювання радіаторів.</span>') + '</section>';
     return html;
   }
   function n1(v) { return v == null || v === '' ? '—' : String(v).replace('.', ','); }
@@ -957,8 +963,15 @@
   var PROTO_PRESET = {
     w806: { kind: 'water', ua: 'Вода — пластик/металопластик (ČSN EN 806-4)', test: function (pw) { return 11; }, steps: [['Zkouška těsnosti', 30, 0, 1], ['Zkouška sníženým tlakem', 120, 0, 0.5]] },
     w1988: { kind: 'water', ua: 'Вода — попередня + головна (DIN 1988-2)', test: function (pw) { return pw + 5; }, steps: [['Předběžná zkouška', 60, 0.6, 1], ['Hlavní zkouška', 120, 0.2, 1]] },
-    heat: { kind: 'heat', ua: 'Опалення / тепла підлога (ČSN EN 14336)', test: function (pw) { return Math.max(Math.round(pw * 1.3 * 10) / 10, pw + 1); }, steps: [['Tlaková zkouška', 120, 0.2, 1]] }
+    heat: { kind: 'heat', ua: 'Опалення / тепла підлога (ČSN EN 14336)', test: function (pw) { return Math.max(Math.round(pw * 1.3 * 10) / 10, pw + 1); }, steps: [['Tlaková zkouška', 120, 0.2, 1]] },
+    bal: { kind: 'balance', ua: 'Вирівнювання радіаторів (hydraulické vyvážení)' }
   };
+  var PROTO_TITLE = { water: 'Протокол — вода', heat: 'Протокол — опалення', balance: 'Протокол вирівнювання' };
+  function protoLine(x) {
+    if (x.kind === 'balance') return { t: 'Вирівнювання радіаторів', s: shortDate(x.date) + ' · ' + (x.rows || []).length + ' рад.', st: x.result === 'ok' ? ['done', 'готово'] : ['new', 'чернетка'] };
+    return { t: (x.kind === 'heat' ? 'Опалення' : 'Вода') + (x.system ? ' — ' + x.system : ''), s: shortDate(x.date) + ' · ' + n1(x.p_test) + ' бар', st: x.result === 'ok' ? ['done', 'пройдено'] : x.result === 'bad' ? ['new', 'не пройшла'] : ['new', 'чернетка'] };
+  }
+  function numOr(v) { var n = Number(String(v == null ? '' : v).replace(',', '.')); return String(v == null ? '' : v).trim() !== '' && isFinite(n) ? n : ''; }
   function viewProtokol(q, id, pid) {
     return api('GET', 'jobs/' + id).then(function (j) {
       var list = j.protocols || [], isNew = pid === 'new';
@@ -966,20 +979,29 @@
       var p = isNew ? null : list.find(function (x) { return x.id === pid; });
       if (!isNew && !p) { app.innerHTML = page(top('Протокол', '#/job/' + id) + '<div class="empty">Протокол не знайдено.</div>'); return; }
       if (!p) {
-        var pre = PROTO_PRESET[q.get('preset') || 'w806'] || PROTO_PRESET.w806, pw = pre.kind === 'heat' ? 1.5 : 6;
-        p = { id: Math.random().toString(36).slice(2, 10), preset: q.get('preset') || 'w806', kind: pre.kind, date: ymd(new Date()), system: pre.kind === 'heat' ? 'otopná soustava' : 'studená a teplá voda', material: pre.kind === 'heat' ? 'vícevrstvé PE-X/Al/PE' : 'PPR PN20', medium: 'voda',
-          p_work: pw, p_test: pre.test(pw), t_water: 15, t_air: 18, tech: ME.user.name, tech_cert: s.tech_cert || '', client_name: (j.client || {}).name || '',
-          steps: pre.steps.map(function (x) { var pt = Math.round(pre.test(pw) * x[3] * 10) / 10; return { name: x[0], min: x[1], max_drop: x[2], p_start: pt, p_end: '' }; }), result: '' };
+        var pk = PROTO_PRESET[q.get('preset')] ? q.get('preset') : 'w806', pre = PROTO_PRESET[pk], pw = pre.kind === 'heat' ? 1.5 : 6;
+        var base = { id: Math.random().toString(36).slice(2, 10), preset: pk, kind: pre.kind, date: ymd(new Date()), tech: ME.user.name, tech_cert: s.tech_cert || '', client_name: (j.client || {}).name || '', result: '' };
+        if (pre.kind === 'balance') p = Object.assign(base, { system: 'otopná soustava, dvoutrubková', source: '', valve: '', dp_valve: 10, pump: '', t_flow: 55, t_return: 45, p_fill: 1.5, rows: [] });
+        else p = Object.assign(base, { system: pre.kind === 'heat' ? 'otopná soustava' : 'studená a teplá voda', material: pre.kind === 'heat' ? 'vícevrstvé PE-X/Al/PE' : 'PPR PN20', medium: 'voda',
+          p_work: pw, p_test: pre.test(pw), t_water: 15, t_air: 18,
+          steps: pre.steps.map(function (x) { var pt = Math.round(pre.test(pw) * x[3] * 10) / 10; return { name: x[0], min: x[1], max_drop: x[2], p_start: pt, p_end: '' }; }) });
       }
-      var padT, padC;
+      var bal = p.kind === 'balance', padT, padC;
       function collect() {
         var f = $('#pf'), o = JSON.parse(JSON.stringify(p));
-        ['date', 'system', 'material', 'parts', 'medium', 'p_work', 'p_test', 't_water', 't_air', 'note', 'tech', 'tech_cert', 'client_name'].forEach(function (k) { if (f[k]) o[k] = f[k].value; });
-        o.steps = o.steps.map(function (x, i) { return { name: f['s' + i + 'n'].value, min: f['s' + i + 'm'].value, p_start: f['s' + i + 'a'].value, p_end: f['s' + i + 'b'].value, max_drop: f['s' + i + 'd'].value }; });
-        var all = o.steps.every(function (x) { return x.p_end !== '' && x.p_start !== ''; });
-        var pass = o.steps.every(function (x) { return Number(String(x.p_start).replace(',', '.')) - Number(String(x.p_end).replace(',', '.')) <= Number(String(x.max_drop).replace(',', '.')) + 1e-9; });
-        o.leak = f.leak.checked ? '1' : '';
-        o.result = !all ? '' : pass && !f.leak.checked ? 'ok' : 'bad';
+        (bal ? ['date', 'system', 'source', 'valve', 'dp_valve', 'pump', 't_flow', 't_return', 'p_fill', 'note', 'tech', 'tech_cert', 'client_name']
+          : ['date', 'system', 'material', 'parts', 'medium', 'p_work', 'p_test', 't_water', 't_air', 'note', 'tech', 'tech_cert', 'client_name']).forEach(function (k) { if (f[k]) o[k] = f[k].value; });
+        if (bal) {
+          o.rows = o.rows.map(function (x, i) { return { room: f['r' + i + 'n'].value, q: numOr(f['r' + i + 'q'].value), dp: x.dp, kv: x.kv, calc: f['r' + i + 'c'].value.trim(), set: f['r' + i + 's'].value.trim() }; });
+          o.vent = f.vent.checked ? '1' : '';
+          o.result = o.rows.length && o.vent && o.rows.every(function (x) { return x.set !== ''; }) ? 'ok' : '';
+        } else {
+          o.steps = o.steps.map(function (x, i) { return { name: f['s' + i + 'n'].value, min: f['s' + i + 'm'].value, p_start: f['s' + i + 'a'].value, p_end: f['s' + i + 'b'].value, max_drop: f['s' + i + 'd'].value }; });
+          var all = o.steps.every(function (x) { return x.p_end !== '' && x.p_start !== ''; });
+          var pass = o.steps.every(function (x) { return Number(String(x.p_start).replace(',', '.')) - Number(String(x.p_end).replace(',', '.')) <= Number(String(x.max_drop).replace(',', '.')) + 1e-9; });
+          o.leak = f.leak.checked ? '1' : '';
+          o.result = !all ? '' : pass && !f.leak.checked ? 'ok' : 'bad';
+        }
         if (padT && padT.dirty) o.sign_tech = padT.dataUrl();
         if (padC && padC.dirty) o.sign_client = padC.dataUrl();
         return o;
@@ -990,43 +1012,92 @@
       }
       ACT = {
         preset: function (el) { go('#/job/' + id + '/protokol/new?preset=' + el.dataset.v); },
-        save: function () { var o = collect(); return saveP(o).then(function () { toast(o.result === 'ok' ? 'Збережено — випробування пройдено' : o.result === 'bad' ? 'Збережено — випробування не пройдено' : 'Чернетку збережено'); go('#/job/' + id + '/protokol/' + o.id); }); },
+        save: function () {
+          var o = collect();
+          return saveP(o).then(function () {
+            toast(bal ? (o.result === 'ok' ? 'Збережено — вирівнювання готове' : 'Чернетку збережено') : o.result === 'ok' ? 'Збережено — випробування пройдено' : o.result === 'bad' ? 'Збережено — випробування не пройдено' : 'Чернетку збережено');
+            if (isNew) go('#/job/' + id + '/protokol/' + o.id); else render();
+          });
+        },
         share: function () {
           var o = collect();
           return saveP(o).then(function () { return api('POST', 'jobs/' + id + '/share'); }).then(function (r) {
             var link = location.origin + '/api/app/public/protokol/' + r.public_token + '/' + o.id;
-            var l = lang(j.client), txt = { cz: 'Dobrý den, posíláme protokol o tlakové zkoušce: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол випробування тиском (tlaková zkouška): ' + link + ' ' + firm(), en: 'Hello, here is the pressure test report: ' + link + ' ' + firm() }[l];
+            var l = lang(j.client), txt = bal
+              ? { cz: 'Dobrý den, posíláme protokol o hydraulickém vyvážení otopné soustavy: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол гідравлічного вирівнювання опалення (hydraulické vyvážení): ' + link + ' ' + firm(), en: 'Hello, here is the hydraulic balancing report of your heating: ' + link + ' ' + firm() }[l]
+              : { cz: 'Dobrý den, posíláme protokol o tlakové zkoušce: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол випробування тиском (tlaková zkouška): ' + link + ' ' + firm(), en: 'Hello, here is the pressure test report: ' + link + ' ' + firm() }[l];
             shareDlg('Протокол клієнту', txt, null, link, (j.client || {}).phone);
           });
         },
         del: function () { confirmDlg('Видалити протокол?', 'Видалити', function () { return api('PATCH', 'jobs/' + id, { protocols: list.filter(function (x) { return x.id !== pid; }) }).then(function () { go('#/job/' + id); }); }); },
-        clrT: function () { padT && padT.clear(); }, clrC: function () { padC && padC.clear(); }
+        clrT: function () { padT && padT.clear(); }, clrC: function () { padC && padC.clear(); },
+        rAdd: function () { p = collect(); p.rows.push({ room: '', q: '', calc: '', set: '' }); render(); var f = $('#pf'), i = p.rows.length - 1; if (f && f['r' + i + 'n']) f['r' + i + 'n'].focus(); },
+        rDel: function (el) { p = collect(); p.rows.splice(Number(el.dataset.i), 1); render(); }
       };
-      var html = top(p.kind === 'heat' ? 'Протокол — опалення' : 'Протокол — вода', '#/job/' + id, ((j.client || {}).name || '') + ' · ' + (j.address || ''));
-      if (isNew) html += '<div class="chips">' + Object.keys(PROTO_PRESET).map(function (k) { return '<button type="button" class="pill' + (p.preset === k ? ' on' : '') + '" data-act="preset" data-v="' + k + '">' + PROTO_PRESET[k].ua + '</button>'; }).join('') + '</div>';
-      html += '<form id="pf" class="section" onsubmit="return false">' +
-        '<section class="card"><span class="label">Що тиснемо</span><div class="grid2">' + fld('Дата', 'date', p.date, 'date') + fld('Середовище', 'medium', p.medium) + '</div>' +
-        fld('Система', 'system', p.system) + fld('Матеріал труб', 'material', p.material) + fld('Частина / поверх (необовʼязково)', 'parts', p.parts || '', 'text', 'placeholder="Напр.: 1. NP, koupelna"') + '</section>' +
-        '<section class="card"><span class="label">Тиск</span><div class="grid2">' + fld('Робочий тиск, бар', 'p_work', p.p_work, 'text', 'inputmode="decimal"') + fld('Тиск випробування, бар', 'p_test', p.p_test, 'text', 'inputmode="decimal"') + '</div>' +
-        '<div class="grid2">' + fld('Вода, °C', 't_water', p.t_water, 'text', 'inputmode="decimal"') + fld('Повітря, °C', 't_air', p.t_air, 'text', 'inputmode="decimal"') + '</div>' +
-        '<span class="hint">Перед випробуванням: заповнити водою, видалити повітря, відключити запобіжні клапани й розширювальні баки. Манометр — у найнижчій точці. Зачекати, поки температура вирівняється.</span></section>' +
-        p.steps.map(function (x, i) {
-          return '<section class="card"><span class="label">Етап ' + (i + 1) + '</span>' + fld('Назва (чеською, для протоколу)', 's' + i + 'n', x.name) +
-            '<div class="grid3">' + fld('Хвилин', 's' + i + 'm', x.min, 'text', 'inputmode="numeric"') + fld('Тиск на початку', 's' + i + 'a', x.p_start, 'text', 'inputmode="decimal"') + fld('Тиск у кінці', 's' + i + 'b', x.p_end, 'text', 'inputmode="decimal" placeholder="?"') + '</div>' +
-            fld('Дозволене падіння, бар', 's' + i + 'd', x.max_drop, 'text', 'inputmode="decimal"') + '</section>';
-        }).join('') +
-        '<label class="check"><input type="checkbox" name="leak"' + (p.leak === '1' ? ' checked' : '') + '> Видно протікання (випробування не пройдено)</label>' +
-        fld('Примітка', 'note', p.note || '', 'textarea') +
-        '<section class="card"><span class="label">Підписи</span><div class="grid2">' + fld('Випробування провів', 'tech', p.tech) + fld('Посвідчення / č. osvědčení', 'tech_cert', p.tech_cert || '') + '</div>' +
-        '<div class="sign-box" id="sgT"><canvas></canvas><span class="hint">Ваш підпис' + (p.sign_tech ? ' (уже є)' : '') + '</span><button type="button" class="btn sm" data-act="clrT">Очистити</button></div>' +
-        fld('Клієнт', 'client_name', p.client_name) +
-        '<div class="sign-box" id="sgC"><canvas></canvas><span class="hint">Підпис клієнта' + (p.sign_client ? ' (уже є)' : '') + '</span><button type="button" class="btn sm" data-act="clrC">Очистити</button></div></section>' +
-        (p.result ? '<div class="empty" style="' + (p.result === 'ok' ? 'background:#F2FAF5;border-color:#2F7D4F' : '') + '"><b>' + (p.result === 'ok' ? '✓ Випробування пройдено' : '⚠ Випробування не пройдено') + '</b></div>' : '') +
-        '<div class="grid2"><button type="button" class="btn dark big" data-act="save">Зберегти</button><button type="button" class="btn primary big" data-act="share">' + icon('send', 20) + 'Клієнту</button></div>' +
-        (!isNew ? '<button type="button" class="btn danger" data-act="del">Видалити протокол</button>' : '') +
-        '<p class="hint">Протокол для клієнта — чеською, з вашим логотипом і підписами; клієнт може роздрукувати або зберегти PDF. Значення етапів — типові з протоколів виробників труб; перевірте вимоги виробника вашої системи.</p></form>';
-      app.innerHTML = page(html);
-      padT = signaturePad($('#sgT')); padC = signaturePad($('#sgC'));
+      function signHtml(who) {
+        return '<section class="card"><span class="label">Підписи</span><div class="grid2">' + fld(who, 'tech', p.tech) + fld('Посвідчення / č. osvědčení', 'tech_cert', p.tech_cert || '') + '</div>' +
+          '<div class="sign-box" id="sgT"><canvas></canvas><span class="hint">Ваш підпис' + (p.sign_tech ? ' (уже є)' : '') + '</span><button type="button" class="btn sm" data-act="clrT">Очистити</button></div>' +
+          fld('Клієнт', 'client_name', p.client_name) +
+          '<div class="sign-box" id="sgC"><canvas></canvas><span class="hint">Підпис клієнта' + (p.sign_client ? ' (уже є)' : '') + '</span><button type="button" class="btn sm" data-act="clrC">Очистити</button></div></section>';
+      }
+      function buttonsHtml() {
+        return '<div class="grid2"><button type="button" class="btn dark big" data-act="save">Зберегти</button><button type="button" class="btn primary big" data-act="share">' + icon('send', 20) + 'Клієнту</button></div>' +
+          (!isNew ? '<button type="button" class="btn danger" data-act="del">Видалити протокол</button>' : '');
+      }
+      function balanceForm() {
+        var dec = 'inputmode="decimal"';
+        return '<section class="card"><span class="label">Система</span><div class="grid2">' + fld('Дата', 'date', p.date, 'date') + fld('Тиск у системі, бар', 'p_fill', p.p_fill, 'text', dec) + '</div>' +
+          fld('Система (чеською)', 'system', p.system) + fld('Джерело тепла (чеською)', 'source', p.source || '', 'text', 'placeholder="Напр.: kondenzační kotel Vaillant ecoTEC 26 kW"') +
+          '<div class="grid2">' + fld('Подача, °C', 't_flow', p.t_flow, 'text', dec) + fld('Зворот, °C', 't_return', p.t_return, 'text', dec) + '</div></section>' +
+          '<section class="card"><span class="label">Клапани й насос</span>' + fld('Термостатичні клапани', 'valve', p.valve || '', 'text', 'placeholder="Напр.: Danfoss RA-N 15"') +
+          '<div class="grid2">' + fld('Перепад на найдальшому, кПа', 'dp_valve', p.dp_valve, 'text', dec) + fld('Насос — налаштування', 'pump', p.pump || '', 'text', 'placeholder="Δp-c, 3,0 m"') + '</div></section>' +
+          '<section class="section"><span class="label">Радіатори — позиція вставки клапана</span>' +
+          (p.rows.length ? '<div class="list">' + p.rows.map(function (x, i) {
+            var off = x.set && x.calc && String(x.set).replace(',', '.') !== String(x.calc).replace(',', '.');
+            return '<div class="li bal-row"><div class="bal-head"><b>' + (i + 1) + '</b>' + fld('Кімната / радіатор (чеською)', 'r' + i + 'n', x.room) +
+              '<button type="button" class="icon-btn" data-act="rDel" data-i="' + i + '" aria-label="Прибрати радіатор ' + (i + 1) + '">' + icon('trash', 18) + '</button></div>' +
+              '<div class="grid3">' + fld('л/год', 'r' + i + 'q', x.q == null ? '' : x.q, 'text', 'inputmode="numeric"') + fld('Розрахунок', 'r' + i + 'c', x.calc || '', 'text', dec) +
+              '<label class="f' + (off ? ' bal-off' : '') + '">Виставили<input type="text" name="r' + i + 's" value="' + esc(x.set || '') + '" ' + dec + ' placeholder="?"></label></div></div>';
+          }).join('') + '</div>' : '<div class="empty">Радіаторів ще немає. Найточніше — з розрахунку: <a href="#/vypocet?job=' + id + '&mode=heat">Розрахунок → Опалення</a> → «Протокол вирівнювання». Або додайте вручну.</div>') +
+          '<button type="button" class="btn block" data-act="rAdd">' + icon('plus', 18) + 'Додати радіатор</button>' +
+          '<span class="hint">«Виставили» — позиція, на яку реально повернули вставку клапана. Якщо інакше, ніж за розрахунком, поле підсвічується, а в протоколі для клієнта біля цього радіатора буде зірочка.</span></section>' +
+          '<label class="check"><input type="checkbox" name="vent"' + (p.vent === '1' ? ' checked' : '') + '> Систему заповнено, повітря випущено, клапани й насос налаштовано</label>' +
+          fld('Примітка (чеською)', 'note', p.note || '', 'textarea') + signHtml('Вирівнювання виконав') +
+          (p.result === 'ok' ? '<div class="empty" style="background:#F2FAF5;border-color:#2F7D4F"><b>✓ Вирівнювання виконано</b></div>' : '') + buttonsHtml() +
+          '<p class="hint">Протокол для клієнта — чеською (Protokol o hydraulickém vyvážení otopné soustavy), з таблицею клапанів і підписами. Його часто просять при дотації на заміну джерела тепла (NZÚ) і при здачі опалення.</p>';
+      }
+      function testForm() {
+        return '<section class="card"><span class="label">Що тиснемо</span><div class="grid2">' + fld('Дата', 'date', p.date, 'date') + fld('Середовище', 'medium', p.medium) + '</div>' +
+          fld('Система', 'system', p.system) + fld('Матеріал труб', 'material', p.material) + fld('Частина / поверх (необовʼязково)', 'parts', p.parts || '', 'text', 'placeholder="Напр.: 1. NP, koupelna"') + '</section>' +
+          '<section class="card"><span class="label">Тиск</span><div class="grid2">' + fld('Робочий тиск, бар', 'p_work', p.p_work, 'text', 'inputmode="decimal"') + fld('Тиск випробування, бар', 'p_test', p.p_test, 'text', 'inputmode="decimal"') + '</div>' +
+          '<div class="grid2">' + fld('Вода, °C', 't_water', p.t_water, 'text', 'inputmode="decimal"') + fld('Повітря, °C', 't_air', p.t_air, 'text', 'inputmode="decimal"') + '</div>' +
+          '<span class="hint">Перед випробуванням: заповнити водою, видалити повітря, відключити запобіжні клапани й розширювальні баки. Манометр — у найнижчій точці. Зачекати, поки температура вирівняється.</span></section>' +
+          p.steps.map(function (x, i) {
+            return '<section class="card"><span class="label">Етап ' + (i + 1) + '</span>' + fld('Назва (чеською, для протоколу)', 's' + i + 'n', x.name) +
+              '<div class="grid3">' + fld('Хвилин', 's' + i + 'm', x.min, 'text', 'inputmode="numeric"') + fld('Тиск на початку', 's' + i + 'a', x.p_start, 'text', 'inputmode="decimal"') + fld('Тиск у кінці', 's' + i + 'b', x.p_end, 'text', 'inputmode="decimal" placeholder="?"') + '</div>' +
+              fld('Дозволене падіння, бар', 's' + i + 'd', x.max_drop, 'text', 'inputmode="decimal"') + '</section>';
+          }).join('') +
+          '<label class="check"><input type="checkbox" name="leak"' + (p.leak === '1' ? ' checked' : '') + '> Видно протікання (випробування не пройдено)</label>' +
+          fld('Примітка', 'note', p.note || '', 'textarea') + signHtml('Випробування провів') +
+          (p.result ? '<div class="empty" style="' + (p.result === 'ok' ? 'background:#F2FAF5;border-color:#2F7D4F' : '') + '"><b>' + (p.result === 'ok' ? '✓ Випробування пройдено' : '⚠ Випробування не пройдено') + '</b></div>' : '') + buttonsHtml() +
+          '<p class="hint">Протокол для клієнта — чеською, з вашим логотипом і підписами; клієнт може роздрукувати або зберегти PDF. Значення етапів — типові з протоколів виробників труб; перевірте вимоги виробника вашої системи.</p>';
+      }
+      function render() {
+        var y = window.scrollY;
+        var html = top(PROTO_TITLE[p.kind] || 'Протокол', '#/job/' + id, ((j.client || {}).name || '') + ' · ' + (j.address || ''));
+        if (isNew) html += '<div class="chips">' + Object.keys(PROTO_PRESET).map(function (k) { return '<button type="button" class="pill' + (p.preset === k ? ' on' : '') + '" data-act="preset" data-v="' + k + '">' + PROTO_PRESET[k].ua + '</button>'; }).join('') + '</div>';
+        html += '<form id="pf" class="section" onsubmit="return false">' + (bal ? balanceForm() : testForm()) + '</form>';
+        app.innerHTML = page(html);
+        window.scrollTo(0, y);
+        padT = signaturePad($('#sgT')); padC = signaturePad($('#sgC'));
+        if (bal) $('#pf').addEventListener('input', function (e) {
+          var m = /^r(\d+)[cs]$/.exec(e.target.name || ''), f = this;
+          if (!m) return;
+          var c = f['r' + m[1] + 'c'].value.trim().replace(',', '.'), v = f['r' + m[1] + 's'].value.trim().replace(',', '.');
+          f['r' + m[1] + 's'].parentNode.classList.toggle('bal-off', !!(c && v && c !== v));
+        });
+      }
+      render();
     });
   }
 
@@ -1036,6 +1107,7 @@
       var j = r[0], catalog = r[1], stock = r[2];
       var items = j.items.slice();
       var dirty = false;
+      var vars = (j.variants || []).slice();
 
       function sum(kind) { return items.reduce(function (s, i) { return s + (i.kind === kind ? Math.round(i.price * i.qty) : 0); }, 0); }
       function save() { return api('PATCH', 'jobs/' + id, { items: items }).then(function () { dirty = false; }); }
@@ -1057,9 +1129,47 @@
           '<section class="dark-card"><div class="row-between muted"><span>Роботи</span><span>' + kc(ws) + '</span></div><div class="row-between muted"><span>Матеріали</span><span>' + kc(ms) + '</span></div>' +
           '<div class="row-between" style="border-top:1px solid #34404D;padding-top:10px"><span style="font-weight:700">Разом</span><span class="big-num">' + kc(ws + ms) + '</span></div>' +
           '<div class="btns"><button type="button" class="btn" style="background:transparent;color:#fff;border-color:#45515E" data-act="save">Зберегти</button>' +
-          '<button type="button" class="btn primary" data-act="send">Rozpočet клієнту</button></div></section>' +
+          '<button type="button" class="btn primary" data-act="send">' + (vars.length >= 2 ? 'Варіанти клієнту' : 'Rozpočet клієнту') + '</button></div></section>' +
+          varHtml() +
           '<a class="btn big block" href="#/vypocet?job=' + id + '">' + icon('calc', 20) + 'Розрахувати труби й матеріал</a>' +
           '<a class="hint" href="#/katalog" style="text-align:center">Ціни й список робіт — у розділі «Прайс»</a>');
+      }
+
+      // ---- an offer in 2–3 variants: each a saved copy of the estimate; the client picks one on the public page ----
+      function key(list) { return JSON.stringify((list || []).map(function (i) { return [i.kind, i.name, i.unit, Math.round(i.price), Number(i.qty)]; })); }
+      function vTotal(v) { return v.items.reduce(function (s, i) { return s + Math.round(i.price * i.qty); }, 0); }
+      function curVar() { var k = key(items); return items.length ? vars.find(function (v) { return key(v.items) === k; }) : null; }
+      function saveVars(msg) {
+        return api('PATCH', 'jobs/' + id, { variants: vars }).then(function () { if (msg) toast(msg); draw(); });
+      }
+      function varHtml() {
+        var cur = curVar(), h = '<section class="section"><span class="label">Варіанти для клієнта</span>';
+        if (j.quote_variant && j.quote_accepted_at) h += '<div class="empty" style="background:#F2FAF5;border-color:#2F7D4F;text-align:left"><b>Клієнт обрав «' + esc(j.quote_variant) + '»</b> · ' + kc(j.quote_accepted_total) + ' — цей варіант тепер кошторис заявки.</div>';
+        if (vars.length) h += '<div class="list">' + vars.map(function (v, i) {
+          return '<button type="button" class="li" style="width:100%;border:0;border-bottom:1px solid var(--line2);background:#fff;text-align:left" data-act="vRow" data-i="' + i + '"><span class="grow"><span class="t">' + 'ABC'.charAt(i) + ' · ' + esc(v.name) + '</span><span class="s">' + v.items.length + ' позицій' + (v.note ? ' · ' + esc(v.note) : '') + '</span></span>' +
+            (v === cur ? '<span class="chip done">у кошторисі</span>' : '') + '<b>' + kc(vTotal(v)) + '</b></button>';
+        }).join('') + '</div>';
+        if (items.length && !cur && vars.length < 3) h += '<button type="button" class="btn block" data-act="vAdd">' + icon('plus', 18) + 'Зберегти цей кошторис як варіант ' + 'ABC'.charAt(vars.length) + '</button>';
+        if (vars.length < 2) h += '<span class="hint">Дайте клієнту 2–3 варіанти (напр. газовий котел або тепловий насос; економ / стандарт): складіть кошторис → «Зберегти як варіант», змініть позиції → ще раз. За посиланням клієнт порівняє, обере один і підпише — обраний стане кошторисом заявки.</span>';
+        else h += '<span class="hint">Клієнт отримає сторінку з ' + vars.length + ' варіантами: обере один, напише імʼя й підпише. Відкрити варіант для змін — натисніть на нього.</span>';
+        return h + '</section>';
+      }
+      function varDlg(v, i) {
+        var isNew = !v;
+        openDlg('<form><h2>' + (isNew ? 'Новий варіант ' + 'ABC'.charAt(vars.length) : 'Варіант ' + 'ABC'.charAt(i)) + '</h2>' +
+          fld('Назва (чеською, її бачить клієнт)', 'name', v ? v.name : '', 'text', 'required maxlength="60" list="varNames"') +
+          '<datalist id="varNames"><option value="Plynový kondenzační kotel"><option value="Tepelné čerpadlo vzduch–voda"><option value="Ekonomická"><option value="Standardní"><option value="Prémiová"></datalist>' +
+          fld('Що в ньому особливого (чеською, необовʼязково)', 'note', v ? v.note : '', 'textarea', 'maxlength="400" placeholder="Např.: záruka 5 let, nižší provozní náklady, dotace NZÚ"') +
+          (v ? '<span class="hint">' + v.items.length + ' позицій · ' + kc(vTotal(v)) + '</span>' : '<span class="hint">Збережеться поточний кошторис: ' + items.length + ' позицій · ' + kc(sum('work') + sum('mat')) + '.</span>') +
+          dlgButtons(isNew ? 'Зберегти варіант' : 'Готово', v ? '<button type="button" class="btn" data-act="vOpen" data-i="' + i + '">Відкрити в кошторисі</button>' +
+            (key(v.items) !== key(items) && items.length ? '<button type="button" class="btn" data-act="vPut" data-i="' + i + '">Замінити поточним кошторисом</button>' : '') +
+            '<button type="button" class="btn danger" data-act="vDel" data-i="' + i + '">Прибрати варіант</button>' : '') + '</form>', function (fd) {
+          var name = String(fd.get('name') || '').trim(), note = String(fd.get('note') || '').trim();
+          if (!name) throw new Error('Напишіть назву варіанта');
+          if (isNew) vars.push({ id: Math.random().toString(36).slice(2, 10), name: name, note: note, items: JSON.parse(JSON.stringify(items)) });
+          else { v.name = name; v.note = note; }
+          return saveVars(isNew ? 'Варіант збережено' + (vars.length === 1 ? ' — змініть кошторис і збережіть наступний' : '') : 'Збережено');
+        });
       }
 
       function addFromList(kind) {
@@ -1122,12 +1232,22 @@
         },
         addMat: function () { addFromList('mat'); },
         save: function () { return save().then(function () { toast('Кошторис збережено'); }); },
+        vAdd: function () { varDlg(null); },
+        vRow: function (el) { var i = Number(el.dataset.i); varDlg(vars[i], i); },
+        vOpen: function (el) {
+          var v = vars[Number(el.dataset.i)];
+          items = JSON.parse(JSON.stringify(v.items)); dlg.close();
+          return save().then(function () { toast('У кошторисі — варіант «' + v.name + '»'); draw(); });
+        },
+        vPut: function (el) { var v = vars[Number(el.dataset.i)]; v.items = JSON.parse(JSON.stringify(items)); dlg.close(); return saveVars('Варіант «' + v.name + '» оновлено'); },
+        vDel: function (el) { var v = vars[Number(el.dataset.i)]; dlg.close(); confirmDlg('Прибрати варіант «' + v.name + '»?', 'Прибрати', function () { vars = vars.filter(function (x) { return x !== v; }); return saveVars('Варіант прибрано'); }); },
         send: function () {
-          if (!items.length) throw new Error('Кошторис порожній');
+          var multi = vars.length >= 2;
+          if (!items.length && !multi) throw new Error('Кошторис порожній');
           return save().then(function () { return api('POST', 'jobs/' + id + '/share'); }).then(function (r) {
             var link = location.origin + '/api/app/public/rozpocet/' + r.public_token;
-            var text = MSG.estimate(lang(j.client), sum('work') + sum('mat'), link);
-            openDlg('<div class="in"><h2>Rozpočet клієнту</h2><div class="bubble">' + esc(text) + '</div>' +
+            var text = multi ? MSG.offer(lang(j.client), vars.length, link) : MSG.estimate(lang(j.client), sum('work') + sum('mat'), link);
+            openDlg('<div class="in"><h2>' + (multi ? 'Пропозиція у ' + vars.length + ' варіантах' : 'Rozpočet клієнту') + '</h2><div class="bubble">' + esc(text) + '</div>' +
               (j.client && j.client.phone ? smsLinks(j.client.phone, text) : '<div class="btns"><a class="btn" href="sms:?body=' + encodeURIComponent(text) + '">SMS</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">WhatsApp</a></div>') +
               '<div class="btns"><button type="button" class="btn" data-act="copyText" data-text="' + esc(link) + '">' + icon('copy', 18) + 'Копіювати</button><a class="btn" target="_blank" rel="noopener" href="' + esc(link) + '">' + icon('doc', 18) + 'Відкрити PDF</a></div>' +
               '<button class="btn dark" data-close>Готово</button></div>');
@@ -2120,7 +2240,7 @@
     [/^#\/katalog$/, viewKatalog, { tab: 'more' }],
     [/^#\/komanda$/, viewKomanda, { tab: 'more' }],
     [/^#\/settings$/, viewSettings, { tab: 'more' }],
-    [/^#\/vypocet$/, function (q) { return window.VI_CALC(q); }, { tab: 'more' }]
+    [/^#\/vypocet$/, function (q) { return scriptsReady().then(function () { return window.VI_CALC(q); }); }, { tab: 'more' }]
   ];
 
   function refreshMe() { return api('GET', 'me').then(function (m) { ME = m; }); }
@@ -2147,6 +2267,10 @@
     });
   }
 
+  function scriptsReady() {
+    return document.readyState === 'loading' ? new Promise(function (ok) { document.addEventListener('DOMContentLoaded', ok, { once: true }); }) : Promise.resolve();
+  }
+
   // Shared helpers for calc.js (calculator screen)
   window.VI = {
     api: api, esc: esc, kc: kc, icon: icon, page: page, top: top, fld: fld, seg: seg, toast: toast, go: go,
@@ -2157,5 +2281,7 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installPrompt = e; });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(function () {});
-  render();
+  // The first screen waits for all scripts: on a slow network the login check can answer
+  // before calc.js (≈ 0,5 MB) has arrived, and the calculator opened by a link would be missing.
+  scriptsReady().then(render);
 })();

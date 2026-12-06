@@ -366,3 +366,11 @@ details.small summary{cursor:pointer;font-weight:700;color:var(--blue);min-heigh
 .grid2:has(> label.f),.grid3:has(> label.f){align-items:end}
 .tbl-wrap{overflow-x:auto;max-width:100%}
 .tbl.sm th,.tbl.sm td{padding:8px 10px;font-size:13px;white-space:nowrap}
+/* balancing protocol: one radiator per row */
+.bal-row{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding-top:12px;padding-bottom:12px}
+.bal-head{display:flex;align-items:flex-end;gap:8px}
+.bal-head>b{flex:none;width:26px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-variant-numeric:tabular-nums}
+.bal-head .f{flex:1;min-width:0}
+.bal-head .icon-btn{border:0;background:transparent;color:var(--muted)}
+.bal-row .grid3{padding-left:34px}
+label.bal-off input:not([type=checkbox]):not([type=radio]){border-color:#B45309;background:#FFF8EB;font-weight:800}

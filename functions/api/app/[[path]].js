@@ -4,7 +4,7 @@
 // Push keys are generated automatically (shared/push.js); VAPID_PUBLIC / VAPID_PRIVATE may override them.
 import { pushAll, vapidKeys } from "../../../shared/push.js";
 import { renderPublicAct, renderProtocol } from "../../../shared/public-act.js";
-import { cleanReport, renderCalcReport, REPORT_MAX } from "../../../shared/calc-report.js";
+import { cleanReport, renderCalcReport, renderCalcDrawings, REPORT_MAX } from "../../../shared/calc-report.js";
 import { pragueNow, todayFree } from "../../../shared/booking.js";
 import { clientIp, used, add, allow } from "../../../shared/ratelimit.js";
 import { audit, shortWhen, kc } from "../../../shared/audit.js";
@@ -342,13 +342,16 @@ route("GET", "jobs", async ({ env, user, url }) => {
 });
 
 // --- protocols / time / costs (JSON in jobs) ---
-const PROTO_KEYS = ["kind", "date", "system", "material", "parts", "medium", "p_work", "p_test", "t_water", "t_air", "steps", "result", "note", "tech", "tech_cert", "sign_tech", "sign_client", "client_name", "leak"];
+// kind: water / heat — pressure test; balance — hydraulic balancing of radiator valves (rows = one radiator each)
+const PROTO_KEYS = ["kind", "date", "system", "material", "parts", "medium", "p_work", "p_test", "t_water", "t_air", "steps", "result", "note", "tech", "tech_cert", "sign_tech", "sign_client", "client_name", "leak",
+  "source", "valve", "dp_valve", "pump", "t_flow", "t_return", "p_fill", "vent", "rows", "calc_id"];
 function cleanProtocols(list) {
   return (Array.isArray(list) ? list : []).slice(0, 20).map((p) => {
     const o = {};
     for (const k of PROTO_KEYS) {
       if (!(k in (p || {}))) continue;
-      if (k === "steps") o.steps = (Array.isArray(p.steps) ? p.steps : []).slice(0, 6).map((s) => ({ name: str(s && s.name, 60), p_start: num(s && s.p_start), p_end: num(s && s.p_end), min: num(s && s.min), max_drop: num(s && s.max_drop) }));
+      if (k === "rows") o.rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 60).map((r) => ({ room: str(r && r.room, 60), q: num(r && r.q), dp: num(r && r.dp), kv: num(r && r.kv), calc: str(r && r.calc, 8), set: str(r && r.set, 8) }));
+      else if (k === "steps") o.steps = (Array.isArray(p.steps) ? p.steps : []).slice(0, 6).map((s) => ({ name: str(s && s.name, 60), p_start: num(s && s.p_start), p_end: num(s && s.p_end), min: num(s && s.min), max_drop: num(s && s.max_drop) }));
       else if (k.startsWith("sign_")) o[k] = typeof p[k] === "string" && /^data:image\/(png|jpeg);base64,/.test(p[k]) && p[k].length < 120000 ? p[k] : "";
       else o[k] = str(p[k], k === "note" ? 600 : 120);
     }
@@ -356,7 +359,15 @@ function cleanProtocols(list) {
     return o;
   });
 }
-function num(v) { const n = Number(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : null; }
+// "" stays empty (null), not 0: an unfilled end pressure must not read as a drop to 0 bar
+// An offer in 2–3 variants: each its own estimate; the client picks one on the public page
+function cleanVariants(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 10).map((v) => ({ v: v || {}, items: cleanItems(v && v.items) })).filter((x) => x.items.length).slice(0, 3).map(({ v, items }, i) => {
+    const t = totals(items);
+    return { id: str(v.id, 12) || Math.random().toString(36).slice(2, 10), name: str(v.name, 60) || `Varianta ${"ABC"[i]}`, note: str(v.note, 400) || "", items, work_total: t.work, mat_total: t.mat };
+  });
+}
+function num(v) { const t = String(v ?? "").trim(); if (!t) return null; const n = Number(t.replace(",", ".")); return Number.isFinite(n) ? n : null; }
 function cleanTime(list) {
   return (Array.isArray(list) ? list : []).slice(0, 200).map((x) => ({ start: str(x && x.start, 25), end: str(x && x.end, 25) || null, who: int(x && x.who) || null })).filter((x) => x.start);
 }
@@ -370,7 +381,7 @@ async function loadJob(env, user, id, { withDeleted = false } = {}) {
   const job = await env.DB.prepare(`SELECT j.* FROM jobs j WHERE j.id = ?${trash}${jobVisibility(user)}`).bind(id).first();
   if (!job) return null;
   job.items = JSON.parse(job.items || "[]");
-  for (const k of ["protocols", "time_log", "costs"]) job[k] = JSON.parse(job[k] || "[]");
+  for (const k of ["protocols", "time_log", "costs", "variants"]) job[k] = JSON.parse(job[k] || "[]");
   job.client = job.client_id ? await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(job.client_id).first() : null;
   job.photos = (await env.DB.prepare("SELECT id, kind FROM photos WHERE job_id = ? ORDER BY id").bind(id).all()).results;
   return job;
@@ -442,7 +453,8 @@ function jobChanges(before, after, names) {
     if (s(before.costs) !== s(after.costs)) out.push(`витрати по заявці: ${kc(s(before.costs))} → ${kc(s(after.costs))}`);
   }
   if ("time_log" in after && mins(before.time_log) !== mins(after.time_log)) out.push(`час на обʼєкті: ${hm(mins(before.time_log))} → ${hm(mins(after.time_log))}`);
-  if ("protocols" in after && JSON.stringify(before.protocols) !== JSON.stringify(after.protocols)) out.push("протоколи випробування змінено");
+  if ("protocols" in after && JSON.stringify(before.protocols) !== JSON.stringify(after.protocols)) out.push("протоколи змінено");
+  if ("variants" in after && JSON.stringify(before.variants) !== JSON.stringify(after.variants)) out.push(after.variants.length ? `варіанти пропозиції: ${after.variants.map((v) => `${v.name} ${kc(v.work_total + v.mat_total)}`).join(", ")}` : "варіанти пропозиції прибрано");
   return out;
 }
 
@@ -473,6 +485,7 @@ route("PATCH", "jobs/:id", async ({ env, user, request, params }) => {
   }
   if ("client_id" in b) put("client_id", int(b.client_id));
   if ("protocols" in b) { const v = cleanProtocols(b.protocols); put("protocols", JSON.stringify(v)); after.protocols = v; }
+  if ("variants" in b) { const v = cleanVariants(b.variants); put("variants", JSON.stringify(v)); after.variants = v; }
   if ("time_log" in b) { const v = cleanTime(b.time_log); put("time_log", JSON.stringify(v)); after.time_log = v; }
   if ("costs" in b) { const v = cleanCosts(b.costs); put("costs", JSON.stringify(v)); after.costs = v; }
   if (!set.length) return json({ ok: true, warnings: [] });
@@ -694,6 +707,7 @@ route("GET", "public/rozpocet/:token", async ({ env, params, url }) => {
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE public_token = ? AND deleted_at IS NULL").bind(params.token).first();
   if (!job) return new Response("Dokument nenalezen", { status: 404 });
   job.items = JSON.parse(job.items || "[]");
+  job.variants = JSON.parse(job.variants || "[]");
   const client = job.client_id ? await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(job.client_id).first() : null;
   const settings = await getSettings(env);
   return new Response(renderPublicAct({ job, client, photos: [], settings, base: url.origin, kind: "rozpocet" }), {
@@ -709,18 +723,32 @@ route("POST", "public/rozpocet/:token/accept", async ({ env, params, request }) 
   const b = await body(request);
   const name = str(b.name, 120);
   const sig = typeof b.signature === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(b.signature) && b.signature.length < 150000 ? b.signature : "";
-  const total = job.work_total + job.mat_total;
+  // An offer in variants: the chosen one becomes the job's estimate
+  const vars = JSON.parse(job.variants || "[]");
+  const multi = vars.length >= 2;
+  const v = multi ? vars.find((x) => x.id === b.variant) : null;
+  const items = v ? v.items : JSON.parse(job.items || "[]");
+  const total = v ? v.work_total + v.mat_total : job.work_total + job.mat_total;
   if (!["new", "planned"].includes(job.status)) return fail(409, "Tato zakázka už byla dokončena nebo zrušena.");
-  if (!(total > 0) || JSON.parse(job.items || "[]").length === 0) return fail(409, "Rozpočet je zatím prázdný.");
+  if (multi && !v) return fail(400, "Vyberte prosím jednu z variant.");
+  if (!(total > 0) || items.length === 0) return fail(409, "Rozpočet je zatím prázdný.");
   if (!name || name.length < 2) return fail(400, "Napište prosím své jméno.");
   if (!b.agree) return fail(400, "Potvrďte prosím souhlas s rozpočtem.");
   if (!sig) return fail(400, "Podepište se prosím prstem nebo myší do rámečku.");
   if (Number(b.total) !== total) return fail(409, "Rozpočet se mezitím změnil. Obnovte prosím stránku.");
-  if (job.quote_accepted_at && job.quote_accepted_total === total) return json({ ok: true, already: true });
+  const current = job.work_total + job.mat_total;
+  if (job.quote_accepted_at && job.quote_accepted_total === current && current === total && (!v || job.quote_variant === v.name)) return json({ ok: true, already: true });
   const planned = job.status === "new" && job.start_at ? ", status = 'planned'" : "";
-  await env.DB.prepare(`UPDATE jobs SET quote_accepted_at = datetime('now'), quote_accepted_name = ?, quote_accepted_total = ?, quote_signature = ?${planned} WHERE id = ?`)
-    .bind(name, total, sig, job.id).run();
-  await audit(env.DB, { name: `${name} (клієнт)` }, "job.quote_accepted", "job", job.id, `Клієнт підтвердив кошторис ${jobName(job)} на ${kc(total)} і підписав`);
+  if (v) {
+    await env.DB.prepare(`UPDATE jobs SET items = ?, work_total = ?, mat_total = ?, quote_variant = ?, quote_accepted_at = datetime('now'), quote_accepted_name = ?, quote_accepted_total = ?, quote_signature = ?${planned} WHERE id = ?`)
+      .bind(JSON.stringify(v.items), v.work_total, v.mat_total, v.name, name, total, sig, job.id).run();
+  } else {
+    await env.DB.prepare(`UPDATE jobs SET quote_variant = NULL, quote_accepted_at = datetime('now'), quote_accepted_name = ?, quote_accepted_total = ?, quote_signature = ?${planned} WHERE id = ?`)
+      .bind(name, total, sig, job.id).run();
+  }
+  await audit(env.DB, { name: `${name} (клієнт)` }, "job.quote_accepted", "job", job.id, v
+    ? `Клієнт обрав варіант «${v.name}» і підтвердив кошторис ${jobName(job)} на ${kc(total)}, підписав`
+    : `Клієнт підтвердив кошторис ${jobName(job)} на ${kc(total)} і підписав`);
   // The owner, partners and the assigned worker get a push
   const ids = (await env.DB.prepare("SELECT id FROM users WHERE role IN ('owner', 'partner') OR id = ?").bind(job.worker_id || 0).all()).results.map((r) => r.id);
   try { await pushAll(env, ids); } catch {}
@@ -1460,7 +1488,15 @@ route("POST", "calcs/:id/report", async ({ env, user, request, params }) => {
 route("GET", "public/vypocet/:token", async ({ env, params }) => {
   const k = await env.DB.prepare("SELECT id, report, report_at FROM calcs WHERE public_token = ? AND deleted_at IS NULL AND report IS NOT NULL").bind(params.token).first();
   if (!k) return new Response("Dokument nenalezen", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
-  return new Response(renderCalcReport({ calc: k, report: JSON.parse(k.report), settings: await getSettings(env) }), {
+  return new Response(renderCalcReport({ calc: k, report: JSON.parse(k.report), settings: await getSettings(env), drawingsHref: `/api/app/public/vypocet/${params.token}/vykresy` }), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" }
+  });
+}, { public: true });
+
+route("GET", "public/vypocet/:token/vykresy", async ({ env, params }) => {
+  const k = await env.DB.prepare("SELECT id, report, report_at FROM calcs WHERE public_token = ? AND deleted_at IS NULL AND report IS NOT NULL").bind(params.token).first();
+  if (!k) return new Response("Dokument nenalezen", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  return new Response(renderCalcDrawings({ calc: k, report: JSON.parse(k.report), settings: await getSettings(env), back: `/api/app/public/vypocet/${params.token}` }), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" }
   });
 }, { public: true });

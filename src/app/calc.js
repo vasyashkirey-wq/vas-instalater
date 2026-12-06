@@ -904,7 +904,36 @@
       '<label class="f">Термостатичний клапан<select data-bind="heat.valve">' + Object.keys(VALVES).map(function (k) { return '<option value="' + k + '"' + (k === vk ? ' selected' : '') + '>' + VALVES[k].ua + '</option>'; }).join('') + '</select></label>' +
       '<div class="list">' + list + '</div>' +
       (short ? '<div class="empty">Деяким радіаторам навіть повністю відкритого клапана замало — збільште трубу до них або поставте насос сильніше.</div>' : '') +
-      '<span class="hint">Цифра — на яку позицію крутити вставку клапана (ключем або кільцем). Найдальший радіатор отримує найбільше відкриття, ближчі — менше, щоб усі гріли рівно. Розраховано для перепаду ' + d1(DP_VALVE / 1000) + ' кПа на найдальшому клапані; насос має давати ≈ ' + d1(r.pumpKpa / 9.81) + ' м. Значення kv — з технічних листів виробника (xp 2 K).' + (v.cont ? ' V-exact II налаштовується плавно — можна ставити й половинки.' : '') + '</span></section>';
+      '<span class="hint">Цифра — на яку позицію крутити вставку клапана (ключем або кільцем). Найдальший радіатор отримує найбільше відкриття, ближчі — менше, щоб усі гріли рівно. Розраховано для перепаду ' + d1(DP_VALVE / 1000) + ' кПа на найдальшому клапані; насос має давати ≈ ' + d1(r.pumpKpa / 9.81) + ' м. Значення kv — з технічних листів виробника (xp 2 K).' + (v.cont ? ' V-exact II налаштовується плавно — можна ставити й половинки.' : '') + '</span>' +
+      '<button type="button" class="btn block" data-act="balProto">' + icon('doc', 18) + 'Протокол вирівнювання з підписом</button></section>';
+  }
+  // the balancing protocol of the linked job (Protokol o hydraulickém vyvážení): rows from this calculation,
+  // set on site and signed in the job; an unsigned protocol of the same calculation is refreshed instead of a second one
+  function balanceProto() {
+    var jobId = PROJ.job_id || (curQ && Number(curQ.get('job'))) || 0;
+    if (!jobId) { VI.toast('Привʼяжіть розрахунок до заявки — протокол зберігається в ній'); return saveDlg(); }
+    var r = calcHeat(), rows = balanceRows(r);
+    if (!rows.length) throw new Error('Немає радіаторів з розрахованими трубами');
+    var H = S.heat, v = VALVES[H.valve || 'ran'], max = rows.reduce(function (m, x) { return Math.max(m, x.loss); }, 0);
+    var prow = rows.map(function (x) {
+      var dp = max - x.loss + DP_VALVE, kvNeed = x.ql * 3.6 / Math.sqrt(dp / 100000), ps = presetFor(v, kvNeed);
+      return { room: roomCz(x.name), q: Math.round(x.ql * 3600), dp: Math.round(dp / 100) / 10, kv: Math.round(kvNeed * 1000) / 1000, calc: ps.s, set: ps.s };
+    });
+    var pump = 'Δp-c, ' + d1(r.pumpKpa / 9.81) + ' m' + (r.flowM3h ? ', Q ≈ ' + d2(r.flowM3h) + ' m³/h' : '');
+    return autosave().then(function () { return VI.api('GET', 'jobs/' + jobId); }).then(function (j) {
+      var list = j.protocols || [], me = VI.me() || {}, st = me.settings || {};
+      var old = list.find(function (x) { return x.kind === 'balance' && PROJ.id && String(x.calc_id) === String(PROJ.id) && !x.sign_client; });
+      var p = Object.assign(old || { id: Math.random().toString(36).slice(2, 10), kind: 'balance', date: new Date().toISOString().slice(0, 10), system: 'otopná soustava, dvoutrubková', source: '', p_fill: 1.5,
+        tech: (me.user && me.user.name) || '', tech_cert: st.tech_cert || '', client_name: (j.client || {}).name || '', vent: '', result: '' }, {
+        calc_id: PROJ.id ? String(PROJ.id) : '', valve: v.ua, dp_valve: DP_VALVE / 1000, pump: pump, t_flow: num(H.tf, 70), t_return: num(H.tr, 55), rows: prow
+      });
+      if (old) p.result = p.vent === '1' ? 'ok' : '';
+      var nl = list.filter(function (x) { return x.id !== p.id; }).concat([p]);
+      return VI.api('PATCH', 'jobs/' + jobId, { protocols: nl }).then(function () {
+        VI.toast(old ? 'Протокол оновлено з розрахунку' : 'Протокол створено — виставте клапани й підпишіть');
+        location.hash = '#/job/' + jobId + '/protokol/' + p.id;
+      });
+    });
   }
   function cityField() {
     var c = cityOf();
@@ -2859,7 +2888,7 @@
         if (x.path) {
           var off = (k % 5) * 0.07;
           var pa = x.path.map(function (q) { return { x: q.x + off, y: q.y + off }; }), pb = x.path.map(function (q) { return { x: q.x + off + 0.12, y: q.y + off + 0.12 }; });
-          lines.push({ pts: pa, c: '#C2410C', w: 2, label: x.i === 0 ? tags.heat[x.r.id] : '' }, { pts: pb, c: '#1D5FA8', w: 1.8, dash: '5 3' });
+          lines.push({ pts: pa, c: '#C2410C', w: 2, label: x.i === 0 ? tags.heat[x.r.id] : '', ly: 'supply' }, { pts: pb, c: '#1D5FA8', w: 1.8, dash: '5 3', ly: 'ret' });
         }
         var hz = hr.rooms.find(function (y) { return y.r.id === x.r.id; });
         var lab = hz && hz.ht && x.i === 0 ? (hz.n > 1 ? hz.n + '× ' : '') + (cz ? czHeater(hz.ht) : hz.ht.short) : '';
@@ -2872,8 +2901,8 @@
     if (layer === 'water' || layer === 'all') {
       RT.water.filter(function (x) { return x.L === level; }).forEach(function (x, k) {
         var off = (k % 5) * 0.07, hot = Object.keys(x.fx).some(function (f) { return FXK[f] && FXK[f].hot; });
-        lines.push({ pts: x.path.map(function (q) { return { x: q.x + off, y: q.y - off }; }), c: '#1D5FA8', w: 2, label: tags.water[x.r.id] });
-        if (hot) lines.push({ pts: x.path.map(function (q) { return { x: q.x + off + 0.12, y: q.y - off - 0.12 }; }), c: '#C2410C', w: 1.8, dash: '5 3' });
+        lines.push({ pts: x.path.map(function (q) { return { x: q.x + off, y: q.y - off }; }), c: '#1D5FA8', w: 2, label: tags.water[x.r.id], ly: 'cold' });
+        if (hot) lines.push({ pts: x.path.map(function (q) { return { x: q.x + off + 0.12, y: q.y - off - 0.12 }; }), c: '#C2410C', w: 1.8, dash: '5 3', ly: 'hot' });
         marks.push({ x: x.q.x, y: x.q.y, kind: 'fx', text: Object.keys(x.fx).map(function (f) { return (cz ? FXI_CZ : FXI)[f] + (x.fx[f] > 1 ? '×' + x.fx[f] : ''); }).join(' '), fs: 9.5 });
       });
       // the meter usually stands right by the stack: drawn a little aside, so both symbols stay visible
@@ -2883,7 +2912,7 @@
     }
     if ((layer === 'sewer' || layer === 'all') && st) {
       RT.sewer.filter(function (x) { return x.L === level; }).forEach(function (x) {
-        lines.push({ pts: x.path, c: '#7A5B3A', w: x.wc ? 3.2 : 2.4 });
+        lines.push({ pts: x.path, c: '#7A5B3A', w: x.wc ? 3.2 : 2.4, ly: 'sewer' });
         if (layer === 'sewer') marks.push({ x: x.q.x, y: x.q.y, kind: 'fx', text: (x.dn >= 100 ? 'HT 110' : 'HT ' + x.dn) + ' · ' + (x.wc ? 2 : 3) + ' %', fs: 9.5, c: '#7A5B3A' });
       });
       if (RT.sewer.length) marks.push({ x: st.x, y: st.y, kind: 'stack', text: L('стояк', 'stoupačka') + ' DN 110', dy: -12, a: 'middle', c: '#7A5B3A' });
@@ -4102,6 +4131,7 @@
       '<div class="chips"><button type="button" class="pill" data-act="projList">' + icon('doc', 16) + ' Проєкти</button>' +
       (!PROJ.id ? '<button type="button" class="pill" data-act="projSave">Зберегти</button>' : '') +
       '<button type="button" class="pill" data-act="projDoc">Документ' + (PROJ.report_at ? ' TZ-' + PROJ.id : '') + '</button>' +
+      (planDrawn() ? '<button type="button" class="pill" data-act="projDxf">Креслення DXF</button>' : '') +
       '<button type="button" class="pill" data-act="projNew">+ Новий</button></div>';
     if (PROJ.conflict) {
       html += '<div class="card warn" style="padding:10px 12px;gap:6px"><b>' + esc(PROJ.conflict.who || 'Хтось інший') + ' змінив цей розрахунок' + (PROJ.conflict.at ? ' о ' + hhmmOf(PROJ.conflict.at) : '') + '</b>' +
@@ -4167,6 +4197,7 @@
       projReload: function () { var id = PROJ.id; PROJ.conflict = null; PROJ.dirty = false; return openCalc(id).then(function () { VI.toast('Відкрито свіжу версію'); draw(); }); },
       projOverwrite: function () { PROJ.conflict = null; return autosave('overwrite').then(function (ok) { if (ok) VI.toast('Вашу версію збережено'); draw(); }); },
       projDoc: function () { return reportDlg(); },
+      projDxf: function () { return dxfExport(); },
       costSrc: function (el) { if (!S.cost) S.cost = costDefaults(); C().src = el.dataset.v; save(); draw(); },
       costFirm: function () {
         var o = {};
@@ -4254,6 +4285,32 @@
     });
     if (sel.indexOf('axo') >= 0 && (RT.water.length || RT.sewer.length)) out.push({ svg: svgUrl(isoSvg(RT, true, 760, '', 70)), title: 'Axonometrie – vodovod a kanalizace (schéma, bez měřítka)' });
     return out.filter(function (x) { return x.svg; });
+  }
+  // ---- floor plans as DXF (AutoCAD R12) for the designer: one plan per storey and system, side by side, with layers ----
+  function dxfSheets() {
+    var RT = planRoutes(), p = P(), one = p.kind === 'flat' && levels().length === 1, hr = calcHeat(), heat = hr.totalRad > 0 || hr.totalFl > 0, out = [];
+    levels().forEach(function (l) {
+      if (!VP.onLevel(S.heat.rooms, l).length) return;
+      var where = one ? 'bytu' : l === -1 ? 'suterénu' : (l + 1) + '. NP', n = out.length;
+      if (heat) { var h = overlay(l, 'heat', RT, true); out.push({ level: l, title: 'Půdorys ' + where + ' – vytápění', lines: h.lines, marks: h.marks, hatch: h.hatch }); }
+      var w = overlay(l, 'water', RT, true), k = overlay(l, 'sewer', RT, true);
+      if (w.lines.length || k.lines.length) out.push({ level: l, title: 'Půdorys ' + where + ' – vodovod a kanalizace', lines: k.lines.concat(w.lines), marks: k.marks.concat(w.marks) });
+      if (out.length === n) out.push({ level: l, title: 'Půdorys ' + where, lines: [], marks: [] });
+    });
+    return out;
+  }
+  function dxfExport() {
+    if (!planDrawn()) throw new Error('Спершу намалюйте план з розмірів — вкладка «План будинку»');
+    var names = {}, me = VI.me() || {}, st = me.settings || {}, d = new Date();
+    S.heat.rooms.forEach(function (r) { names[r.id] = roomCz(r.name); });
+    var txt = VP.toDxf(S.heat.rooms, dxfSheets(), { names: names, ctx: planCtx(), stamp: { firm: st.firm || 'Váš Instalatér', object: [PROJ.client_name, PROJ.job_address].filter(Boolean).join(', ') || PROJ.title || '', date: d.getDate() + '. ' + (d.getMonth() + 1) + '. ' + d.getFullYear(), author: (me.user && me.user.name) || st.owner_name || '', number: PROJ.id ? 'TZ-' + PROJ.id : '' } });
+    // Назва файлу лише латиницею: CAD-програми й Windows з чеською локаллю не завжди беруть кирилицю.
+    var TR = { а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ie', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ь: '', ю: 'iu', я: 'ia', ы: 'y', э: 'e', ё: 'e', ъ: '' };
+    var base = String(PROJ.title || defaultTitle() || 'pudorys').replace(/[А-ЯЁЄІЇҐа-яёєіїґ]/g, function (c) { var l = c.toLowerCase(), t = TR[l] || ''; return c === l ? t : t.charAt(0).toUpperCase() + t.slice(1); }).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'pudorys';
+    var url = URL.createObjectURL(new Blob([txt], { type: 'application/dxf' })), a = document.createElement('a');
+    a.href = url; a.download = base + '.dxf'; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 4000);
+    VI.toast('Креслення DXF збережено: шари стін, труб, приладів і розмірів');
   }
   function fxCountsAll() {
     var W = S.water, out = {};
@@ -4666,6 +4723,7 @@
       gasDel: function (el) { var G = gasState(); G.apps = G.apps.filter(function (a) { return a.id !== el.dataset.id; }); VI.dlg.close(); save(); draw(); },
       rainAdd: function () { var R = rainState(); if (R.surf.length < 6) R.surf.push({ k: 'paved', a: '' }); save(); draw(); },
       rainDel: function (el) { var R = rainState(); R.surf.splice(Number(el.dataset.i), 1); if (!R.surf.length) R.surf.push({ k: 'tile', a: '' }); save(); draw(); },
+      balProto: function () { return balanceProto(); },
       tcSub: function () { if (!S.cost) S.cost = costDefaults(); S.cost.sub = S.cost.sub || {}; S.cost.sub.hp = 150000; S.cost.on = S.cost.on || {}; S.cost.on.hp = true; save(); draw(); VI.toast('Дотацію 150 000 Kč враховано в «Вартість опалення»'); },
       toJob: function (el) { VI.dlg.close(); var b = pendingBag, o = pendingOps; pendingBag = null; pendingOps = null; return toEstimate(el.dataset.id, b, o || []); },
       whole: function () { wholeDlg(jobId); },

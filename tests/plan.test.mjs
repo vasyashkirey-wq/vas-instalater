@@ -225,3 +225,115 @@ test("pipe sizes are written on the routes of the drawing, on the longest straig
   // too short a route — no label
   assert.doesNotMatch(VP.drawPlan([r], { level: 0, width: 400, lines: [{ pts: [{ x: 1, y: 1 }, { x: 1.2, y: 1 }], label: "16×2" }] }), />16×2</);
 });
+
+// ---------- DXF for designers (AutoCAD R12, ASCII) ----------
+// A small reader: group code / value pairs, sections, the layer table, polylines closed by SEQEND
+function readDxf(txt) {
+  const lines = txt.split("\r\n");
+  assert.equal(lines.pop(), "", "ends with CRLF");
+  assert.equal(lines.length % 2, 0, "pairs of lines");
+  const pairs = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    assert.match(lines[i], /^\d{1,4}$/, `group code at line ${i + 1}: ${lines[i]}`);
+    pairs.push([Number(lines[i]), lines[i + 1]]);
+  }
+  const sections = {}, ents = [];
+  let sec = null, cur = null;
+  for (let i = 0; i < pairs.length; i++) {
+    const [c, v] = pairs[i];
+    if (c === 0 && v === "SECTION") { sec = pairs[++i][1]; sections[sec] = []; continue; }
+    if (c === 0 && v === "ENDSEC") { sec = null; continue; }
+    if (c === 0 && v === "EOF") { assert.equal(i, pairs.length - 1, "EOF is last"); break; }
+    if (!sec) assert.fail(`outside a section: ${c} ${v}`);
+    if (c === 0) { cur = { type: v, g: [] }; sections[sec].push(cur); if (sec === "ENTITIES") ents.push(cur); }
+    else cur?.g.push([c, v]);
+  }
+  for (const c of [10, 20, 11, 21, 40, 50, 51]) for (const e of ents) for (const [k, v] of e.g) if (k === c) assert.ok(Number.isFinite(Number(v)), `${e.type} ${k}=${v}`);
+  return { sections, ents, pairs };
+}
+
+test("DXF: walls, openings, rooms, dimensions, pipes and devices on named layers; Czech letters as \\U+ codes", () => {
+  const rooms = VP.TEMPLATES.find((t) => t.k === "f2kk").rooms();
+  const names = Object.fromEntries(rooms.map((r) => [r.id, r.name === "Ванна" ? "Koupelna" : r.name === "Вітальня з кухнею" ? "Obývací pokoj s kuchyní" : "Pokoj"]));
+  const lvl = rooms[0].level || 0;
+  const bath = rooms.find((r) => r.name === "Ванна") || rooms[0];
+  const c = VP.center(bath);
+  const sheets = [
+    { level: lvl, title: "Půdorys bytu – vytápění", lines: [{ pts: [{ x: 0.5, y: 0.5 }, { x: 3, y: 0.5 }, { x: 3, y: 2 }], ly: "supply", label: "16×2" }, { pts: [{ x: 0.6, y: 0.6 }, { x: 3.1, y: 0.6 }], ly: "ret" }],
+      marks: [{ x: 3, y: 2, kind: "rad", o: "h", len: 1, text: "22-600×1000" }, { x: 0.5, y: 0.5, kind: "boiler", label: "K", text: "zdroj tepla" }], hatch: { [bath.id]: true } },
+    { level: lvl, title: "Půdorys bytu – vodovod a kanalizace", lines: [{ pts: [{ x: c.x, y: c.y }, { x: c.x + 1, y: c.y }], ly: "cold" }, { pts: [{ x: c.x, y: c.y + 0.2 }, { x: c.x + 1, y: c.y + 0.2 }], ly: "sewer" }],
+      marks: [{ x: c.x + 1, y: c.y, kind: "stack", text: "stoupačka DN 110" }, { x: c.x, y: c.y, kind: "meter", label: "V" }, { x: c.x, y: c.y + 0.4, kind: "fx" }] }
+  ];
+  const txt = VP.toDxf(rooms, sheets, { names, ctx: { wt: 0.3 }, stamp: { firm: "Váš Instalatér", object: "Nováková, Říčany", date: "6. 12. 2026", author: "Petro Zeikan", number: "TZ-7" } });
+  assert.match(txt, /^0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n\$ACADVER\r\n1\r\nAC1009\r\n/, "R12 header");
+  assert.doesNotMatch(txt, /[^\x00-\x7F]/, "pure ASCII");
+  const { sections, ents } = readDxf(txt);
+  assert.deepEqual(Object.keys(sections), ["HEADER", "TABLES", "ENTITIES"]);
+  const layers = new Set(sections.TABLES.filter((t) => t.type === "LAYER").map((t) => t.g.find((x) => x[0] === 2)[1]));
+  for (const l of ["A-STENA-OBVOD", "A-STENA-VNITR", "A-OTVORY", "A-MISTNOST", "A-KOTY", "T-PRIVOD", "T-ZPATECKA", "V-STUDENA", "K-KANALIZACE", "ZARIZENI", "POPIS", "RAZITKO"]) assert.ok(layers.has(l), l);
+  const ltypes = new Set(sections.TABLES.filter((t) => t.type === "LTYPE").map((t) => t.g.find((x) => x[0] === 2)[1]));
+  for (const t of sections.TABLES.filter((t) => t.type === "LAYER")) assert.ok(ltypes.has(t.g.find((x) => x[0] === 6)[1]), "layer line type defined");
+  // every entity sits on a defined layer; polylines: VERTEX… then SEQEND
+  let open = false;
+  for (const e of ents) {
+    const ly = e.g.find((x) => x[0] === 8);
+    assert.ok(ly && layers.has(ly[1]), `${e.type} on ${ly && ly[1]}`);
+    if (e.type === "POLYLINE") { assert.ok(!open); open = true; }
+    else if (e.type === "VERTEX") assert.ok(open, "vertex inside a polyline");
+    else if (e.type === "SEQEND") { assert.ok(open); open = false; }
+    else assert.ok(!open, `${e.type} inside a polyline`);
+  }
+  assert.ok(!open);
+  const on = (ly, type) => ents.filter((e) => e.g.some((x) => x[0] === 8 && x[1] === ly) && (!type || e.type === type));
+  const texts = ents.filter((e) => e.type === "TEXT").map((e) => e.g.find((x) => x[0] === 1)[1]);
+  // outer walls: wide polylines (40 = wall thickness 300 mm), inner wall faces: lines
+  assert.ok(on("A-STENA-OBVOD", "POLYLINE").length >= 4);
+  assert.ok(on("A-STENA-OBVOD", "POLYLINE").every((e) => e.g.some((x) => x[0] === 40 && x[1] === "300")));
+  assert.ok(on("A-STENA-VNITR", "LINE").length >= 2);
+  assert.ok(on("A-OTVORY", "ARC").length >= 1, "door swings");
+  // the routes and devices
+  assert.equal(on("T-PRIVOD", "POLYLINE").length, 1);
+  assert.equal(on("T-ZPATECKA", "POLYLINE").length, 1);
+  assert.equal(on("V-STUDENA", "POLYLINE").length, 1);
+  assert.equal(on("K-KANALIZACE", "POLYLINE").length, 1);
+  assert.ok(on("T-PODLAHA", "POLYLINE").length >= 1, "floor heating meander");
+  assert.ok(on("ZARIZENI", "CIRCLE").length >= 2);
+  // Czech letters: Obývací → Ob\U+00FDvac\U+00ED; °C → \U+00B0C
+  assert.ok(texts.includes("Ob\\U+00FDvac\\U+00ED pokoj s kuchyn\\U+00ED"));
+  assert.ok(texts.some((t) => /\\U\+00B0C$/.test(t)), "room temperature");
+  assert.ok(texts.includes("16\\U+00D72"), "pipe size on the route");
+  assert.ok(texts.includes("P\\U+016Fdorys bytu \\U+2013 vyt\\U+00E1p\\U+011Bn\\U+00ED"), "sheet title");
+  assert.ok(texts.includes("TZ-7/V2"), "title block number per sheet");
+  assert.ok(texts.includes("Petro Zeikan"));
+  // dimension chains in mm: the overall width of the flat
+  const bb = VP.bbox(VP.onLevel(rooms, lvl));
+  assert.ok(texts.includes(String(Math.round((bb.x1 - bb.x0) * 1000))), "overall size");
+  // the second sheet stands to the right of the first one: x of its title > the first plan
+  const titles = on("POPIS", "TEXT").filter((e) => /^P\\U\+016Fdorys/.test(e.g.find((x) => x[0] === 1)[1])).map((e) => Number(e.g.find((x) => x[0] === 10)[1]));
+  assert.equal(titles.length, 2);
+  assert.ok(titles[1] - titles[0] > (bb.x1 - bb.x0) * 1000, "sheets side by side");
+  // the header extents cover every point of the drawing
+  const num = (k, re) => Number(txt.match(re)[1]);
+  const x0 = num(0, /\$EXTMIN\r\n10\r\n(-?[\d.]+)/), x1 = num(0, /\$EXTMAX\r\n10\r\n(-?[\d.]+)/);
+  for (const e of ents) for (const [k, v] of e.g) if (k === 10 && e.type !== "POLYLINE") assert.ok(Number(v) >= x0 - 1 && Number(v) <= x1 + 1, `${e.type} x ${v} in ${x0}…${x1}`);
+});
+
+test("DXF: a door swing is a quarter circle at the hinge; an L-shaped room has no notch in the outer wall", () => {
+  const r = room("L", 0, 0, 4, 4, { g: [{ x: 0, y: 0, w: 4, l: 4 }, { x: 4, y: 0, w: 3, l: 2 }], op: [{ id: "d", k: "0b", pos: 1, w: 0.9, h: 2, t: "door" }] });
+  const { ents } = readDxf(VP.toDxf([r], [{ level: 0, title: "L", lines: [], marks: [] }], { ctx: { wt: 0.4 } }));
+  const arcs = ents.filter((e) => e.type === "ARC");
+  assert.equal(arcs.length, 1);
+  const g = Object.fromEntries(arcs[0].g.map(([k, v]) => [k, Number(v)]));
+  assert.equal(g[40], 900, "radius = door width");
+  assert.equal(((g[51] - g[50]) % 360 + 360) % 360, 90, "a quarter");
+  // outer wall bands: wide polylines 400 mm; the corner at (4,2) between the two rectangles is closed
+  const bands = ents.filter((e, i) => e.type === "POLYLINE" && e.g.some((x) => x[0] === 8 && x[1] === "A-STENA-OBVOD")).length;
+  assert.ok(bands >= 6, `${bands} bands`);
+  assert.equal(ents.filter((e) => e.type === "LINE" && e.g.some((x) => x[0] === 8 && x[1] === "A-STENA-VNITR")).length, 0, "the two rectangles of one room have no wall between them");
+});
+
+test("DXF text: everything outside ASCII becomes \\U+XXXX, line breaks become spaces", () => {
+  assert.equal(VP.dxfText("Žluťoučký kůň"), "\\U+017Dlu\\U+0165ou\\U+010Dk\\U+00FD k\\U+016F\\U+0148");
+  assert.equal(VP.dxfText("a\nb"), "a b");
+  assert.equal(VP.dxfText(null), "");
+});

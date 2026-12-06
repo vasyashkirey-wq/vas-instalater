@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { startServer, OWNER_CODE } from "./helpers/server.mjs";
 
 let chromium = null;
@@ -349,6 +349,19 @@ test("app: money, log, trash, service and team screens on a phone and on a compu
     assert.deepEqual(failed, [], name);
     await ctx.close();
   }
+}));
+
+test("calculator opened straight from a link while the big calc.js is still loading (slow mobile network)", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  // the login check answers at once, calc.js (≈ 0,5 MB) arrives two seconds later
+  await page.route("**/app/calc.js", async (route) => { await new Promise((r) => setTimeout(r, 2000)); await route.continue(); });
+  await page.goto(srv.base + "/app/#/vypocet");
+  await page.locator("#cproj").waitFor();
+  assert.equal(await page.locator(".empty", { hasText: "VI_CALC" }).count(), 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
 }));
 
 test("calculator: a job's calculation is saved for the team, annual heating cost, the Czech document by link", { skip }, (t) => screenshotOnFailure(t, async () => {
@@ -704,6 +717,145 @@ test("heat pump, gas, rainwater and waste water on a phone: bivalence chart, D57
   assert.ok(items.some((n) => /Труба сталева для газу DN/.test(n)), items.join(" | "));
   assert.ok(items.includes("Кульовий кран для газу (перед приладом)"));
   assert.ok(!items.some((n) => /Бойлер/.test(n)), "no boiler from another tab");
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
+test("documents on a phone: the balancing protocol from the calculation signed on site, the plan as DXF, an offer in variants chosen by the client", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const client = await appSend("POST", "clients", { name: "Eva Volná", phone: "+420 608 111 333", address: "Polní 3, Brno" });
+  const job = await appSend("POST", "jobs", { client_id: client.id, title: "Nové topení", address: "Polní 3, Brno" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  const sign = async (pg, sel) => {
+    const c = pg.locator(sel + " canvas");
+    await c.scrollIntoViewIfNeeded();
+    const b = await c.boundingBox();
+    await pg.mouse.move(b.x + 20, b.y + b.height / 2); await pg.mouse.down();
+    for (let i = 1; i <= 10; i++) await pg.mouse.move(b.x + 20 + i * 18, b.y + b.height / 2 + (i % 2 ? -14 : 14));
+    await pg.mouse.up();
+  };
+
+  // 1 · the calculation of a job: radiators on sections → valve presets → «Протокол вирівнювання»
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="heat"]').click();
+  await page.locator('[data-act="hExample"]').click();
+  await page.locator('[data-act="hinput"][data-v="sections"]').click();
+  const balSec = page.locator("section.section", { hasText: "Налаштування клапанів радіаторів" });
+  await balSec.waitFor();
+  const presets = await balSec.locator(".li b").allTextContents();
+  assert.equal(presets.length, 5);
+  await page.locator('[data-act="balProto"]').click();
+  await page.waitForURL(/#\/job\/\d+\/protokol\/\w+$/);
+  const pf = page.locator("#pf");
+  await pf.locator(".bal-row").first().waitFor();
+  assert.equal(await pf.locator(".bal-row").count(), 5);
+  assert.equal(await pf.locator('[name="r0c"]').inputValue(), presets[0], "the preset from the calculation");
+  assert.equal(await pf.locator('[name="r0n"]').inputValue(), "Obývací pokoj", "the room in Czech");
+  assert.equal(await pf.locator('[name="valve"]').inputValue(), "Danfoss RA-N 15");
+  assert.match(await pf.locator('[name="pump"]').inputValue(), /^Δp-c, \d+,\d m, Q ≈ \d+,\d\d m³\/h$/);
+  await noHorizontalScroll(page, "balancing protocol");
+
+  // on site: one valve set otherwise, a radiator added and removed again, both signatures, «done»
+  await pf.locator('[name="r1s"]').fill("6");
+  await pf.locator('[name="source"]').fill("Kondenzační kotel 24 kW");
+  await page.locator('[data-act="rAdd"]').click();
+  assert.equal(await pf.locator(".bal-row").count(), 6);
+  assert.equal(await pf.locator('[name="r1s"]').inputValue(), "6", "what was typed stays after adding a row");
+  assert.equal(await pf.locator("label.bal-off").count(), 1, "only the valve set otherwise is highlighted");
+  await page.locator('[data-act="rDel"][data-i="5"]').click();
+  assert.equal(await pf.locator(".bal-row").count(), 5);
+  await sign(page, "#sgT");
+  await sign(page, "#sgC");
+  await pf.locator('[name="vent"]').check();
+  await page.locator('[data-act="save"]').click();
+  await page.getByText("Збережено — вирівнювання готове").waitFor();
+  let j = await appApi(`jobs/${job.id}`);
+  const bp = j.protocols.find((x) => x.kind === "balance");
+  assert.equal(bp.result, "ok");
+  assert.equal(bp.rows.length, 5);
+  assert.equal(bp.rows[1].set, "6");
+  assert.equal(bp.source, "Kondenzační kotel 24 kW");
+  assert.match(bp.sign_tech, /^data:image\/png;base64,/);
+  assert.match(bp.sign_client, /^data:image\/png;base64,/);
+  assert.ok(bp.calc_id, "linked to the calculation");
+
+  // to the client: the Czech page with the table, the mark of the changed valve and both signatures
+  await page.locator('[data-act="share"]').click();
+  const plink = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  const doc = await ctx.newPage();
+  await doc.goto(plink);
+  await doc.getByText("Protokol o hydraulickém vyvážení otopné soustavy").first().waitFor();
+  assert.equal(await doc.locator("tbody tr").count(), 5);
+  await doc.getByText("Hydraulické vyvážení PROVEDENO").waitFor();
+  await doc.getByText("Nastaveno jinak než podle výpočtu", { exact: false }).waitFor();
+  assert.equal(await doc.locator('img[alt="Podpis"]').count(), 2);
+  await noHorizontalScroll(doc, "balancing protocol for the client");
+  await doc.close();
+  await page.goto(srv.base + `/app/#/job/${job.id}`);
+  await page.locator(`a.li[href="#/job/${job.id}/protokol/${bp.id}"]`, { hasText: "Вирівнювання радіаторів" }).waitFor();
+
+  // 2 · the plan from sizes → «Креслення DXF» downloads a drawing with layers
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="plan"]').click();
+  await page.locator('[data-act="pKind"][data-v="flat"]').click();
+  await page.locator('[data-act="pTpl"]').nth(1).click();
+  await page.locator(".psteps li.on", { hasText: "Кімнати" }).waitFor();
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.locator('[data-act="projDxf"]').click()]);
+  assert.match(dl.suggestedFilename(), /^[A-Za-z0-9-]+\.dxf$/);
+  const dxf = readFileSync(await dl.path(), "latin1");
+  assert.match(dxf, /^0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n\$ACADVER\r\n1\r\nAC1009\r\n/);
+  for (const l of ["A-STENA-OBVOD", "A-OTVORY", "A-KOTY", "RAZITKO"]) assert.ok(dxf.includes(`\r\n${l}\r\n`), l);
+  assert.ok(dxf.includes("P\\U+016Fdorys bytu"), "sheet title in Czech");
+  assert.ok(dxf.includes("Eva Voln\\U+00E1"), "the client in the title block");
+  assert.match(dxf, /0\r\nEOF\r\n$/);
+
+  // 3 · an offer in two variants: saved from the estimate, sent, chosen and signed by the client
+  await appSend("PATCH", `jobs/${job.id}`, { items: [{ kind: "work", name: "Montáž kotle", unit: "шт", price: 12000, qty: 1 }, { kind: "mat", name: "Kotel 24 kW", unit: "шт", price: 45000, qty: 1 }] });
+  await page.goto(srv.base + `/app/#/job/${job.id}/estimate`);
+  await page.locator('[data-act="vAdd"]').click();
+  await page.fill('#dlg [name="name"]', "Plynový kotel");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText("Варіант збережено").waitFor();
+  await page.locator('[data-act="inc"]').first().click();
+  await page.locator('[data-act="vAdd"]', { hasText: "варіант B" }).click();
+  await page.fill('#dlg [name="name"]', "Kotel a montáž ve 2 dnech");
+  await page.fill('#dlg [name="note"]', "Dva montéři, hotovo za 2 dny");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator('[data-act="vRow"]').nth(1).waitFor();
+  assert.equal(await page.locator('[data-act="vRow"]').count(), 2);
+  await noHorizontalScroll(page, "estimate with variants");
+  await page.locator('[data-act="send"]', { hasText: "Варіанти клієнту" }).click();
+  const olink = await page.locator("#dlg .bubble").innerText().then((s) => { assert.match(s, /ve dvou variantách/); return s.match(/https?:\/\/\S+/)[0]; });
+
+  const cl = await open(PHONE);
+  await cl.page.goto(olink);
+  await cl.page.getByText("Nabídka ve variantách").waitFor();
+  const form = cl.page.locator("form#acc");
+  await form.locator('button[type="submit"]').click();
+  assert.match(await form.locator(".err").textContent(), /Vyberte prosím jednu z variant/);
+  await cl.page.locator('input[name="variant"]').nth(1).check();
+  assert.match(await cl.page.locator("#vsum").textContent(), /B – Kotel a montáž ve 2 dnech, 69\s000\sKč/);
+  assert.equal(await form.locator(".err").textContent(), "", "the hint goes away once a variant is chosen");
+  await sign(cl.page, "form#acc .pad");
+  await form.locator('input[name="agree"]').check();
+  await noHorizontalScroll(cl.page, "offer in variants");
+  await Promise.all([cl.page.waitForLoadState("load"), form.locator('button[type="submit"]').click()]);
+  await cl.page.getByText("✓ Potvrzeno – varianta „Kotel a montáž ve 2 dnech“").waitFor();
+  assert.deepEqual(cl.errors, []);
+  await cl.ctx.close();
+
+  j = await appApi(`jobs/${job.id}`);
+  assert.equal(j.quote_variant, "Kotel a montáž ve 2 dnech");
+  assert.equal(j.work_total + j.mat_total, 69000);
+  await page.goto(srv.base + `/app/#/job/${job.id}`);
+  await page.locator("section.card.ok b.h-ic", { hasText: "Клієнт обрав варіант «Kotel a montáž ve 2 dnech»" }).waitFor();
+  await page.goto(srv.base + `/app/#/job/${job.id}/estimate`);
+  await page.getByText("Клієнт обрав «Kotel a montáž ve 2 dnech»").waitFor();
+  assert.ok(await page.locator('[data-act="vRow"]').nth(1).locator(".chip", { hasText: "у кошторисі" }).count());
 
   assert.deepEqual(errors, []);
   assert.deepEqual(failed, []);
