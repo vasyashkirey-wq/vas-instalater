@@ -54,7 +54,7 @@ async function currentUser(env, request) {
   const t = getCookie(request, "vi_s");
   if (!t) return null;
   return env.DB.prepare(
-    `SELECT u.id, u.name, u.phone, u.email, u.role, u.color FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.name, u.phone, u.email, u.role, u.color, u.lang FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now')`
   ).bind(t).first();
 }
@@ -253,6 +253,14 @@ route("GET", "me", async ({ env, user }) => {
   const { logo, ...lite } = settings;
   return json({ user, team, settings: canSeeMoney(user) ? lite : { firm: settings.firm, tech_cert: settings.tech_cert, review_link: settings.review_link || "", owner_name: settings.owner_name || "",
     hour_rate: settings.hour_rate || "", norm_k: settings.norm_k || "", norms: settings.norms || "", energy: settings.energy || "" }, vapid: (await vapidKeys(env).catch(() => null))?.pub || null });
+});
+
+// the person's own language of the app (Ще → Налаштування → Мова програми)
+route("PATCH", "me", async ({ env, user, request }) => {
+  const b = await body(request);
+  if (!["uk", "cs"].includes(b.lang)) return fail(400, "Невідома мова");
+  await env.DB.prepare("UPDATE users SET lang = ? WHERE id = ?").bind(b.lang, user.id).run();
+  return json({ ok: true, lang: b.lang });
 });
 
 function jobVisibility(user, alias = "j") {
@@ -1628,17 +1636,18 @@ route("GET", "notify-latest", async ({ env, user }) => {
     `SELECT j.id, j.title, j.quote_accepted_total, c.name AS client_name FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
      WHERE j.deleted_at IS NULL AND j.quote_accepted_at >= datetime('now', '-10 minutes')${jobVisibility(user)} ORDER BY j.quote_accepted_at DESC LIMIT 1`
   ).first();
-  if (q) return json({ title: "Клієнт підтвердив кошторис", body: [q.client_name, q.title, kc(q.quote_accepted_total)].filter(Boolean).join(" · "), url: `/app/#/job/${q.id}`, tag: `quote-${q.id}` });
+  const cs = user.lang === "cs";
+  if (q) return json({ title: cs ? "Klient potvrdil rozpočet" : "Клієнт підтвердив кошторис", body: [q.client_name, q.title, kc(q.quote_accepted_total)].filter(Boolean).join(" · "), url: `/app/#/job/${q.id}`, tag: `quote-${q.id}` });
   const j = await env.DB.prepare(
     `SELECT j.id, j.title, j.address, j.worker_id, j.status, c.name AS client_name, (SELECT COUNT(*) FROM photos p WHERE p.job_id = j.id AND p.kind='client') AS photos
      FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
      WHERE j.deleted_at IS NULL AND (j.status = 'new' OR (j.worker_id = ? AND j.status = 'planned')) ORDER BY (j.status = 'new') DESC, j.id DESC LIMIT 1`
   ).bind(user.id).first();
-  if (!j) return json({ title: "Váš Instalatér", body: "Є оновлення", url: "/app/" });
+  if (!j) return json({ title: "Váš Instalatér", body: cs ? "Je tu novinka" : "Є оновлення", url: "/app/" });
   const isNew = j.status === "new";
   return json({
-    title: isNew ? "Нова заявка з сайту" : "Вам передали виклик",
-    body: [j.address, j.title, j.photos ? `${j.photos} фото` : ""].filter(Boolean).join(" · "),
+    title: isNew ? (cs ? "Nová poptávka z webu" : "Нова заявка з сайту") : (cs ? "Byl vám předán výjezd" : "Вам передали виклик"),
+    body: [j.address, j.title, j.photos ? `${j.photos} ${cs ? "foto" : "фото"}` : ""].filter(Boolean).join(" · "),
     url: `/app/#/job/${j.id}`,
     tag: `job-${j.id}`
   });

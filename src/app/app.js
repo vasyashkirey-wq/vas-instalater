@@ -14,10 +14,13 @@
   var renderId = 0;
   var installPrompt = null;
 
-  var DAYS = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-  var DAYS_FULL = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
-  var MONTHS = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
-  var MONTHS_NOM = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
+  // the language of the app (i18n.js): Ukrainian as written here, or Czech translated on the screen
+  var I18N = window.VI_I18N || { lang: 'uk', t: function (x) { return x; }, ready: Promise.resolve(), set: function () {} };
+  var CS = I18N.lang === 'cs';
+  var DAYS = CS ? ['Ne', 'Po', 'Út', 'St', 'Čt', 'Pá', 'So'] : ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  var DAYS_FULL = CS ? ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'] : ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
+  var MONTHS = CS ? ['ledna', 'února', 'března', 'dubna', 'května', 'června', 'července', 'srpna', 'září', 'října', 'listopadu', 'prosince'] : ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+  var MONTHS_NOM = CS ? ['Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen', 'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec'] : ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
   var STATUS = { 'new': 'Нова', planned: 'Заплановано', done: 'Виконано', paid: 'Оплачено', cancel: 'Скасовано' };
   var ROLE = { owner: 'Власник', partner: 'Партнер', master: 'Майстер' };
 
@@ -27,7 +30,8 @@
   function addDays(d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; }
   function monday(d) { var x = new Date(d); var wd = (x.getDay() + 6) % 7; return addDays(x, -wd); }
   function timeOf(s) { return s && s.length >= 16 ? s.slice(11, 16) : ''; }
-  function dayLabel(s) { var d = parseYmd(s); return DAYS_FULL[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; }
+  function dateWords(d) { return CS ? d.getDate() + '. ' + MONTHS[d.getMonth()] : d.getDate() + ' ' + MONTHS[d.getMonth()]; }   // 6. prosince · 6 грудня
+  function dayLabel(s) { var d = parseYmd(s); return DAYS_FULL[d.getDay()] + (CS ? ' ' : ', ') + dateWords(d); }
   function shortDate(s) { if (!s) return ''; var d = parseYmd(s); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); }
   function czWhen(s) { if (!s) return ''; var d = parseYmd(s); return d.getDate() + '. ' + (d.getMonth() + 1) + '. ' + d.getFullYear() + (timeOf(s) ? ', ' + timeOf(s) : ''); }
   function phoneIntl(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 9) d = '420' + d; return d; }
@@ -47,7 +51,7 @@
   }
   function mins(s) { return s && s.length >= 16 ? Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16)) : null; }
   function firstName(n) { return String(n || '').trim().split(/\s+/)[0]; }
-  function plural(n, one, few, many) { var a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; }
+  function plural(n, one, few, many) { if (CS) return I18N.plural(n, one, few, many); var a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; }
   // Google Maps directions through several addresses (from where the phone is now; at most 9 stops on the way)
   function routeUrl(addrs) {
     return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(addrs[addrs.length - 1]) +
@@ -199,7 +203,7 @@
   }
   function shareDlg(title, text, link, view, phone) {
     var full = text + (link ? ' ' + link : ''), ph = phone ? phoneIntl(phone) : '';
-    openDlg('<div class="in"><h2>' + esc(title) + '</h2><div class="bubble">' + esc(full) + '</div>' +
+    openDlg('<div class="in"><h2>' + esc(title) + '</h2><div class="bubble" translate="no">' + esc(full) + '</div>' +
       '<div class="grid2">' +
       '<a class="btn" href="sms:' + (ph ? '+' + ph : '') + '?body=' + encodeURIComponent(full) + '">' + icon('send', 18) + 'SMS</a>' +
       '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + ph + '?text=' + encodeURIComponent(full) + '">' + icon('wa', 18) + 'WhatsApp</a>' +
@@ -310,7 +314,7 @@
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { toast('Голосовий ввід працює в Chrome на Android'); return; }
     var r = new SR();
-    r.lang = 'uk-UA';
+    r.lang = CS ? 'cs-CZ' : 'uk-UA';
     r.interimResults = false;
     r.onresult = function (e) {
       var t = e.results[0][0].transcript;
@@ -409,6 +413,30 @@
   // SCREENS
   // ======================================================================
 
+  // ---------- language ----------
+  // the names stay in their own language (translate="no"): a Czech worker finds «Čeština» on a Ukrainian screen
+  function langSwitch() {
+    return '<div class="seg lang-seg" role="group" aria-label="Мова програми / Jazyk programu" translate="no">' + [['uk', 'Українська'], ['cs', 'Čeština']].map(function (x) {
+      return '<button type="button" class="' + (I18N.lang === x[0] ? 'on' : '') + '" data-act="lang" data-v="' + x[0] + '" lang="' + x[0] + '">' + x[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  // chosen before logging in: kept on this phone and given to the account at the next login
+  function pickLang(el) {
+    if (el.dataset.v === I18N.lang) return;
+    try { localStorage.setItem('vi-lang-picked', '1'); } catch (e) { /* ignore */ }
+    I18N.set(el.dataset.v);
+  }
+  // the account remembers its language: the same worker gets it on any phone
+  function syncLang() {
+    var u = ME && ME.user, picked = null;
+    if (!u) return;
+    var done = function () { try { localStorage.removeItem('vi-lang-picked'); } catch (e) { /* ignore */ } };
+    try { picked = localStorage.getItem('vi-lang-picked'); } catch (e) { /* ignore */ }
+    // the flag goes away only when the account has the language (offline — next time)
+    if (picked) { if (u.lang === I18N.lang) done(); else api('PATCH', 'me', { lang: I18N.lang }).then(function () { u.lang = I18N.lang; done(); }).catch(function () {}); return; }
+    if ((u.lang === 'cs' || u.lang === 'uk') && u.lang !== I18N.lang) I18N.set(u.lang);
+  }
+
   // ---------- login / register ----------
   function authShell(inner) {
     return '<div class="auth-hero"><div class="logo">' + icon('drop', 32) + '</div><b style="font-size:24px">Váš Instalatér</b><span class="muted" style="color:#C9CFD6">Заявки, кошториси й рахунки в одному місці</span></div>' + page(inner, 'nonav');
@@ -418,13 +446,13 @@
     return api('GET', 'auth/state').then(function (st) {
       if (st.loggedIn) { go('#/'); return; }
       if (!st.hasUsers) { go('#/register'); return; }
-      ACT = {};
+      ACT = { lang: pickLang };
       app.innerHTML = authShell(
         '<form id="f" class="section">' +
         fld('Телефон або e-mail', 'login', '', 'text', 'autocomplete="username" required') +
         fld('Пароль', 'password', '', 'password', 'autocomplete="current-password" required') +
         '<p class="err" id="e"></p><button class="btn primary big block">Увійти</button>' +
-        '<p class="hint">Колега отримує посилання для реєстрації від власника (Ще → Команда).</p></form>');
+        '<p class="hint">Колега отримує посилання для реєстрації від власника (Ще → Команда).</p></form>' + langSwitch());
       $('#f').onsubmit = function (e) {
         e.preventDefault();
         var fd = new FormData(e.target);
@@ -439,7 +467,7 @@
     var invite = q.get('invite');
     return Promise.all([api('GET', 'auth/state'), invite ? api('GET', 'auth/invite/' + encodeURIComponent(invite)).catch(function (e) { return { error: e.message }; }) : null]).then(function (r) {
       var st = r[0], inv = r[1];
-      ACT = {};
+      ACT = { lang: pickLang };
       if (st.hasUsers && !invite) { go('#/login'); return; }
       if (inv && inv.error) { app.innerHTML = authShell('<div class="empty">' + esc(inv.error) + '</div><a class="btn block" href="#/login">До входу</a>'); return; }
       var owner = !st.hasUsers;
@@ -453,7 +481,7 @@
           (st.ownerCodeSet ? '' : '<p class="hint">Спершу задайте секрет OWNER_SETUP_CODE у Cloudflare: Workers &amp; Pages → vas-instalater → Settings → Variables and Secrets.</p>') : '') +
         fld('Пароль (мін. 6 символів)', 'password', '', 'password', 'required minlength="6" autocomplete="new-password"') +
         '<p class="err" id="e"></p><button class="btn primary big block">Створити акаунт</button>' +
-        (owner ? '' : '<a class="btn block" href="#/login">Вже є акаунт — увійти</a>') + '</form>');
+        (owner ? '' : '<a class="btn block" href="#/login">Вже є акаунт — увійти</a>') + '</form>' + langSwitch());
       $('#f').onsubmit = function (e) {
         e.preventDefault();
         var fd = new FormData(e.target), b = {};
@@ -516,9 +544,9 @@
       // Phone: one column in the original order (each block carries its CSS order).
       // Computer: requests on the left, the toggle, shortcuts and tools in a side column on the right.
       var o = function (n) { return ' style="order:' + n + '"'; };
-      var html = '<header class="top m-only"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(DAYS_FULL[now.getDay()].replace(/^./, function (c) { return c.toUpperCase(); }) + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</div></div></div>' +
+      var html = '<header class="top m-only"><div class="brand grow"><div class="logo">' + icon('drop') + '</div><div><b>' + esc(firm()) + '</b><div class="sub">' + esc(dayLabel(ymd(now)).replace(/^./, function (c) { return c.toUpperCase(); })) + '</div></div></div>' +
         '<a class="icon-btn" href="#/settings" aria-label="Налаштування">' + icon('gear', 20) + '</a></header>' +
-        '<section class="section" style="gap:6px"><span class="label d-only">' + esc(DAYS_FULL[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()]) + '</span><h1 style="font-size:28px">' + hello + ', ' + esc(firstName(u.name)) + '</h1>' +
+        '<section class="section" style="gap:6px"><span class="label d-only">' + esc(dayLabel(ymd(now))) + '</span><h1 style="font-size:28px">' + hello + ', ' + esc(firstName(u.name)) + '</h1>' +
         '<p class="muted" style="margin:0">' + (d.today.length ? 'Сьогодні викликів: ' + d.today.length + (first ? ', ' + (first.worker_id === u.id ? 'ваш перший' : 'перший') + ' о ' + timeOf(first.start_at) : '') : 'На сьогодні викликів немає') + '</p>' +
         (off.length ? '<p class="small muted" style="margin:0">Сьогодні не працює: ' + esc(off.map(function (a) { return firstName(a.name) + (a.note ? ' (' + a.note + ')' : ''); }).join(', ')) + '</p>' : '') + '</section>';
 
@@ -754,7 +782,7 @@
       function msgText() { return smsTpl === 'onway' ? MSG.onway(l, j.eta) : smsTpl === 'remind' ? MSG.remind(l, j.start_at) : MSG.accepted(l, j.start_at || (d ? d + 'T' + (t || '08:00') : '')); }
       function onwayDlg(eta) {
         var txt = MSG.onway(l, eta);
-        openDlg('<div class="in"><h2>Написати клієнту</h2><div class="bubble">' + esc(txt) + '</div>' + smsLinks(c.phone, txt) + '<button type="button" class="btn dark" data-close>Готово</button></div>');
+        openDlg('<div class="in"><h2>Написати клієнту</h2><div class="bubble" translate="no">' + esc(txt) + '</div>' + smsLinks(c.phone, txt) + '<button type="button" class="btn dark" data-close>Готово</button></div>');
       }
       function toTrash() {
         confirmDlg('Перенести заявку в кошик? Протягом 30 днів її можна відновити (Ще → Кошик).', 'У кошик', function () {
@@ -892,7 +920,7 @@
       if (c.phone && open) {
         html += '<section class="section"><span class="label">SMS клієнту</span><div class="chips">' +
           [['accepted', 'Прийнято'], ['onway', 'Їду'], ['remind', 'Нагадування']].map(function (x) { return '<button type="button" class="pill' + (smsTpl === x[0] ? ' on' : '') + '" data-act="tpl" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') +
-          '</div><div class="bubble">' + esc(msgText()) + '</div>' + smsLinks(c.phone, msgText()) +
+          '</div><div class="bubble" translate="no">' + esc(msgText()) + '</div>' + smsLinks(c.phone, msgText()) +
           '<span class="hint">Мова повідомлення — як у клієнта (' + ({ cz: 'чеська', ua: 'українська', en: 'англійська' })[l] + '). Змінити можна в картці клієнта.</span></section>';
       }
 
@@ -1247,7 +1275,7 @@
           return save().then(function () { return api('POST', 'jobs/' + id + '/share'); }).then(function (r) {
             var link = location.origin + '/api/app/public/rozpocet/' + r.public_token;
             var text = multi ? MSG.offer(lang(j.client), vars.length, link) : MSG.estimate(lang(j.client), sum('work') + sum('mat'), link);
-            openDlg('<div class="in"><h2>' + (multi ? 'Пропозиція у ' + vars.length + ' варіантах' : 'Rozpočet клієнту') + '</h2><div class="bubble">' + esc(text) + '</div>' +
+            openDlg('<div class="in"><h2>' + (multi ? 'Пропозиція у ' + vars.length + ' варіантах' : 'Rozpočet клієнту') + '</h2><div class="bubble" translate="no">' + esc(text) + '</div>' +
               (j.client && j.client.phone ? smsLinks(j.client.phone, text) : '<div class="btns"><a class="btn" href="sms:?body=' + encodeURIComponent(text) + '">SMS</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">WhatsApp</a></div>') +
               '<div class="btns"><button type="button" class="btn" data-act="copyText" data-text="' + esc(link) + '">' + icon('copy', 18) + 'Копіювати</button><a class="btn" target="_blank" rel="noopener" href="' + esc(link) + '">' + icon('doc', 18) + 'Відкрити PDF</a></div>' +
               '<button class="btn dark" data-close>Готово</button></div>');
@@ -1291,7 +1319,7 @@
       function sendAct(url) {
         var text = MSG.act(lang(j.client));
         var c = j.client || {};
-        openDlg('<div class="in"><h2>Надіслати клієнту</h2><div class="bubble">' + esc(text + ' ' + url) + '</div>' +
+        openDlg('<div class="in"><h2>Надіслати клієнту</h2><div class="bubble" translate="no">' + esc(text + ' ' + url) + '</div>' +
           (c.phone ? smsLinks(c.phone, text + ' ' + url) : '') +
           '<div class="btns"><button type="button" class="btn" data-act="copyText" data-text="' + esc(url) + '">' + icon('copy', 18) + 'Копіювати</button><a class="btn" target="_blank" rel="noopener" href="' + esc(url) + '">' + icon('doc', 18) + 'Відкрити</a></div>' +
           '<a class="btn primary big" href="#/job/' + id + '/pay" data-close>До оплати</a></div>');
@@ -1366,7 +1394,7 @@
           var t = MSG.review(lang(c), s.review_link);
           html += '<section class="card alert"><div style="display:flex;gap:8px;align-items:center">' + icon('star', 22, '#B7791F') + '<b style="font-size:16px">Попросити відгук у Google</b></div>' +
             (j.review_asked_at ? '<span class="small" style="color:var(--green-ink);font-weight:700">✓ Відгук попрошено ' + whenLocal(j.review_asked_at) + '</span>' : '') +
-            '<div class="bubble">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') +
+            '<div class="bubble" translate="no">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') +
             (j.review_asked_at ? '' : '<button type="button" class="btn" data-act="asked">' + icon('check', 18) + 'Я попросив</button>') + '</section>';
         } else if (money()) {
           html += '<div class="empty">Додайте посилання на відгуки Google у <a href="#/settings">Налаштуваннях</a> — і тут зʼявиться кнопка «Попросити відгук».</div>';
@@ -1564,13 +1592,13 @@
         sms: function (el) {
           var e = list.find(function (x) { return x.id === Number(el.dataset.id); });
           var t = MSG.service(e.client_lang || 'cz', e.name);
-          openDlg('<div class="in"><h2>' + esc(e.client_name) + '</h2><div class="bubble">' + esc(t) + '</div>' + smsLinks(e.client_phone, t) +
+          openDlg('<div class="in"><h2>' + esc(e.client_name) + '</h2><div class="bubble" translate="no">' + esc(t) + '</div>' + smsLinks(e.client_phone, t) +
             '<div class="btns"><a class="btn" href="' + jobFrom(e) + '" data-close>' + icon('plus', 18) + 'Заявка</a><button type="button" class="btn dark" data-act="done" data-id="' + e.id + '">Позначити: нагадав</button></div></div>');
         },
         review: function (el) {
           var j = reviews.find(function (x) { return x.id === Number(el.dataset.id); });
           var t = MSG.review(j.client_lang || 'cz', link);
-          openDlg('<div class="in"><h2>' + esc(j.client_name || 'Клієнт') + '</h2><div class="bubble">' + esc(t) + '</div>' + (j.client_phone ? smsLinks(j.client_phone, t) : '<button type="button" class="btn" data-act="copyText" data-text="' + esc(t) + '">' + icon('copy', 18) + 'Копіювати</button>') +
+          openDlg('<div class="in"><h2>' + esc(j.client_name || 'Клієнт') + '</h2><div class="bubble" translate="no">' + esc(t) + '</div>' + (j.client_phone ? smsLinks(j.client_phone, t) : '<button type="button" class="btn" data-act="copyText" data-text="' + esc(t) + '">' + icon('copy', 18) + 'Копіювати</button>') +
             '<button type="button" class="btn dark" data-act="asked" data-id="' + j.id + '">' + icon('check', 18) + 'Я попросив</button></div>');
         },
         asked: function (el) { if (dlg.open) dlg.close(); return api('POST', 'jobs/' + el.dataset.id + '/review-asked').then(function () { toast('Записано'); viewServis(); }); },
@@ -1620,7 +1648,7 @@
         '<div class="grid3">' + cell('Зарплата', kc(r.wages || 0)) + cell('Після зарплати', kc(afterPay)) + cell('За годину', r.perHour != null ? kc(r.perHour) : '—') + '</div>' +
         (r.unpaid ? '<a class="small" style="color:#FDBA8C" href="#/borhy">Ще не оплачено: ' + kc(r.unpaid) + ' →</a>' : '') + '</section>' +
         '<section class="card"><span class="label">Дохід по тижнях</span><div class="bars" role="img" aria-label="Дохід по тижнях: ' + r.weeks.join(', ') + ' Kč">' + r.weeks.map(function (v, i) {
-          return '<div><span>' + (v ? Math.round(v / 100) / 10 + 'k' : '') + '</span><span class="b" style="height:' + Math.round(v / max * 110) + 'px"></span><span class="muted">Т' + (i + 1) + '</span></div>';
+          return '<div><span>' + (v ? Math.round(v / 100) / 10 + 'k' : '') + '</span><span class="b" style="height:' + Math.round(v / max * 110) + 'px"></span><span class="muted">' + (CS ? 'T' : 'Т') + (i + 1) + '</span></div>';
         }).join('') + '</div></section>';
 
       // DPH: turnover of the calendar year against the limits (Czech law from 2025)
@@ -1699,7 +1727,7 @@
           var link = j.public_token ? location.origin + '/api/app/public/akt/' + j.public_token : '';
           var t = MSG.payRemind(j.client_lang || 'cz', j.invoice_no, j.total, j.due, link);
           var subj = (j.client_lang === 'ua' ? 'Нагадування про оплату' : j.client_lang === 'en' ? 'Payment reminder' : 'Připomínka úhrady') + (j.invoice_no ? ' — faktura ' + j.invoice_no : '');
-          openDlg('<div class="in"><h2>Нагадати про оплату</h2><span class="small muted">' + esc(j.client_name || 'Клієнт') + ' · ' + kc(j.total) + '</span><div class="bubble">' + esc(t) + '</div>' +
+          openDlg('<div class="in"><h2>Нагадати про оплату</h2><span class="small muted">' + esc(j.client_name || 'Клієнт') + ' · ' + kc(j.total) + '</span><div class="bubble" translate="no">' + esc(t) + '</div>' +
             (j.client_phone ? smsLinks(j.client_phone, t) : '') +
             '<div class="btns">' + (j.client_email ? '<a class="btn" href="mailto:' + esc(j.client_email) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(t) + '">' + icon('send', 18) + 'E-mail</a>' : '') +
             '<button type="button" class="btn" data-act="copyText" data-text="' + esc(t) + '">' + icon('copy', 18) + 'Копіювати</button></div>' +
@@ -1994,7 +2022,7 @@
         var link = inviteLink(tok);
         var text = 'Привіт' + (name ? ', ' + name : '') + '! Запрошую в програму ' + firm() + ': ' + link;
         openDlg('<div class="in"><h2>Запрошення</h2><div class="qr" role="img" aria-label="QR-код запрошення">' + qrSvg(link) + '</div><p class="hint" style="text-align:center">Колега сканує QR камерою телефона</p>' +
-          '<div class="bubble">' + esc(text) + '</div>' + (phone ? smsLinks(phone, text) : '<div class="btns"><a class="btn" href="sms:?body=' + encodeURIComponent(text) + '">SMS</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">WhatsApp</a></div>') +
+          '<div class="bubble" translate="no">' + esc(text) + '</div>' + (phone ? smsLinks(phone, text) : '<div class="btns"><a class="btn" href="sms:?body=' + encodeURIComponent(text) + '">SMS</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">WhatsApp</a></div>') +
           '<button type="button" class="btn" data-act="copyText" data-text="' + esc(link) + '">' + icon('copy', 18) + 'Копіювати посилання</button><button class="btn dark" data-close>Готово</button></div>');
       }
       ACT = {
@@ -2093,6 +2121,11 @@
             toast('Сповіщення увімкнено'); viewSettings();
           });
         },
+        lang: function (el) {
+          var l = el.dataset.v;
+          if (l === I18N.lang) return;
+          return api('PATCH', 'me', { lang: l }).then(function () { ME.user.lang = l; I18N.set(l); });
+        },
         testPush: function () { return api('POST', 'push/test').then(function (r) { toast(r.sent ? 'Надіслано — зачекайте кілька секунд' : 'Немає підписаних телефонів'); }); },
         install: function () { if (installPrompt) { installPrompt.prompt(); installPrompt = null; } },
         pass: function () {
@@ -2113,6 +2146,7 @@
         }
       };
       var html = top('Налаштування', '#/more', ME.user.name + ' · ' + ROLE[ME.user.role]);
+      html += '<section class="card"><b>Мова програми</b><span class="small muted">Для вас на всіх телефонах. Документи для клієнтів завжди чеською.</span>' + langSwitch() + '</section>';
       html += '<section class="card"><div class="row-between" style="align-items:center"><span><b>Сповіщення на телефон</b><br><span class="small muted">' +
         (push === 'unsupported' ? 'Цей браузер не підтримує. Встановіть програму на головний екран у Chrome.' : 'Нова заявка з сайту, передані виклики') + '</span></span>' +
         (push !== 'unsupported' ? '<button type="button" class="switch" role="switch" aria-checked="' + (push === 'on') + '" aria-label="Сповіщення" data-act="push"></button>' : '') + '</div>' +
@@ -2141,7 +2175,7 @@
         html += '<form id="bk" class="section"><span class="label">Онлайн-запис на сайті</span>' +
           '<label class="check"><input type="checkbox" name="booking_on"' + (s.booking_on === '0' ? '' : ' checked') + '> Клієнт може вибрати час у формі на сайті</label>' +
           '<span class="small muted">Робочі дні</span><div class="wdays">' +
-          ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map(function (n, i) { return '<label class="check"><input type="checkbox" name="bday" value="' + (i + 1) + '"' + (bDays.indexOf(String(i + 1)) >= 0 ? ' checked' : '') + '> ' + n + '</label>'; }).join('') + '</div>' +
+          DAYS.slice(1).concat(DAYS[0]).map(function (n, i) { return '<label class="check"><input type="checkbox" name="bday" value="' + (i + 1) + '"' + (bDays.indexOf(String(i + 1)) >= 0 ? ' checked' : '') + '> ' + n + '</label>'; }).join('') + '</div>' +
           fld('Часові вікна (години)', 'booking_windows', s.booking_windows == null ? '8-10, 10-12, 13-15, 15-17' : s.booking_windows, 'text', 'placeholder="8-10, 10-12, 13-15, 15-17"') +
           '<div class="grid2">' + fld('Днів наперед', 'booking_ahead', s.booking_ahead || '7', 'number', 'inputmode="numeric" min="1" max="30"') +
           fld('Заявок на одне вікно', 'booking_capacity', s.booking_capacity || '1', 'number', 'inputmode="numeric" min="1" max="10"') + '</div>' +
@@ -2243,7 +2277,7 @@
     [/^#\/vypocet$/, function (q) { return scriptsReady().then(function () { return window.VI_CALC(q); }); }, { tab: 'more' }]
   ];
 
-  function refreshMe() { return api('GET', 'me').then(function (m) { ME = m; }); }
+  function refreshMe() { return api('GET', 'me').then(function (m) { ME = m; syncLang(); }); }
 
   function render() {
     var id = ++renderId;
@@ -2275,7 +2309,8 @@
   window.VI = {
     api: api, esc: esc, kc: kc, icon: icon, page: page, top: top, fld: fld, seg: seg, toast: toast, go: go,
     openDlg: openDlg, dlgButtons: dlgButtons, confirmDlg: confirmDlg, shareDlg: shareDlg, dlg: dlg, app: app,
-    setAct: function (a) { ACT = a; }, getAct: function () { return ACT; }, me: function () { return ME; }, calcList: calcList, money: money, shortDate: shortDate, timeOf: timeOf
+    setAct: function (a) { ACT = a; }, getAct: function () { return ACT; }, me: function () { return ME; }, calcList: calcList, money: money, shortDate: shortDate, timeOf: timeOf,
+    t: I18N.t, lang: I18N.lang
   };
 
   window.addEventListener('hashchange', render);
@@ -2283,5 +2318,6 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(function () {});
   // The first screen waits for all scripts: on a slow network the login check can answer
   // before calc.js (≈ 0,5 MB) has arrived, and the calculator opened by a link would be missing.
-  scriptsReady().then(render);
+  // In Czech it also waits for the dictionary, so the first screen is not shown in Ukrainian for a moment.
+  Promise.all([scriptsReady(), I18N.ready]).then(render);
 })();

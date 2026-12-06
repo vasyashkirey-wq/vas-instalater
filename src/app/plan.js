@@ -502,6 +502,8 @@
   function tid() { uidN++; return 't' + Date.now().toString(36).slice(-4) + uidN.toString(36) + Math.random().toString(36).slice(2, 5); }
   function R(name, x, y, w, l, o) {
     o = o || {};
+    var I = window.VI_I18N;
+    if (I && I.lang === 'cs') name = window.VI.roomCz ? window.VI.roomCz(name) : I.t(name);   // the worker reads the app in Czech: Czech room names
     var ext = {};
     Object.keys(o.ext || {}).forEach(function (s) { ext['0' + s] = o.ext[s]; });
     return { id: tid(), name: name, g: [{ x: x, y: y, w: w, l: l }], area: r2(w * l), h: o.h || 2.6, t: o.t != null ? o.t : 20, rads: o.rads || 1, level: o.lv || 0,
