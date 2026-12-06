@@ -889,6 +889,40 @@
     else if (r.radPath) r.rooms.forEach(function (x) { if (x.rad > 0 && r.radPath[x.r.id] != null) rows.push({ id: x.r.id, name: x.r.name, ql: flowLs(x.rad / x.n), loss: r.radPath[x.r.id] }); });
     return rows;
   }
+  // ---- comparison with another calculation (TechCON, Protech, the designer's project): room by room ----
+  // The firm types the other program's room losses next to ours; within ±10 % is a match, over ±20 % needs a look.
+  var REF_SRC = ['TechCON', 'Protech – Tepelné ztráty', 'DEK – Tepelné ztráty', 'TZB-info', 'Projektová dokumentace'];
+  function refOf() { var R = S.heat.ref; return R && typeof R === 'object' ? R : {}; }
+  function refCalc(hr) {
+    var R = refOf(), rr = R.rooms || {};
+    var rows = hr.rooms.map(function (x) { var t = num(rr[x.r.id], 0); return { r: x.r, our: x.q, their: t > 0 ? t : null, dev: t > 0 ? (x.q - t) / t : null }; });
+    var got = rows.filter(function (x) { return x.their; }), tTot = num(R.total, 0);
+    var our = got.length ? got.reduce(function (s, x) { return s + x.our; }, 0) : hr.total, their = got.length ? got.reduce(function (s, x) { return s + x.their; }, 0) : tTot;
+    if (tTot > 0 && got.length === rows.length) their = tTot;   // the other program's own total wins when every room is typed
+    if (tTot > 0 && !got.length) our = hr.total;
+    return { src: R.src || '', rows: rows, got: got.length, n: rows.length, our: our, their: their, dev: their > 0 ? (our - their) / their : null,
+      ok: got.filter(function (x) { return Math.abs(x.dev) <= 0.1; }).length, far: got.filter(function (x) { return Math.abs(x.dev) > 0.2; }).length };
+  }
+  function devChip(d) {
+    if (d == null) return '';
+    var a = Math.abs(d), col = a <= 0.1 ? '#1F5C38;background:#E3F1E8' : a <= 0.2 ? '#92400E;background:#FEF3C7' : '#B42318;background:#FDECEA';
+    return '<span class="chip" style="color:' + col + '">' + (d > 0 ? '+' : d < 0 ? '−' : '') + Math.round(a * 100) + ' %</span>';
+  }
+  function refHtml(hr) {
+    var R = refOf(), c = refCalc(hr), rr = R.rooms || {}, open = c.got > 0 || num(R.total, 0) > 0;
+    return '<details class="card" id="hRef" style="padding:12px"' + (open ? ' open' : '') + '><summary style="font-weight:800;cursor:pointer">Звірка з іншим розрахунком' + (c.dev != null ? ' ' + devChip(c.dev) : '') + '</summary>' +
+      '<p class="small muted" style="margin:8px 0">Маєте розрахунок цього ж будинку з TechCON, Protech чи від проєктанта? Впишіть його тепловтрати — побачите, де числа розходяться і чому.</p>' +
+      '<label class="f">Чим рахували<input data-bind="heat.ref.src" data-text value="' + esc(c.src) + '" list="refSrc" placeholder="Напр.: TechCON"></label><datalist id="refSrc">' + REF_SRC.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+      '<div class="list">' + c.rows.map(function (x) {
+        return '<div class="li" style="gap:8px"><span class="grow" style="min-width:0"><span class="t">' + esc(x.r.name) + '</span><span class="s">у нас ' + czInt(x.our) + ' Вт</span></span>' + devChip(x.dev) +
+          '<input data-bind="heat.ref.rooms.' + x.r.id + '" data-blank value="' + esc(rr[x.r.id] == null ? '' : rr[x.r.id]) + '" inputmode="numeric" placeholder="Вт" aria-label="' + esc(x.r.name) + ' — Вт за іншим розрахунком" style="width:84px;min-height:40px"></div>';
+      }).join('') + '</div>' +
+      bindInput('Разом за іншим розрахунком, Вт (якщо по кімнатах немає)', 'heat.ref.total', R.total == null ? '' : R.total, 'data-blank inputmode="numeric" placeholder="напр. 8450"') +
+      (c.dev != null ? '<div class="dark-card" style="margin-top:8px"><div class="row-between"><span class="muted">' + (c.got ? 'Кімнати з числами (' + c.got + ' з ' + c.n + ')' : 'Будинок разом') + '</span><b>' + czInt(c.our) + ' / ' + czInt(c.their) + ' Вт</b></div>' +
+        '<span class="small">Наш розрахунок ' + (Math.abs(c.dev) < 0.005 ? 'збігається' : (c.dev > 0 ? 'більший' : 'менший') + ' на ' + Math.round(Math.abs(c.dev) * 100) + ' %') + (c.src ? ' за ' + esc(c.src) : '') +
+        (c.got ? '. У межах ±10 %: ' + c.ok + ' з ' + c.got + (c.far ? ', понад ±20 %: ' + c.far : '') : '') + '.</span></div>' : '') +
+      '<span class="hint">Звідки зазвичай різниця: мороз θe (−12 / −15 / −18 °C) і температури кімнат; внутрішні чи зовнішні розміри; теплові мости (ΔU<sub>tb</sub> чи ψ по стиках); повітрообмін n і щільність n50; підлога на ґрунті (U<sub>equiv</sub>); температура сусідніх і неопалюваних приміщень; чи віднято вікна від стін. Звірка йде в документ для клієнта.</span></details>';
+  }
   function balanceHtml(r) {
     var rows = balanceRows(r);
     if (!rows.length) return '';
@@ -967,6 +1001,7 @@
         (num(H.tf, 70) > num(S.floor.tf, 35) + 5 ? 'Радіатори — ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C, підлога — ' + num(S.floor.tf, 35) + '/' + num(S.floor.tr, 30) + ' °C. Потрібен змішувальний вузол (клапан + насос) і запобіжний термостат для підлоги. Склад — у вкладці «Тепла підлога».'
           : 'Котел працює на низькій температурі (' + num(H.tf, 70) + ' °C) — підлогу можна підключити без змішування, але радіатори мають бути більші (програма вже порахувала їх на ' + num(H.tf, 70) + '/' + num(H.tr, 55) + ' °C).') +
         '</span><button type="button" class="btn sm" data-act="mode" data-v="floor">До теплої підлоги</button></section>' : '') +
+      refHtml(r) +
       modelCard('kotel', 'kotel', checksKotel) +
       (r.totalRad > 0 ? modelCard('pump', 'cerpadlo', checksPump(r.pumpKpa, r.flowM3h)) : '') +
       (r.rooms.some(function (x) { return x.rad > 0; }) ? '<details class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Моделі радіаторів по кімнатах (пошук і перевірка)</summary>' +
@@ -2736,7 +2771,7 @@
   }
   function planCtx() {
     var p = P();
-    return { rooms: S.heat.rooms, te: tOut(), U: uPlan(), tb: tbU(), H: num(p.h, 2.9), kind: p.kind, flat: p.flat, flatFl: num(p.flat && p.flat.fl, 1), roof: p.roof, levels: levels(), wt: wallT() / 100, wi: 0.15 };
+    return { rooms: S.heat.rooms, te: tOut(), tm: cityOf()[3][0], U: uPlan(), tb: tbU(), H: num(p.h, 2.9), kind: p.kind, flat: p.flat, flatFl: num(p.flat && p.flat.fl, 1), roof: p.roof, levels: levels(), wt: wallT() / 100, wi: 0.15 };
   }
   // outer wall thickness, cm: the plan is drawn with inner sizes, heat loss counts the outer ones (ČSN 73 0540-4); 0 — inner sizes
   function wallT() { var p = P(), v = p.wt; return v == null || v === '' ? (p.kind === 'flat' ? 30 : 40) : Math.max(0, Math.min(120, num(v, 0))); }
@@ -3922,12 +3957,17 @@
     var tem = Number(K.tem) || autoTem(), col = tem === 12 ? 2 : tem === 15 ? 4 : 3;
     var tes = city[col][0], d = city[col][1], D = d * (ti - tes);
     var ei = 0.85, et = K.setback ? 0.9 : 1, ed = 1, eps = ei * et * ed;
-    var qh = lossKw > 0 && ti > teUsed ? 24 * eps * lossKw * D / (ti - teUsed) : 0;
+    var qh0 = lossKw > 0 && ti > teUsed ? 24 * eps * lossKw * D / (ti - teUsed) : 0;
     var people = Math.max(0, num(K.people, 0) || num(S.boiler.people, 4));
-    var qtv = K.dhw ? people * 0.04 * 1.163 * 45 * 365 * 1.3 : 0;     // 40 l/os·den 55 °C, ztráty 30 % (ČSN 06 0320)
+    var qtvAll = people * 0.04 * 1.163 * 45 * 365 * 1.3, qtv = K.dhw ? qtvAll : 0;     // 40 l/os·den 55 °C, ztráty 30 % (ČSN 06 0320)
     var tf = hr.totalRad > 0 ? num(S.heat.tf, 70) : hr.totalFl > 0 ? num(S.floor.tf, 35) : num(S.heat.tf, 55);
+    // real consumption: the bills of this house, else the firm's coefficient from earlier houses (if the owner set one)
+    var bill = billCalc(K, qh0, qtvAll, tf, lossKw), fe = firmEnergy(), cal = null;
+    if (bill && bill.ok && K.bills.apply) cal = { k: bill.k, src: 'bills' };
+    else if (num(fe.calib, 0) >= 0.3 && num(fe.calib, 0) <= 2 && K.firmCal !== false) cal = { k: num(fe.calib, 1), src: 'firm', n: num(fe.calib_n, 0) };
+    var qh = cal ? qh0 * cal.k : qh0;
     var rows = SYSTEMS.map(function (x) {
-      var eta = x[4] === 'scop' ? scopFor(tf) : x[4] === 'cond' ? (tf <= 55 ? 0.95 : 0.9) : x[4];
+      var eta = etaOf(x, tf);
       var energy = qh / eta + qtv / x[5];
       var kwh = priceOf(x[3], 'kwh'), fix = priceOf(x[3], 'fix');
       var cost = energy * kwh + fix;
@@ -3945,7 +3985,97 @@
       x.payback = x.isBase ? null : x.save > 0 ? net / x.save : Infinity;
       x.total = net + years * x.cost;
     });
-    return { city: city, tem: tem, tes: tes, d: d, D: D, ti: ti, te: teUsed, eps: eps, et: et, lossKw: lossKw, manual: manual, qh: qh, qtv: qtv, people: people, tf: tf, rows: rows, base: base, years: years };
+    return { city: city, tem: tem, tes: tes, d: d, D: D, ti: ti, te: teUsed, eps: eps, et: et, lossKw: lossKw, manual: manual, qh: qh, qh0: qh0, qtv: qtv, qtvAll: qtvAll, people: people, tf: tf, rows: rows, base: base, years: years, bill: bill, cal: cal };
+  }
+  function etaOf(x, tf) { return x[4] === 'scop' ? scopFor(tf) : x[4] === 'cond' ? (tf <= 55 ? 0.95 : 0.9) : x[4]; }
+
+  // ---- real consumption from the bills (vyúčtování): what the house really takes against the calculation ----
+  // Energy billed → minus household electricity / gas cooker → minus hot water (the same 40 l/person as above,
+  // through the hot water efficiency) → × efficiency (SCOP) of what heated = heat for heating. k = that / calculated.
+  // k × design heat loss = the power the house really asks for at the design frost (the «consumption method»).
+  var FUEL = {
+    gas_m3: ['Газ, м³', 10.55, 'gas', 'm³', 'zemní plyn'],            // spalné teplo ≈ 10,55 kWh/m³ — as the Czech gas bills count
+    gas_kwh: ['Газ, кВт·год (з vyúčtování)', 1, 'gas', 'kWh', 'zemní plyn'],
+    el: ['Електрика, кВт·год', 1, 'el', 'kWh', 'elektřina'],
+    pel: ['Пелети, т', 4900, 'pel', 't', 'pelety'],                // ≈ 4,9 kWh/kg (ČSN EN ISO 17225-2, A1)
+    wood: ['Дрова, prm (складений м³)', 1700, 'wood', 'prm', 'palivové dřevo']   // suché smíšené dřevo, ≈ 1 700 kWh/prm
+  };
+  var FUEL_SYS = { gas: ['gas_old', 'gas_cond'], el: ['hp', 'el_direct'], pel: ['pellets'], wood: ['wood'] };
+  function billSys(K) {
+    var B = K.bills || {}, f = FUEL[B.fuel] || FUEL.gas_m3, ok = FUEL_SYS[f[2]];
+    return ok.indexOf(B.sys) >= 0 ? B.sys : ok.indexOf(K.base) >= 0 ? K.base : ok[0];
+  }
+  function billCalc(K, qh0, qtvAll, tf, lossKw) {
+    var B = K.bills;
+    if (!B || !(num(B.amount, 0) > 0)) return null;
+    var f = FUEL[B.fuel] || FUEL.gas_m3, sys = SYK[billSys(K)];
+    var billed = num(B.amount, 0) * f[1];
+    var home = f[2] === 'el' ? (setVal(B, 'home') ? num(B.home, 0) : 2500) : 0;
+    var cook = f[2] === 'gas' && B.cook ? 400 : 0;
+    var dhw = B.dhw !== false ? qtvAll / sys[5] : 0;
+    var eta = etaOf(sys, tf), left = billed - home - cook - dhw, heat = Math.max(0, left) * eta;
+    var k = qh0 > 0 ? heat / qh0 : 0;
+    return { ok: heat > 0 && qh0 > 0 && k > 0.2 && k < 3, billed: billed, home: home, cook: cook, dhw: dhw, eta: eta, heat: heat, k: k, kw: k * lossKw, sys: sys, fuel: f, empty: left <= 0 };
+  }
+  function objWord(n) { var a = Math.abs(n) % 100, c = a % 10; return a > 10 && a < 20 ? 'об’єктів' : c === 1 ? 'об’єкт' : c > 1 && c < 5 ? 'об’єкти' : 'об’єктів'; }
+  // the firm's coefficient: median of «real ÷ calculated» over every saved house with bills (owner / partner)
+  function setFirmCal(k, n) {
+    var e = firmEnergy();
+    e.calib = k ? Math.round(Math.min(2, Math.max(0.3, k)) * 1000) / 1000 : 0;
+    e.calib_n = k ? n : 0;
+    return VI.api('PATCH', 'settings', { energy: e }).then(function (ns) {
+      var me = VI.me(); if (me) me.settings = ns;
+      VI.toast(k ? 'Коефіцієнт фірми × ' + d2(e.calib) + ' застосовано' : 'Коефіцієнт фірми вимкнено'); draw();
+    });
+  }
+  function calFirmDlg() {
+    return VI.api('GET', 'calcs/calibration').then(function (r) {
+      var fe = firmEnergy(), cur = num(fe.calib, 0) >= 0.3 ? num(fe.calib, 0) : 0;
+      var stop = cur ? '<button type="button" class="btn" data-calstop>Вимкнути</button>' : '';
+      var rows = r.list.map(function (x) {
+        return '<div class="row-between" style="gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#E5E7EB)"><span style="min-width:0">' + esc(x.title || 'Розрахунок') +
+          '<br><small class="muted">' + esc([x.client_name, x.job_address].filter(Boolean).join(' · ') || ('№ ' + x.id)) + '</small></span><b style="white-space:nowrap">× ' + d2(x.k) + '</b></div>';
+      }).join('');
+      VI.openDlg('<form><h2>Коефіцієнт фірми з фактур</h2>' +
+        (r.n ? '<p class="hint" style="margin:0 0 6px">Будинки, де вписали реальне споживання: скільки беруть насправді від розрахунку.</p>' + rows +
+          '<div class="dark-card" style="margin-top:10px"><div class="row-between"><span class="muted">Медіана з ' + r.n + '</span><b style="font-size:20px">× ' + d2(r.median) + '</b></div>' +
+          '<div class="row-between"><span class="muted">Середнє</span><b>× ' + d2(r.mean) + '</b></div></div>' +
+          '<p class="hint">Коефіцієнт змінює тільки річну вартість і окупність у розрахунках без власних фактур (у кожному його можна вимкнути). Тепловтрати й потужність котла далі за ČSN EN 12831.' + (r.n < 3 ? ' Поки мало будинків — надійніше від трьох.' : '') + '</p>'
+          : '<div class="empty">Ще немає розрахунку з фактурами. Відкрийте будинок, де вже живуть, і впишіть рік споживання у «Звірка з фактурами».</div>') +
+        (cur ? '<p class="small" style="margin:6px 0 0">Зараз діє × ' + d2(cur) + (num(fe.calib_n, 0) ? ' (' + num(fe.calib_n, 0) + ' ' + objWord(num(fe.calib_n, 0)) + ')' : '') + '</p>' : '') +
+        (r.n ? VI.dlgButtons('Застосувати × ' + d2(Math.min(2, Math.max(0.3, r.median))), stop) : '<div class="btns">' + stop + '<button type="button" class="btn" data-close>Закрити</button></div>') + '</form>',
+        function () { return setFirmCal(r.median, r.n); });
+      var b = document.querySelector('#dlg [data-calstop]');
+      if (b) b.onclick = function () { b.disabled = true; setFirmCal(0, 0).then(function () { var d = document.getElementById('dlg'); if (d && d.open) d.close(); }, function (e) { b.disabled = false; VI.toast(e.message); }); };
+    });
+  }
+  function billsHtml(K, r) {
+    var B = K.bills || {}, b = r.bill, f = FUEL[B.fuel] || FUEL.gas_m3, sysK = billSys(K);
+    var html = '<details class="card" id="cBills" style="padding:12px"' + (num(B.amount, 0) > 0 ? ' open' : '') + '><summary style="font-weight:800;cursor:pointer">Звірка з фактурами — реальне споживання' + (b && b.ok ? ' <span class="chip">× ' + d2(b.k) + '</span>' : '') + '</summary>' +
+      '<p class="small muted" style="margin:8px 0">Будинок, де вже живуть: впишіть, скільки спалили за рік (з vyúčtování, найкраще середнє за 2–3 роки). Програма порівняє з розрахунком і покаже, яку потужність будинок бере насправді.</p>' +
+      '<div class="grid2"><label class="f">Що в рахунку<select data-bind="cost.bills.fuel">' + Object.keys(FUEL).map(function (k) { return '<option value="' + k + '"' + ((B.fuel || 'gas_m3') === k ? ' selected' : '') + '>' + esc(FUEL[k][0]) + '</option>'; }).join('') + '</select></label>' +
+      bindInput('За рік, ' + f[3], 'cost.bills.amount', B.amount == null ? '' : B.amount, 'data-blank placeholder="напр. ' + (f[3] === 'm³' ? '1 650' : f[3] === 't' ? '4,5' : f[3] === 'prm' ? '12' : '17 000') + '"') + '</div>' +
+      '<label class="f">Чим опалювали<select data-bind="cost.bills.sys">' + FUEL_SYS[f[2]].map(function (k) { return '<option value="' + k + '"' + (k === sysK ? ' selected' : '') + '>' + esc(SYK[k][1]) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="check"><input type="checkbox" data-bind="cost.bills.dhw"' + (B.dhw !== false ? ' checked' : '') + '> У рахунку й гаряча вода (' + r.people + ' ос.)</label>' +
+      (f[2] === 'gas' ? '<label class="check"><input type="checkbox" data-bind="cost.bills.cook"' + (B.cook ? ' checked' : '') + '> І газова плита (≈ 40 м³, 400 кВт·год за рік)</label>' : '') +
+      (f[2] === 'el' ? bindInput('Відняти побут (світло, техніка), кВт·год за рік', 'cost.bills.home', setVal(B, 'home') ? B.home : '', 'data-blank placeholder="2 500"') : '');
+    if (b && b.ok) {
+      var pct = Math.round((b.k - 1) * 100);
+      html += '<div class="dark-card" style="margin-top:8px">' +
+        '<div class="row-between"><span class="muted">Тепло на опалення</span><b style="white-space:nowrap">' + czInt(b.heat) + ' кВт·год</b></div>' +
+        '<span class="small muted">' + czInt(b.billed) + ' кВт·год у рахунку' + (b.home ? ' − побут ' + czInt(b.home) : '') + (b.cook ? ' − плита ' + czInt(b.cook) : '') + (b.dhw ? ' − гаряча вода ' + czInt(b.dhw) : '') + ', × ' + (b.sys[4] === 'scop' ? 'SCOP ' + d1(b.eta) : 'ККД ' + Math.round(b.eta * 100) + ' %') + '</span>' +
+        '<div class="row-between"><span class="muted">За розрахунком</span><b style="white-space:nowrap">' + czInt(r.qh0) + ' кВт·год</b></div>' +
+        '<div class="row-between" style="margin-top:4px"><span class="muted">Будинок бере насправді<br><small>' + (pct ? (pct > 0 ? 'більше' : 'менше') + ' на ' + Math.abs(pct) + ' %' : 'як за розрахунком') + '</small></span><b style="font-size:24px;white-space:nowrap">× ' + d2(b.k) + '</b></div>' +
+        '<div class="row-between"><span class="muted">Потужність за споживанням</span><b style="white-space:nowrap">≈ ' + d1(b.kw) + ' кВт</b></div>' +
+        '<span class="small muted">За розрахунком ČSN EN 12831: ' + d1(r.lossKw) + ' кВт на мороз ' + czT(r.te) + ' °C.</span></div>' +
+        '<p class="small" style="margin:8px 0">' + (b.k < 0.7 ? 'Будинок бере помітно менше, ніж за розрахунком. Так буває: люди, техніка й сонце догрівають, частину кімнат тримають холоднішими, а сильний мороз триває кілька днів на рік. Якщо різниця дуже велика, перевірте U стін і вікон у розрахунку і чи не топили ще чимось (камін, кондиціонер).'
+          : b.k <= 1.15 ? 'Розрахунок добре сходиться з реальністю.'
+          : 'Будинок бере більше, ніж за розрахунком. Перевірте U, провітрювання (n), кількість людей і чи в рахунку немає ще чогось: басейн, сауна, майстерня, електромобіль.') +
+        ' Котел чи тепловий насос підбирайте за розрахунком ČSN EN 12831: він рахується на мороз. Потужність за фактурами показує, чи старий котел не завеликий, і допомагає не переплатити за тепловий насос.</p>' +
+        '<label class="check"><input type="checkbox" data-bind="cost.bills.apply"' + (B.apply ? ' checked' : '') + '> Рахувати вартість і окупність за реальним споживанням (× ' + d2(b.k) + ')</label>';
+    } else if (b && b.empty) html += '<div class="empty">Після гарячої води' + (b.home ? ' й побуту' : '') + ' на опалення нічого не лишилося — перевірте число з рахунку чи кількість людей.</div>';
+    if (VI.money()) html += '<button type="button" class="btn sm" data-act="calFirm" style="margin-top:8px">Коефіцієнт фірми з усіх фактур</button>';
+    return html + '</details>';
   }
   function costHtml() {
     var K = C(), r = calcCost(), hr = calcHeat();
@@ -3961,7 +4091,11 @@
     if (!(r.lossKw > 0)) return html + '<div class="empty">Додайте кімнати у вкладці «Опалення» або впишіть тепловтрати — і тут буде вартість опалення за рік.</div>';
     html += '<section class="dark-card"><div class="row-between"><span class="muted">Тепло на опалення за рік</span><b class="big-num" style="font-size:22px">' + czInt(r.qh) + ' кВт·год</b></div>' +
       (r.qtv ? '<div class="row-between"><span class="muted">Гаряча вода (' + r.people + ' ос.)</span><b>' + czInt(r.qtv) + ' кВт·год</b></div>' : '') +
-      '<span class="small muted">' + esc(r.city[0]) + ': ' + r.d + ' днів опалення, середня ' + r.tes.toFixed(1).replace('.', ',') + ' °C, ' + czInt(r.D) + ' градусо-днів · всередині ' + d1(r.ti) + ' °C · ε = ' + d2(r.eps) + '</span></section>';
+      '<span class="small muted">' + esc(r.city[0]) + ': ' + r.d + ' днів опалення, середня ' + r.tes.toFixed(1).replace('.', ',') + ' °C, ' + czInt(r.D) + ' градусо-днів · всередині ' + d1(r.ti) + ' °C · ε = ' + d2(r.eps) + '</span>' +
+      (r.cal ? '<span class="small" style="color:#8FD6A9">Скориговано × ' + d2(r.cal.k) + (r.cal.src === 'bills' ? ' — за фактурами цього будинку' : ' — коефіцієнт фірми з фактур' + (r.cal.n ? ' (' + r.cal.n + ' ' + objWord(r.cal.n) + ')' : '')) + '; за розрахунком ' + czInt(r.qh0) + ' кВт·год</span>' : '') + '</section>' +
+      (r.cal && r.cal.src === 'firm' || (K.firmCal === false && num(firmEnergy().calib, 0) >= 0.3) ? '<label class="check"><input type="checkbox" data-bind="cost.firmCal"' + (K.firmCal !== false ? ' checked' : '') + '> Коефіцієнт фірми з фактур (× ' + d2(num(firmEnergy().calib, 1)) + ')</label>' : '') +
+      billsHtml(K, r);
+    if (K.bills) K.bills.k = r.bill && r.bill.ok ? Math.round(r.bill.k * 1000) / 1000 : null;   // for the firm's coefficient across houses
     var list = r.rows.filter(function (x) { return x.on; }).sort(function (a, b) { return a.cost - b.cost; });
     var max = list.reduce(function (m, x) { return Math.max(m, x.cost); }, 1);
     html += '<section class="section"><span class="label">Скільки коштуватиме опалення</span><div class="list">' + list.map(function (x) {
@@ -4204,7 +4338,8 @@
         Object.keys(C().price).forEach(function (k) { if (setVal(C().price, k)) o[k] = Number(C().price[k]); });
         var merged = Object.assign(firmEnergy(), o);
         return VI.api('PATCH', 'settings', { energy: merged }).then(function (ns) { var me = VI.me(); if (me) me.settings = ns; C().price = {}; save(); VI.toast('Ціни збережено як типові для фірми'); draw(); });
-      }
+      },
+      calFirm: function () { return calFirmDlg(); }
     };
   }
 
@@ -4430,6 +4565,8 @@
         var uu = uPlan();
         sec.kv.push(['Součinitele prostupu tepla U', 'stěny ' + d2(uu.wall) + ' · okna ' + d2(uu.win) + ' · dveře ' + d2(uu.door) + ' · strop / střecha ' + d2(uu.roof) + ' · podlaha ' + d2(uu.floor) + ' · stěny k sousedům a nevytápěným prostorům ' + d2(uu.inner) + ' W/(m²·K)']);
         sec.p.push('Plochy stěn, oken, dveří, stropů a podlah jsou odečteny z půdorysu; konstrukce sousedící s vytápěným bytem počítají s 20 °C, s nevytápěnými prostory s teplotou podle ČSN 06 0210 (schodiště, sklep, garáž, půda).');
+        var gf = geoRooms().some(function (r) { var q = VP.loss(r, planCtx()); return q.gnd && q.gnd.fg2 != null; }) && VP.gndFloor(20, uu.floor, planCtx());
+        if (gf && gf.fg2 != null) sec.kv.push(['Podlaha na zemině (ČSN EN 12831, ČSN EN ISO 13370)', 'fg1 = 1,45 · fg2 = ' + d2(gf.fg2) + ' (θm,e = ' + d1(gf.tm) + ' °C) · Gw = 1,0 · Uequiv = ' + d2(gf.ue) + ' W/(m²·K) pro B′ = ' + d1(gf.B) + ' m (plocha ' + czInt(gf.A) + ' m², obvod ' + d1(gf.P) + ' m)']);
         if (wallT() > 0) sec.kv.push(['Rozměry konstrukcí', 'vnější (ČSN 73 0540-4, ČSN EN ISO 13789), tloušťka obvodových stěn ' + czInt(wallT()) + ' cm, vnitřních 15 cm']);
         var slr = geoRooms().filter(function (r) { return VP.slopeOf(r); });
         if (slr.length) sec.p.push('Podkrovní místnosti se šikmým stropem (' + slr.map(function (r) { var q = VP.slopeOf(r); return roomCz(r.name) + ': nadezdívka ' + d2(q.hk) + ' m, sklon ' + czInt(q.a) + '°'; }).join('; ') + ') – šikminy jsou započteny jako střecha, pod šikminou jen nadezdívka, objem místnosti zmenšen.');
@@ -4444,6 +4581,19 @@
         sec.kv.push(['Měrná ztráta (orientační metoda)', b.w + ' W/m² při 20 °C a výšce 2,6 m']);
       }
       sections.push(sec);
+      var rc = refCalc(hr);
+      if (rc.dev != null) {
+        var srcCz = rc.src || 'jiný výpočet';
+        sections.push({
+          h: 'Porovnání s jiným výpočtem',
+          p: ['Pro kontrolu byly tepelné ztráty porovnány s výpočtem stejného objektu (' + srcCz + '). Odchylka do ±10 % je u výpočtů podle ČSN EN 12831 obvyklá – vychází z rozdílných vstupů (výpočtová teplota, vnější / vnitřní rozměry, tepelné vazby, výměna vzduchu, podlaha na zemině), nikoli z chyby metody.'],
+          kv: [['Celkem tento výpočet / ' + srcCz, czInt(rc.our) + ' W / ' + czInt(rc.their) + ' W (' + (rc.dev > 0 ? '+' : rc.dev < 0 ? '−' : '') + d1(Math.abs(rc.dev * 100)) + ' %)']].concat(rc.got ? [['Místnosti v toleranci ±10 %', rc.ok + ' z ' + rc.got]] : []),
+          tables: rc.got ? [{ caption: 'Tepelné ztráty místností ve W: tento výpočet a ' + srcCz, head: ['Místnost', 'Tento', srcCz, 'Rozdíl'], num: [false, true, true, true],
+            rows: rc.rows.filter(function (x) { return x.their; }).map(function (x) { return [roomCz(x.r.name), czInt(x.our), czInt(x.their), (x.dev > 0 ? '+' : x.dev < 0 ? '−' : '') + d1(Math.abs(x.dev * 100)) + ' %']; }),
+            foot: ['Celkem', czInt(rc.our), czInt(rc.their), (rc.dev > 0 ? '+' : rc.dev < 0 ? '−' : '') + d1(Math.abs(rc.dev * 100)) + ' %'] }] : [],
+          warn: rc.far ? ['Místnosti s odchylkou nad 20 % (' + rc.rows.filter(function (x) { return x.their && Math.abs(x.dev) > 0.2; }).map(function (x) { return roomCz(x.r.name); }).join(', ') + ') – ověřit vstupní údaje obou výpočtů.'] : []
+        });
+      }
       var lts = hr.rooms.some(function (x) { return isGeo(x.r); }) ? layTables() : [];
       if (lts.length) sections.push({ h: 'Skladby konstrukcí', p: ['Součinitel prostupu tepla U = 1 / (Rsi + Σ d/λ + Rse) podle ČSN EN ISO 6946; návrhové hodnoty λ podle ČSN 73 0540-3 a technických listů výrobců. Požadované a doporučené hodnoty UN podle ČSN 73 0540-2.'], tables: lts });
     }
@@ -4572,14 +4722,17 @@
         p: ['Potřeba tepla pro vytápění podle denostupňové metody ČSN 38 3350: E = 24·ε·Φ·d·(θis − θes)/(θi − θe), ε = 0,85 (nesoučasnost infiltrace) × ' + d2(cr.et) + ' (vliv útlumu). Ceny energií včetně DPH a distribuce, stálé platby a servis za rok.' +
           (cr.qtv ? ' Teplá voda: 40 l/os. a den, ohřev z 10 na 55 °C, ztráty 30 %.' : '')],
         kv: [['Lokalita', cr.city[0] + ' (θe = ' + czT(cr.te) + ' °C)'], ['Otopné období', cr.d + ' dní, θes = ' + cr.tes.toFixed(1).replace('.', ',') + ' °C (tem = ' + cr.tem + ' °C)'], ['Denostupně D', czInt(cr.D) + ' K·den'],
-          ['Tepelná ztráta', d1(cr.lossKw) + ' kW'], ['Potřeba tepla – vytápění', czInt(cr.qh) + ' kWh/rok'], cr.qtv ? ['Potřeba tepla – teplá voda', czInt(cr.qtv) + ' kWh/rok (' + cr.people + ' os.)'] : null].filter(Boolean),
+          ['Tepelná ztráta', d1(cr.lossKw) + ' kW'], ['Potřeba tepla – vytápění', czInt(cr.qh) + ' kWh/rok' + (cr.cal ? ' (výpočet ' + czInt(cr.qh0) + ' kWh × ' + d2(cr.cal.k) + (cr.cal.src === 'bills' ? ' podle skutečné spotřeby)' : ' – koeficient firmy ze skutečných spotřeb)') : '')], cr.qtv ? ['Potřeba tepla – teplá voda', czInt(cr.qtv) + ' kWh/rok (' + cr.people + ' os.)'] : null].concat(cr.bill && cr.bill.ok ? [
+            ['Skutečná spotřeba (vyúčtování)', Number(C().bills.amount).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }).replace(/[\u00a0\u202f]/g, ' ') + ' ' + cr.bill.fuel[3] + '/rok – ' + cr.bill.fuel[4] + ', ' + czInt(cr.bill.billed) + ' kWh'],
+            ['Z toho na vytápění', czInt(cr.bill.heat) + ' kWh/rok (' + [cr.bill.home ? 'bez domácnosti ' + czInt(cr.bill.home) + ' kWh' : '', cr.bill.cook ? 'bez vaření ' + czInt(cr.bill.cook) + ' kWh' : '', cr.bill.dhw ? 'bez teplé vody ' + czInt(cr.bill.dhw) + ' kWh' : '', (cr.bill.sys[4] === 'scop' ? 'SCOP ' + d1(cr.bill.eta) : 'účinnost ' + Math.round(cr.bill.eta * 100) + ' %')].filter(Boolean).join(', ') + ')'],
+            ['Skutečnost / výpočet', '× ' + d2(cr.bill.k) + ' – výkon odpovídající spotřebě ≈ ' + d1(cr.bill.kw) + ' kW (výpočet ČSN EN 12831: ' + d1(cr.lossKw) + ' kW)']] : []).filter(Boolean),
         tables: [{ caption: 'Porovnání zdrojů tepla (cenová úroveň ' + new Date().toLocaleDateString('cs-CZ', { month: 'numeric', year: 'numeric' }).replace(/\s/g, '') + ')', head: ['Zdroj tepla', 'Účinnost / SCOP', 'Energie kWh/rok', 'Cena Kč/kWh', 'Stálé platby Kč', 'Náklady Kč/rok', 'Investice Kč', 'Návratnost'],
           num: [false, true, true, true, true, true, true, true],
           rows: list.map(function (x) {
             return [x.cz + (x.isBase ? ' (stávající)' : ''), x.scop ? 'SCOP ' + d1(x.eta) : Math.round(x.eta * 100) + ' %', czInt(x.energy), d2(x.kwh), czInt(x.fix), czInt(x.cost), x.isBase ? '—' : czInt(x.net) + (x.sub ? ' (po dotaci)' : ''),
               x.isBase ? '—' : x.payback === Infinity ? 'nevrátí se' : d1(x.payback) + ' let'];
           }) }],
-        warn: ['Odhad je orientační: skutečná spotřeba závisí na počasí, režimu vytápění a chování uživatelů; ceny energií se mění.']
+        warn: ['Odhad je orientační: skutečná spotřeba závisí na počasí, režimu vytápění a chování uživatelů; ceny energií se mění.'].concat(cr.bill && cr.bill.ok ? ['Zdroj tepla se dimenzuje podle tepelné ztráty ČSN EN 12831 (výpočtová venkovní teplota), ne podle spotřeby; skutečná spotřeba slouží ke kontrole výpočtu a k reálnějšímu odhadu nákladů.'] : [])
       });
     }
 
@@ -4680,8 +4833,10 @@
       }).join('') + '</div>';
     html += ({ plan: planHtml, water: waterPage, sewer: sewerHtml, heat: heatHtml, floor: floorHtml, boiler: boilerHtml, cost: costHtml, tools: toolsHtml }[S.mode] || waterPage)();
     if (S.mode !== 'cost') html += '<button type="button" class="btn dark big block" data-act="whole">' + icon('calc', 20) + 'Весь об’єкт у кошторис (матеріали й роботи)</button>';
-    var y = window.scrollY;
+    var y = window.scrollY, fold = {};   // a card opened or closed by hand stays so after the redraw
+    Array.prototype.forEach.call(VI.app.querySelectorAll('details[id]'), function (d) { fold[d.id] = d.open; });
     VI.app.innerHTML = VI.page(html);
+    Object.keys(fold).forEach(function (id) { var d = document.getElementById(id); if (d && d.tagName === 'DETAILS') d.open = fold[id]; });
     window.scrollTo(0, y);
     VI.setAct(Object.assign(modelActs(), planActs(), projActs(), {
       mode: function (el) { S.mode = el.dataset.v; save(); draw(); },
@@ -4737,6 +4892,7 @@
     var path = el.dataset.bind, v;
     if (el.type === 'checkbox') v = el.checked;
     else if (el.tagName === 'SELECT' || el.type === 'radio') v = el.value;
+    else if (el.hasAttribute('data-text')) v = String(el.value).trim().slice(0, 80);
     else if (el.hasAttribute('data-blank') && !String(el.value).trim()) v = '';
     else v = num(el.value, getPath(path));
     if (path.indexOf('cost.') === 0 && !S.cost) S.cost = costDefaults();
@@ -4762,5 +4918,6 @@
   };
   // for tests
   window.VI_CALC_TEST = { qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, lmtd: lmtd, calcCost: calcCost, roomCz: roomCz, opsFor: opsFor,
-    buildReport: buildReport, state: function () { return S; }, proj: function () { return PROJ; } };
+    buildReport: buildReport, state: function () { return S; }, proj: function () { return PROJ; }, calcHeat: calcHeat, refCalc: refCalc, FUEL: FUEL,
+    heatRooms: function () { return calcHeat().rooms.map(function (x) { return { id: x.r.id, name: x.r.name, q: x.q }; }); } };
 })();

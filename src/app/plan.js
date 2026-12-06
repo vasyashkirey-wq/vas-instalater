@@ -1,5 +1,5 @@
 /* Váš Instalatér — план квартири або будинку з розмірів (window.VI_PLAN).
-   Тут немає DOM: геометрія кімнат, тепловтрати з плану (ČSN EN 12831, спрощено; температури неопалюваних
+   Тут немає DOM: геометрія кімнат, тепловтрати з плану (ČSN EN 12831; підлога на ґрунті — fg1·fg2·Uequiv за ISO 13370; температури неопалюваних
    просторів — ČSN 06 0210), траси, шаблони, креслення SVG (вид зверху й аксонометрія), корекція фото плану
    (гомографія) і розбір даних далекоміра по Bluetooth.
    Кімната — один або кілька прямокутників у метрах: g: [{ x, y, w, l }], x, y — лівий верхній кут,
@@ -127,10 +127,43 @@
   function bOf(cls, ti, ctx, l, theta) {
     var dt = ti - ctx.te;
     if (!(dt > 0)) return 0;
-    if (cls === 'gnd') return 0.5;                      // floor / wall on the ground, simplified
+    if (cls === 'gnd') return 0.5;                      // a wall on the ground (heated basement), simplified; floors — gndFloor()
     var th = theta != null ? theta : thetaOf(cls, ctx, l);
     if (th == null) return 0;
     return clamp((ti - th) / dt, 0, 1);
+  }
+  // ---------- floor on the ground: ČSN EN 12831 (H_T,ig) with U_equiv by ČSN EN ISO 13370 ----------
+  // H_T,ig = fg1 · fg2 · A · U_equiv · Gw;  fg1 = 1,45 — the yearly swing of the outdoor temperature,
+  // fg2 = (θint − θm,e) / (θint − θe), θm,e — mean outdoor temperature of the heating season (ČSN 38 3350),
+  // Gw = 1,0 — ground water deeper than 1 m under the slab.
+  // U_equiv of a slab on the ground, ISO 13370: B′ = A / (0,5·P) of the whole ground floor (outer sizes),
+  // dt = w + λ·(Rsi + Rf + Rse), λ = 2,0 W/(m·K) (clay / silt), Rsi = 0,17, Rse = 0,04 m²K/W;
+  //   dt < B′: U = 2λ / (π·B′ + dt) · ln(π·B′/dt + 1);   dt ≥ B′ (well insulated): U = λ / (0,457·B′ + dt)
+  // In the plan the floor keeps its own U; b = fg1·fg2·U_equiv / U, so that A·U·b = fg1·fg2·A·U_equiv.
+  var LAMBDA_G = 2.0, RSI_F = 0.17, RSE_F = 0.04, FG1 = 1.45, GW = 1.0;
+  function uSlab(uFloor, B, w) {
+    var rf = Math.max(0, 1 / uFloor - RSI_F - RSE_F), dt = w + LAMBDA_G * (RSI_F + rf + RSE_F);
+    return dt < B ? 2 * LAMBDA_G / (Math.PI * B + dt) * Math.log(Math.PI * B / dt + 1) : LAMBDA_G / (0.457 * B + dt);
+  }
+  // the ground floor of the house as a whole: heated area and the perimeter to the outside / unheated spaces
+  function slabOf(ctx) {
+    var all = ctx.rooms || [], low = Math.min.apply(null, levelsOf(ctx, all)), A = 0, P = 0, wt = Math.max(0, num(ctx.wt, 0));
+    onLevel(all, low).forEach(function (r) {
+      if (r.nh) return;
+      A += area(r);
+      pieces(r, all).forEach(function (p) {
+        if (p.kind === 'free') { var c = (r.ext && r.ext[p.key]) || 'out'; if (c === 'out' || c === 'garage') P += p.len; }
+        else if (p.kind === 'room' && p.room.nh) P += p.len;
+      });
+    });
+    if (P > 0 && wt > 0) { A += P * wt + 4 * wt * wt; P += 8 * wt; }   // outer sizes of a compact plan
+    return { A: A, P: P, B: P > 0 ? A / (0.5 * P) : 0, w: wt > 0 ? wt : 0.3 };
+  }
+  function gndFloor(ti, uFloor, ctx) {
+    var te = ctx.te, tm = ctx.tm != null && isFinite(Number(ctx.tm)) ? Number(ctx.tm) : te + 16.3, s = slabOf(ctx);
+    if (!(s.B > 0.3) || !(uFloor > 0) || !(ti > te)) return { b: 0.5 };   // nothing to measure: the old simplification
+    var fg2 = clamp((ti - tm) / (ti - te), 0, 1), ue = uSlab(uFloor, s.B, s.w);
+    return { b: FG1 * fg2 * GW * ue / uFloor, fg1: FG1, fg2: fg2, gw: GW, ue: ue, B: s.B, A: s.A, P: s.P, tm: tm };
   }
   // all levels of the plan, low → high
   function levelsOf(ctx, all) {
@@ -273,7 +306,9 @@
       var outer = el === 'roof' ? (cls === 'out' || cls === 'attic') : (cls === 'gnd' || cls === 'out' || cls === 'cellar' || cls === 'garage');
       // external dimensions: the slab reaches the outer face of the outer walls and the axis of the internal ones
       var A = rest + (outer && wt > 0 && a > 0 ? ext.strip * rest / a : 0);
-      add(el, cls, A, outer ? (el === 'roof' ? U.roof : U.floor) : U.inner, bOf(cls, ti, ctx, L), el === 'roof' && outer);
+      var u = outer ? (el === 'roof' ? U.roof : U.floor) : U.inner, b = bOf(cls, ti, ctx, L);
+      if (el === 'floor' && cls === 'gnd') { res.gnd = gndFloor(ti, u, ctx); b = res.gnd.b; }
+      add(el, cls, A, u, b, el === 'roof' && outer);
     }
     var flat = ctx.kind === 'flat', fa = (ctx.flat && ctx.flat.above) || 'nb', fb = (ctx.flat && ctx.flat.below) || 'nb';
     surf('roof', 1, function (any) {
@@ -1220,7 +1255,7 @@
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
-    thetaOf: thetaOf, bOf: bOf, loss: loss, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,
     homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect

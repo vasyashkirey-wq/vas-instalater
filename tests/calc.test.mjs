@@ -386,3 +386,35 @@ test("offer in variants: the client compares, picks one and signs — it becomes
   assert.match(page, /✓ Potvrzeno/);
   void start;
 });
+
+test("real consumption: the firm's coefficient is the median of «real ÷ calculated» over the houses with bills", async () => {
+  // nothing typed yet in any calculation
+  let c = await ok(app("GET", "calcs/calibration", { cookie: owner }));
+  assert.equal(c.n, 0);
+  assert.equal(c.median, null);
+
+  const mk = async (title, bills, extra = {}) => (await ok(app("POST", "calcs", { cookie: owner, body: { title, job_id: extra.job, data: { cost: { bills } } } }))).id;
+  await mk("Dům A", { fuel: "gas_m3", amount: 1650, k: 1.25 }, { job: jobId });
+  await mk("Dům B", { fuel: "el", amount: 9000, k: 0.8 });
+  await mk("Dům C", { fuel: "pel", amount: 4.5, k: 1.05 });
+  await mk("Bez čísla", { fuel: "gas_m3", amount: "", k: null });   // bills opened, nothing to count
+  await mk("Překlep", { fuel: "gas_m3", amount: 99999, k: 7 });     // outside 0,2–3 → not believed
+  const gone = await mk("Smazaný", { fuel: "gas_m3", amount: 1500, k: 2.5 });
+  await ok(app("DELETE", `calcs/${gone}`, { cookie: owner }));
+
+  c = await ok(app("GET", "calcs/calibration", { cookie: master }));   // the whole team sees what the firm learnt
+  assert.equal(c.n, 3);
+  assert.deepEqual(c.list.map((x) => x.title).sort(), ["Dům A", "Dům B", "Dům C"]);
+  assert.equal(c.median, 1.05);
+  assert.equal(c.mean, Math.round(((1.25 + 0.8 + 1.05) / 3) * 1000) / 1000);
+  const a = c.list.find((x) => x.title === "Dům A");
+  assert.equal(a.fuel, "gas_m3");
+  assert.equal(a.amount, 1650);
+  assert.ok(a.client_name, "the client of the job is shown next to its number");
+  assert.equal(c.list.find((x) => x.title === "Dům B").data, undefined, "only the numbers, not the whole calculation");
+
+  // the owner stores it as the firm's coefficient (energy settings keep their prices)
+  const s = await ok(app("PATCH", "settings", { cookie: owner, body: { energy: { gas_kwh: 2.35, el_fix: 4800, calib: c.median, calib_n: c.n } } }));
+  assert.deepEqual(JSON.parse(s.energy), { gas_kwh: 2.35, el_fix: 4800, calib: 1.05, calib_n: 3 });
+  assert.equal((await app("GET", "calcs/calibration")).status, 401, "not without logging in");
+});

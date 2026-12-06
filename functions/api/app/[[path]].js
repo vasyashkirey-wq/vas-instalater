@@ -1382,6 +1382,23 @@ route("GET", "calcs", async ({ env, url }) => {
   return json((await env.DB.prepare(q + " ORDER BY k.updated_at DESC, k.id DESC LIMIT 200").bind(...args).all()).results);
 });
 
+// the firm's coefficient «real consumption ÷ calculated» from every calculation with the bills filled in
+route("GET", "calcs/calibration", async ({ env }) => {
+  const rows = (await env.DB.prepare(CALC_LIST.replace("SELECT k.id", "SELECT k.data, k.id") + ` AND k.data LIKE '%"bills"%' ORDER BY k.updated_at DESC LIMIT 500`).all()).results;
+  const list = [];
+  for (const r of rows) {
+    let b = null;
+    try { b = JSON.parse(r.data || "{}").cost?.bills; } catch { b = null; }
+    const k = Number(b?.k);
+    if (!b || !Number.isFinite(k) || k < 0.2 || k > 3) continue;
+    list.push({ id: r.id, title: r.title, client_name: r.client_name, job_address: r.job_address, k: Math.round(k * 1000) / 1000, fuel: str(b.fuel, 12), amount: Number(b.amount) || 0, updated_at: r.updated_at });
+  }
+  const ks = list.map((x) => x.k).sort((a, b) => a - b), n = ks.length;
+  const median = n ? (n % 2 ? ks[(n - 1) / 2] : (ks[n / 2 - 1] + ks[n / 2]) / 2) : null;
+  const mean = n ? ks.reduce((a, b) => a + b, 0) / n : null;
+  return json({ list, n, median: median == null ? null : Math.round(median * 1000) / 1000, mean: mean == null ? null : Math.round(mean * 1000) / 1000 });
+});
+
 route("GET", "calcs/:id", async ({ env, params }) => {
   const k = await loadCalc(env, params.id);
   if (!k) return fail(404, "Розрахунок не знайдено");
