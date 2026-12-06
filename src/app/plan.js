@@ -822,6 +822,201 @@
     return '';
   }
 
+  // ---------- DXF (AutoCAD R12, ASCII) for designers: walls, openings, rooms, dimensions, pipes, devices ----------
+  // sheets: [{ level, title, lines: [{ pts, ly, label }], marks, hatch }] — one floor plan each, placed side by side.
+  // Units mm (R12 has no unit variable: the title block says so), y up (the plan has y down).
+  // Text is ASCII with \U+XXXX for Czech letters, so the code page does not matter.
+  var DXF_LAYERS = [
+    ['A-STENA-OBVOD', 7, 'CONTINUOUS'], ['A-STENA-SOUSED', 8, 'CONTINUOUS'], ['A-STENA-VNITR', 7, 'CONTINUOUS'], ['A-OTVORY', 4, 'CONTINUOUS'],
+    ['A-MISTNOST', 7, 'CONTINUOUS'], ['A-SIKMINA', 8, 'DASHDOT'], ['A-KOTY', 8, 'CONTINUOUS'],
+    ['T-PRIVOD', 1, 'CONTINUOUS'], ['T-ZPATECKA', 5, 'DASHED'], ['T-PODLAHA', 30, 'CONTINUOUS'], ['T-TELESA', 30, 'CONTINUOUS'],
+    ['V-STUDENA', 5, 'CONTINUOUS'], ['V-TEPLA', 1, 'DASHED'], ['K-KANALIZACE', 32, 'CONTINUOUS'], ['ZARIZENI', 3, 'CONTINUOUS'],
+    ['POPIS', 7, 'CONTINUOUS'], ['RAZITKO', 7, 'CONTINUOUS']
+  ];
+  var DXF_LINE = { supply: 'T-PRIVOD', ret: 'T-ZPATECKA', cold: 'V-STUDENA', hot: 'V-TEPLA', sewer: 'K-KANALIZACE' };
+  function dxfText(t) {
+    return String(t == null ? '' : t).replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7E]/g, function (c) { return '\\U+' + ('000' + c.charCodeAt(0).toString(16).toUpperCase()).slice(-4); });
+  }
+  function toDxf(all, sheets, o) {
+    o = o || {};
+    var ctx = o.ctx || {}, wt = num(ctx.wt, 0) > 0 ? num(ctx.wt, 0) : 0.3, names = o.names || {}, st = o.stamp || {};
+    var E = [], ext = { x0: 1e12, y0: 1e12, x1: -1e12, y1: -1e12 }, OX = 0, OY = 0;
+    function f(v) { return String(Math.round(v * 100) / 100); }
+    function X(x) { return OX + x * 1000; }
+    function Y(y) { return OY - y * 1000; }
+    function grow(x, y) { ext.x0 = Math.min(ext.x0, x); ext.y0 = Math.min(ext.y0, y); ext.x1 = Math.max(ext.x1, x); ext.y1 = Math.max(ext.y1, y); }
+    function line(ly, a, b) { grow(X(a.x), Y(a.y)); grow(X(b.x), Y(b.y)); E.push('0', 'LINE', '8', ly, '10', f(X(a.x)), '20', f(Y(a.y)), '30', '0', '11', f(X(b.x)), '21', f(Y(b.y)), '31', '0'); }
+    function poly(ly, pts, closed, width) {
+      if (pts.length < 2) return;
+      E.push('0', 'POLYLINE', '8', ly, '66', '1', '10', '0', '20', '0', '30', '0', '70', closed ? '1' : '0');
+      if (width) E.push('40', f(width * 1000), '41', f(width * 1000));
+      pts.forEach(function (q) { grow(X(q.x), Y(q.y)); E.push('0', 'VERTEX', '8', ly, '10', f(X(q.x)), '20', f(Y(q.y)), '30', '0'); });
+      E.push('0', 'SEQEND', '8', ly);
+    }
+    function circle(ly, c, r) { grow(X(c.x) - r * 1000, Y(c.y) - r * 1000); grow(X(c.x) + r * 1000, Y(c.y) + r * 1000); E.push('0', 'CIRCLE', '8', ly, '10', f(X(c.x)), '20', f(Y(c.y)), '30', '0', '40', f(r * 1000)); }
+    // angles in degrees, counter-clockwise in DXF space (y up)
+    function arc(ly, c, r, a0, a1) { E.push('0', 'ARC', '8', ly, '10', f(X(c.x)), '20', f(Y(c.y)), '30', '0', '40', f(r * 1000), '50', f(a0), '51', f(a1)); }
+    // a: 'start' | 'middle' | 'end'; h — text height in m; rot — degrees
+    function text(ly, p, t, h, a, rot) {
+      t = dxfText(t);
+      if (!t) return;
+      grow(X(p.x), Y(p.y));
+      E.push('0', 'TEXT', '8', ly, '10', f(X(p.x)), '20', f(Y(p.y)), '30', '0', '40', f(h * 1000), '1', t);
+      if (rot) E.push('50', f(rot));
+      if (a === 'middle' || a === 'end') E.push('72', a === 'middle' ? '1' : '2', '11', f(X(p.x)), '21', f(Y(p.y)), '31', '0');
+    }
+    function rect(ly, x0, y0, x1, y1) { poly(ly, [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], true); }
+    // a wall side split around its openings: [[a, b], …] of solid wall
+    function solid(p, ops) {
+      var out = [], cur = p.a;
+      ops.slice().sort(function (u, v) { return u.a - v.a; }).forEach(function (q) { if (q.a > cur + EPS) out.push([cur, q.a]); cur = Math.max(cur, q.b); });
+      if (p.b > cur + EPS) out.push([cur, p.b]);
+      return out;
+    }
+    function opening(r, p, q, band) {
+      var op = q.op, t = op.t || 'win', A = pt(p, q.a), B = pt(p, q.b), th = band ? wt : 0.12;
+      var Ao = pt(p, q.a, band ? -wt : -th / 2), Bo = pt(p, q.b, band ? -wt : -th / 2), Ai = band ? A : pt(p, q.a, th / 2), Bi = band ? B : pt(p, q.b, th / 2);
+      line('A-OTVORY', Ai, Ao); line('A-OTVORY', Bi, Bo);
+      if (t === 'win' || t === 'bdoor') {
+        [0.35, 0.65].forEach(function (k) { line('A-OTVORY', { x: Ai.x + (Ao.x - Ai.x) * k, y: Ai.y + (Ao.y - Ai.y) * k }, { x: Bi.x + (Bo.x - Bi.x) * k, y: Bi.y + (Bo.y - Bi.y) * k }); });
+      }
+      if (t === 'door' || t === 'bdoor') {
+        // the leaf opens into the room: hinge at the start, swing as a quarter circle; wider than 1,25 m — two leaves
+        var ix = p.o === 'h' ? 0 : -p.n, iy = p.o === 'h' ? -p.n : 0;
+        var leaf = function (H, T) {
+          var w = Math.hypot(T.x - H.x, T.y - H.y), E2 = { x: H.x + ix * w, y: H.y + iy * w };
+          line('A-OTVORY', H, E2);
+          var angB = Math.atan2(-(T.y - H.y), T.x - H.x) * 180 / Math.PI, angE = Math.atan2(-(E2.y - H.y), E2.x - H.x) * 180 / Math.PI;
+          var d = ((angE - angB) % 360 + 360) % 360;
+          if (d <= 180) arc('A-OTVORY', H, w, angB, angE); else arc('A-OTVORY', H, w, angE, angB);
+        };
+        if (q.b - q.a > 1.25) { var M = pt(p, (q.a + q.b) / 2); leaf(A, M); leaf(B, M); } else leaf(A, B);
+      }
+      // the size of the opening: outside the building at outer walls, beside the wall inside
+      text('POPIS', pt(p, (q.a + q.b) / 2, band ? -(wt + 0.22) : 0.25), (t === 'win' ? 'O ' : 'D ') + Math.round(num(op.w, 0) * 1000) + (num(op.h, 0) > 0 ? '/' + Math.round(num(op.h, 0) * 1000) : ''), 0.1, 'middle', p.o === 'v' ? 90 : 0);
+    }
+    var seen = {};
+    function once(k) { if (seen[k]) return false; seen[k] = 1; return true; }
+    sheets.forEach(function (sh, si) {
+      var list = onLevel(all, sh.level || 0), bb = bbox(list) || { x0: 0, y0: 0, x1: 6, y1: 4 };
+      OX = si ? ext.x1 + 4000 - (bb.x0 - wt - 2) * 1000 : -(bb.x0 - wt - 2) * 1000;
+      OY = (bb.y0 - wt - 2) * 1000;
+      seen = {};
+      var tg = tags(all, sh.level || 0);
+      text('POPIS', { x: bb.x0 - wt, y: bb.y0 - wt - 1.9 }, sh.title || '', 0.3, 'start');
+      list.forEach(function (r) {
+        var ps = pieces(r, all);
+        ps.forEach(function (p) {
+          if (p.kind === 'self') return;
+          var ops = opsOn(r, p), segs = solid(p, ops);
+          if (p.kind === 'room') {
+            segs.forEach(function (sg) { var a = pt(p, sg[0]), b = pt(p, sg[1]); if (once([a.x, a.y, b.x, b.y].map(f).join(','))) line('A-STENA-VNITR', a, b); });
+            ops.forEach(function (q) { opening(r, p, q, false); });
+            return;
+          }
+          var cls = (r.ext && r.ext[p.key]) || 'out', ly = WALL_OUT[cls] ? 'A-STENA-OBVOD' : 'A-STENA-SOUSED';
+          var g = rects(r)[p.i], s0 = p.o === 'h' ? g.x : g.y, s1 = p.o === 'h' ? g.x + g.w : g.y + g.l;
+          segs.forEach(function (sg) {
+            var a0 = sg[0], b0 = sg[1];
+            // close the outside corner: extend the band where the perpendicular side of the rectangle is outside too
+            if (Math.abs(a0 - s0) < EPS && ps.some(function (q) { return q.i === p.i && q.kind === 'free' && q.o !== p.o && Math.abs(q.c - s0) < EPS && Math.abs((p.n > 0 ? q.b : q.a) - p.c) < EPS * 2; })) a0 -= wt;
+            if (Math.abs(b0 - s1) < EPS && ps.some(function (q) { return q.i === p.i && q.kind === 'free' && q.o !== p.o && Math.abs(q.c - s1) < EPS && Math.abs((p.n > 0 ? q.b : q.a) - p.c) < EPS * 2; })) b0 += wt;
+            poly(ly, [pt(p, a0, -wt / 2), pt(p, b0, -wt / 2)], false, wt);
+          });
+          ops.forEach(function (q) { opening(r, p, q, true); });
+        });
+        // sloped ceiling: the line where the slope meets the flat ceiling
+        var sl = slopeOf(r), gs = rects(r);
+        if (sl) Object.keys(sl.sides).forEach(function (key) {
+          var q = sl.sides[key], g = gs[q.i], d = q.d;
+          if (q.s === 't') line('A-SIKMINA', { x: g.x, y: g.y + d }, { x: g.x + g.w, y: g.y + d });
+          else if (q.s === 'b') line('A-SIKMINA', { x: g.x, y: g.y + g.l - d }, { x: g.x + g.w, y: g.y + g.l - d });
+          else if (q.s === 'l') line('A-SIKMINA', { x: g.x + d, y: g.y }, { x: g.x + d, y: g.y + g.l });
+          else line('A-SIKMINA', { x: g.x + g.w - d, y: g.y }, { x: g.x + g.w - d, y: g.y + g.l });
+        });
+        // floor heating: a meander in the room
+        if (sh.hatch && sh.hatch[r.id]) gs.forEach(function (g) {
+          var pts = [], yy = g.y + 0.2, k = 0;
+          while (yy < g.y + g.l - 0.2) { pts.push({ x: k % 2 ? g.x + g.w - 0.2 : g.x + 0.2, y: yy }, { x: k % 2 ? g.x + 0.2 : g.x + g.w - 0.2, y: yy }); yy += 0.3; k++; }
+          poly('T-PODLAHA', pts, false);
+        });
+        var c = biggest(r), cx = c.x + c.w / 2, cy = c.y + c.l / 2;
+        if (tg[r.id]) text('A-MISTNOST', { x: cx, y: cy - 0.32 }, tg[r.id], 0.14, 'middle');
+        text('A-MISTNOST', { x: cx, y: cy }, names[r.id] || r.name || '', 0.2, 'middle');
+        text('A-MISTNOST', { x: cx, y: cy + 0.3 }, fmt(area(r), 2) + ' m2' + (r.nh ? '' : ' · ' + fmt(num(r.t, 20), 0) + ' °C'), 0.14, 'middle');
+      });
+      (sh.lines || []).forEach(function (ln) {
+        if (!ln.pts || ln.pts.length < 2) return;
+        poly(DXF_LINE[ln.ly] || 'POPIS', ln.pts, false);
+        if (ln.label) {
+          var best = null;
+          for (var i = 1; i < ln.pts.length; i++) { var a = ln.pts[i - 1], b = ln.pts[i], len = Math.hypot(b.x - a.x, b.y - a.y); if (!best || len > best.len) best = { a: a, b: b, len: len }; }
+          var hor = Math.abs(best.b.y - best.a.y) < 1e-6;
+          if (best.len > 0.5) text('POPIS', { x: (best.a.x + best.b.x) / 2 + (hor ? 0 : -0.08), y: (best.a.y + best.b.y) / 2 + (hor ? -0.08 : 0) }, ln.label, 0.1, 'middle', hor ? 0 : 90);
+        }
+      });
+      (sh.marks || []).forEach(function (m) {
+        var c = { x: m.x, y: m.y };
+        if (m.kind === 'rad') { var len = Math.max(0.3, m.len || 1) / 2, th = 0.05; if (m.o === 'v') rect('T-TELESA', m.x - th, m.y - len, m.x + th, m.y + len); else rect('T-TELESA', m.x - len, m.y - th, m.x + len, m.y + th); }
+        else if (m.kind === 'boiler') { rect('ZARIZENI', m.x - 0.25, m.y - 0.2, m.x + 0.25, m.y + 0.2); text('ZARIZENI', { x: m.x, y: m.y + 0.06 }, m.label || 'K', 0.15, 'middle'); }
+        else if (m.kind === 'meter') { circle('ZARIZENI', c, 0.12); text('ZARIZENI', { x: m.x, y: m.y + 0.05 }, m.label || 'V', 0.12, 'middle'); }
+        else if (m.kind === 'stack') { circle('K-KANALIZACE', c, 0.11); line('K-KANALIZACE', { x: m.x - 0.08, y: m.y - 0.08 }, { x: m.x + 0.08, y: m.y + 0.08 }); line('K-KANALIZACE', { x: m.x + 0.08, y: m.y - 0.08 }, { x: m.x - 0.08, y: m.y + 0.08 }); }
+        else if (m.kind === 'fx') circle('ZARIZENI', c, 0.08);
+        else if (m.kind === 'riser') circle('T-PRIVOD', c, 0.05);
+        if (m.text) text('POPIS', { x: m.x + (m.dx != null ? m.dx / 50 : 0.15), y: m.y + (m.dy != null ? m.dy / 50 : 0.05) }, m.text, 0.1, m.a || 'start');
+      });
+      // dimension chains above and to the left: every room edge and the overall size, mm
+      if (list.length) {
+        var xs = [], ys = [];
+        list.forEach(function (r) { rects(r).forEach(function (g) { xs.push(g.x, g.x + g.w); ys.push(g.y, g.y + g.l); }); });
+        xs = uniq(xs); ys = uniq(ys);
+        var tk = 0.06;
+        function chainX(vals, y, h) {
+          line('A-KOTY', { x: vals[0] - 0.2, y: y }, { x: vals[vals.length - 1] + 0.2, y: y });
+          vals.forEach(function (v, i) {
+            line('A-KOTY', { x: v - tk, y: y + tk }, { x: v + tk, y: y - tk });
+            line('A-KOTY', { x: v, y: y - 0.12 }, { x: v, y: y + 0.12 });
+            if (i) text('A-KOTY', { x: (vals[i - 1] + v) / 2, y: y - 0.06 }, String(Math.round((v - vals[i - 1]) * 1000)), h, 'middle');
+          });
+        }
+        function chainY(vals, x, h) {
+          line('A-KOTY', { x: x, y: vals[0] - 0.2 }, { x: x, y: vals[vals.length - 1] + 0.2 });
+          vals.forEach(function (v, i) {
+            line('A-KOTY', { x: x - tk, y: v + tk }, { x: x + tk, y: v - tk });
+            line('A-KOTY', { x: x - 0.12, y: v }, { x: x + 0.12, y: v });
+            if (i) text('A-KOTY', { x: x - 0.06, y: (vals[i - 1] + v) / 2 }, String(Math.round((v - vals[i - 1]) * 1000)), h, 'middle', 90);
+          });
+        }
+        chainX(xs, bb.y0 - wt - 0.6, 0.12); chainX([xs[0], xs[xs.length - 1]], bb.y0 - wt - 1.1, 0.15);
+        chainY(ys, bb.x0 - wt - 0.6, 0.12); chainY([ys[0], ys[ys.length - 1]], bb.x0 - wt - 1.1, 0.15);
+      }
+      // title block (razítko) under the plan, right-aligned
+      var bx1 = bb.x1 + wt, bx0 = bx1 - 7, by0 = bb.y1 + wt + 1, rows = [['Firma', st.firm], ['Akce', st.object], ['Výkres', sh.title], ['Číslo', (st.number || '') + (st.number ? '/' : '') + 'V' + (si + 1)], ['Datum', st.date], ['Zpracoval', st.author], ['Jednotky', 'mm (světlé rozměry místností), M 1:50 při tisku']];
+      rect('RAZITKO', bx0, by0, bx1, by0 + rows.length * 0.4);
+      rows.forEach(function (rw, i) {
+        if (i) line('RAZITKO', { x: bx0, y: by0 + i * 0.4 }, { x: bx1, y: by0 + i * 0.4 });
+        text('RAZITKO', { x: bx0 + 0.1, y: by0 + i * 0.4 + 0.27 }, rw[0], 0.12, 'start');
+        text('RAZITKO', { x: bx0 + 1.6, y: by0 + i * 0.4 + 0.27 }, rw[1] || '', 0.14, 'start');
+      });
+      line('RAZITKO', { x: bx0 + 1.5, y: by0 }, { x: bx0 + 1.5, y: by0 + rows.length * 0.4 });
+    });
+    if (ext.x0 > ext.x1) ext = { x0: 0, y0: 0, x1: 1000, y1: 1000 };
+    var H = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSBASE', '10', '0', '20', '0', '30', '0',
+      '9', '$EXTMIN', '10', f(ext.x0), '20', f(ext.y0), '30', '0', '9', '$EXTMAX', '10', f(ext.x1), '20', f(ext.y1), '30', '0',
+      '9', '$LIMMIN', '10', f(ext.x0), '20', f(ext.y0), '9', '$LIMMAX', '10', f(ext.x1), '20', f(ext.y1),
+      '9', '$LTSCALE', '40', '50', '9', '$TEXTSIZE', '40', '150', '9', '$FILLMODE', '70', '1', '0', 'ENDSEC'];
+    var T = ['0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LTYPE', '70', '3',
+      '0', 'LTYPE', '2', 'CONTINUOUS', '70', '0', '3', 'Solid line', '72', '65', '73', '0', '40', '0',
+      '0', 'LTYPE', '2', 'DASHED', '70', '0', '3', '__ __ __', '72', '65', '73', '2', '40', '9', '49', '6', '49', '-3',
+      '0', 'LTYPE', '2', 'DASHDOT', '70', '0', '3', '__ . __ .', '72', '65', '73', '4', '40', '14', '49', '7', '49', '-3', '49', '1', '49', '-3',
+      '0', 'ENDTAB', '0', 'TABLE', '2', 'LAYER', '70', String(DXF_LAYERS.length + 1),
+      '0', 'LAYER', '2', '0', '70', '0', '62', '7', '6', 'CONTINUOUS'];
+    DXF_LAYERS.forEach(function (l) { T.push('0', 'LAYER', '2', l[0], '70', '0', '62', String(l[1]), '6', l[2]); });
+    T.push('0', 'ENDTAB', '0', 'TABLE', '2', 'STYLE', '70', '1', '0', 'STYLE', '2', 'STANDARD', '70', '0', '40', '0', '41', '1', '50', '0', '71', '0', '42', '150', '3', 'txt', '4', '', '0', 'ENDTAB', '0', 'ENDSEC');
+    var out = H.concat(T, ['0', 'SECTION', '2', 'ENTITIES'], E, ['0', 'ENDSEC', '0', 'EOF']);
+    return out.join('\r\n') + '\r\n';
+  }
+
   // ---------- drawing: axonometry of water and sewer pipes ----------
   // o: { width, cz, lines: [{ pts: [{x,y,z}], c, w, dash }], marks: [{ x, y, z, kind, text }], floors: [{ z, bb, label }], title }
   var COS = Math.cos(Math.PI / 6), SIN = Math.sin(Math.PI / 6);
@@ -1027,7 +1222,7 @@
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
     thetaOf: thetaOf, bOf: bOf, loss: loss, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
-    mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon,
+    mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,
     homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect
   };
 })(typeof window !== 'undefined' ? window : this);

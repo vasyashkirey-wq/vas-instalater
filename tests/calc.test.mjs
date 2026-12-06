@@ -264,3 +264,125 @@ test("the backup has the calculations; the change log links them", async () => {
   const log = (await ok(app("GET", `audit?kind=jobs`, { cookie: owner }))).list;
   assert.ok(log.some((a) => a.entity === "calc" && a.entity_id === calcId));
 });
+
+// ---------- documents: drawings on A4, the balancing protocol, an offer in variants ----------
+const SIG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+test("drawings: the document's drawings alone, one A4 landscape sheet each with a title block", async () => {
+  const token = (await ok(app("GET", `calcs?job=${jobId}`, { cookie: owner })))[0].public_token;
+  const rep = (await call("GET", `/api/app/public/vypocet/${token}`)).text;
+  assert.match(rep, new RegExp(`href="/api/app/public/vypocet/${token}/vykresy">Jen výkresy \\(A4 na šířku\\)`));
+  const r = await call("GET", `/api/app/public/vypocet/${token}/vykresy`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("x-robots-tag"), "noindex");
+  const html = r.text;
+  assert.match(html, /@page\{size:A4 landscape/);
+  assert.equal((html.match(/<section class="sheet">/g) || []).length, 1, "only the valid SVG drawing");
+  assert.match(html, new RegExp(`TZ-${calcId}/2/V1`));
+  assert.match(html, /<th>Akce<\/th><td colspan="3">Jana Nováková, Lipová 5, Brno<\/td>/);
+  assert.match(html, /<th>Výkres<\/th><td colspan="3"><b>Schéma – Vytápění<\/b>/);
+  assert.match(html, /<th>Měřítko<\/th><td>bez měřítka<\/td>/, "a schematic has no scale");
+  assert.match(html, /Osvědčení TIČR č\. 123/);
+  assert.match(html, new RegExp(`href="/api/app/public/vypocet/${token}">Celá technická zpráva`));
+  assert.doesNotMatch(html, /javascript:|data:text\/html/);
+  assert.equal((await call("GET", "/api/app/public/vypocet/0123456789abcdef0123456789abcdef/vykresy")).status, 404);
+});
+
+test("balancing protocol: rows and settings kept, a Czech page for the client; an unfilled pressure stays empty, not 0", async () => {
+  const rows = Array.from({ length: 70 }, (_, i) => ({ room: `Pokoj ${i + 1}`, q: 100 + i, dp: "12,5", kv: 0.3, calc: "4", set: "4" }));
+  rows[0] = { room: "Obývák <b>", q: 186, dp: 12.4, kv: 0.53, calc: "5", set: "5" };
+  rows[1] = { room: "Ložnice", q: "95", dp: "15,1", kv: 0.24, calc: "3", set: "3,5" };
+  const bal = { id: "bal1", kind: "balance", date: "2026-12-06", system: "otopná soustava, dvoutrubková", source: "Kondenzační kotel <script>", valve: "Danfoss RA-N 15", dp_valve: 10,
+    pump: "Δp-c, 2,1 m", t_flow: 55, t_return: 45, p_fill: "1,5", vent: "1", result: "ok", rows, tech: "Petro Zeikan", client_name: "Jana Nováková", sign_tech: SIG, sign_client: "javascript:alert(1)", extra: "x" };
+  const water = { id: "w1", kind: "water", date: "2026-12-06", p_test: 11, steps: [{ name: "Zkouška těsnosti", p_start: 11, p_end: "", min: 30, max_drop: 0 }] };
+  await ok(app("PATCH", `jobs/${jobId}`, { cookie: owner, body: { protocols: [bal, water] } }));
+  const j = await ok(app("GET", `jobs/${jobId}`, { cookie: owner }));
+  const p = j.protocols.find((x) => x.id === "bal1");
+  assert.equal(p.rows.length, 60, "at most 60 radiators");
+  assert.deepEqual(p.rows[1], { room: "Ložnice", q: 95, dp: 15.1, kv: 0.24, calc: "3", set: "3,5" });
+  assert.equal(p.p_fill, "1,5");
+  assert.equal(p.sign_tech, SIG);
+  assert.equal(p.sign_client, "", "only a picture is kept as a signature");
+  assert.equal(p.extra, undefined);
+  assert.equal(j.protocols.find((x) => x.id === "w1").steps[0].p_end, null, "an empty end pressure is not 0 bar");
+
+  const token = (await ok(app("POST", `jobs/${jobId}/share`, { cookie: owner }))).public_token;
+  const html = (await call("GET", `/api/app/public/protokol/${token}/bal1`)).text;
+  assert.match(html, /Protokol o hydraulickém vyvážení otopné soustavy/);
+  assert.match(html, /dle ČSN EN 14336 a ČSN 06 0310/);
+  assert.match(html, /Kondenzační kotel &lt;script&gt;/);
+  assert.match(html, /Obývák &lt;b&gt;/);
+  assert.match(html, /<dt>Teplotní spád<\/dt><dd>55 \/ 45 °C<\/dd>/);
+  assert.match(html, /<dt>Oběhové čerpadlo<\/dt><dd>Δp-c, 2,1 m<\/dd>/);
+  assert.match(html, /<td class="r wide">15,1<\/td>/);
+  assert.match(html, /<small class="nar">Δp\u00a015,1\u00a0kPa · kv\u00a00,24<\/small>/, "on a phone Δp and kv go under the room, each value kept on one line");
+  assert.match(html, /<b>3,5<\/b> \*/, "set otherwise than calculated is marked");
+  assert.match(html, /Nastaveno jinak než podle výpočtu/);
+  const sum = p.rows.reduce((a, r) => a + r.q, 0);
+  assert.match(html, new RegExp(`<td>Celkem</td><td class="r">${sum.toLocaleString("cs-CZ").replace(/\s/g, "\\s")}</td>`));
+  assert.match(html, /Hydraulické vyvážení PROVEDENO/);
+  assert.match(html, /Soustava napuštěna a odvzdušněna/);
+  assert.equal((html.match(/<img src="data:image\/png/g) || []).length, 1, "the technician's signature only");
+  const w = (await call("GET", `/api/app/public/protokol/${token}/w1`)).text;
+  assert.match(w, /<td class="r">11 bar<\/td><td class="r">— bar<\/td><td class="r">—<\/td>/);
+  assert.doesNotMatch(w, /nevyhovuje/, "a test that is not finished does not fail");
+  const log = (await ok(app("GET", `audit?job=${jobId}`, { cookie: owner }))).list.map((a) => a.text).join("\n");
+  assert.match(log, /протоколи змінено/);
+});
+
+test("offer in variants: the client compares, picks one and signs — it becomes the job's estimate", async () => {
+  const start = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10) + "T09:00";
+  const id = (await ok(app("POST", "jobs", { cookie: owner, body: { client_id: clientId, title: "Nový zdroj tepla", address: "Lipová 5, Brno" } }))).id;
+  const gas = [{ kind: "work", name: "Montáž kotle", unit: "шт", price: 12000, qty: 1 }, { kind: "mat", name: "Kotel 24 kW", unit: "шт", price: 45000, qty: 1 }];
+  const hp = [{ kind: "work", name: "Montáž TČ", unit: "шт", price: 30000, qty: 1 }, { kind: "mat", name: "Tepelné čerpadlo 8 kW", unit: "шт", price: 180000, qty: 1 }];
+  const hpPv = hp.concat([{ kind: "mat", name: "FVE 5 kWp", unit: "компл", price: 140000, qty: 1 }]);
+  await ok(app("PATCH", `jobs/${id}`, { cookie: owner, body: { variants: [
+    { id: "gas", name: "Plynový kondenzační kotel", note: "Nejnižší pořizovací cena", items: gas },
+    { id: "empty", name: "Prázdná", items: [] },
+    { id: "hp", name: "", note: "Dotace <b>NZÚ</b>", items: hp },
+    { id: "pv", name: "TČ + fotovoltaika", items: hpPv },
+    { id: "four", name: "Čtvrtá", items: gas }
+  ] } }));
+  let j = await ok(app("GET", `jobs/${id}`, { cookie: owner }));
+  assert.deepEqual(j.variants.map((v) => [v.id, v.name, v.work_total + v.mat_total]), [["gas", "Plynový kondenzační kotel", 57000], ["hp", "Varianta B", 210000], ["pv", "TČ + fotovoltaika", 350000]], "empty ones dropped, at most 3");
+  assert.equal(j.items.length, 0);
+
+  const token = (await ok(app("POST", `jobs/${id}/share`, { cookie: owner }))).public_token;
+  const accept = (body, ip = "198.51.100.60") => call("POST", `/api/app/public/rozpocet/${token}/accept`, { body, ip });
+  let page = (await call("GET", `/api/app/public/rozpocet/${token}`)).text;
+  assert.match(page, /Nabídka ve variantách/);
+  assert.match(page, /tři možnosti/);
+  assert.equal((page.match(/<input type="radio" name="variant" form="acc"/g) || []).length, 3);
+  assert.match(page, /data-total="210000"/);
+  assert.match(page, /Dotace &lt;b&gt;NZÚ&lt;\/b&gt;/);
+  assert.match(page, /Potvrdit objednávku/);
+  assert.match(page, /Co obsahuje \(3 položek\)/);
+
+  const good = { name: "Jana Nováková", agree: true, signature: SIG, variant: "hp", total: 210000 };
+  assert.equal((await accept({ ...good, variant: undefined })).status, 400, "a variant must be chosen");
+  assert.equal((await accept({ ...good, variant: "empty" })).status, 400);
+  assert.equal((await accept({ ...good, total: 57000 })).status, 409, "the total of another variant");
+  assert.deepEqual((await accept(good)).data, { ok: true });
+  assert.deepEqual((await accept(good)).data, { ok: true, already: true });
+
+  j = await ok(app("GET", `jobs/${id}`, { cookie: owner }));
+  assert.equal(j.quote_variant, "Varianta B");
+  assert.equal(j.quote_accepted_total, 210000);
+  assert.equal(j.work_total + j.mat_total, 210000);
+  assert.deepEqual(j.items.map((i) => i.name), ["Montáž TČ", "Tepelné čerpadlo 8 kW"], "the chosen variant is the job's estimate");
+  page = (await call("GET", `/api/app/public/rozpocet/${token}`)).text;
+  assert.match(page, /✓ Potvrzeno – varianta „Varianta B“/);
+  assert.match(page, /Práce a materiál – varianta „Varianta B“/);
+  assert.doesNotMatch(page, /name="variant"/);
+  assert.doesNotMatch(page, /Potvrdit objednávku/);
+  const log = (await ok(app("GET", `audit?job=${id}`, { cookie: owner }))).list.map((a) => a.text).join("\n");
+  assert.match(log, /Клієнт обрав варіант «Varianta B» і підтвердив кошторис/);
+  assert.match(log, /варіанти пропозиції: Plynový kondenzační kotel 57 000 Kč, Varianta B 210 000 Kč, TČ \+ fotovoltaika 350 000 Kč/);
+
+  // one variant only — an ordinary estimate again
+  await ok(app("PATCH", `jobs/${id}`, { cookie: owner, body: { variants: [{ id: "gas", name: "Kotel", items: gas }] } }));
+  page = (await call("GET", `/api/app/public/rozpocet/${token}`)).text;
+  assert.doesNotMatch(page, /Nabídka ve variantách/);
+  assert.match(page, /✓ Potvrzeno/);
+  void start;
+});

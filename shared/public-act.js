@@ -70,8 +70,22 @@ export function renderPublicAct({ job, client, photos, settings: s, base, kind }
   const sign = photos.find((p) => p.kind === "sign");
   const methods = { qr: "QR platba", cash: "hotově", card: "kartou", transfer: "převodem" };
 
-  const rows = job.items.filter((i) => i.qty > 0).map((i) => `
+  const rowsOf = (items) => items.filter((i) => i.qty > 0).map((i) => `
     <tr><td>${esc(i.name_cz || i.name)}</td><td class="r">${esc(String(i.qty).replace(".", ","))} ${esc(unitCz(i.unit))}</td><td class="r">${kc(i.price)}</td><td class="r">${kc(i.price * i.qty)}</td></tr>`).join("");
+  const rows = rowsOf(job.items);
+  // An offer in 2–3 variants: the client picks one and confirms it; once confirmed, the page shows the chosen one
+  const vars = isRozpocet ? (job.variants || []) : [];
+  const chosen = isRozpocet && job.quote_variant && job.quote_accepted_at && job.quote_accepted_total === total ? job.quote_variant : "";
+  const choose = vars.length >= 2 && !chosen && ["new", "planned"].includes(job.status);
+  const head = `<thead><tr><th>Položka</th><th class="r">Množství</th><th class="r">Cena/j.</th><th class="r">Celkem</th></tr></thead>`;
+  const variantsHtml = choose ? `<section class="card"><h2>Nabídka ve variantách</h2>
+  <p class="muted" style="margin-top:0">Připravili jsme pro vás ${vars.length === 2 ? "dvě možnosti" : "tři možnosti"}. Vyberte si tu, která vám vyhovuje, a potvrďte ji níže.</p>
+  ${vars.map((v, i) => { const t = v.work_total + v.mat_total; return `<div class="var">
+    <label class="vh"><input type="radio" name="variant" form="acc" value="${esc(v.id)}" data-total="${t}" data-label="${esc(`${"ABC"[i]} – ${v.name}, ${kc(t)}`)}"><span class="vb"><b>${"ABC"[i]} · ${esc(v.name)}</b>${v.note ? `<span class="muted">${esc(v.note)}</span>` : ""}</span><b class="vt">${kc(t)}</b></label>
+    <details><summary>Co obsahuje (${v.items.filter((x) => x.qty > 0).length} položek)</summary><table>${head}<tbody>${rowsOf(v.items)}</tbody></table>
+    <div class="muted" style="margin-top:6px">Práce ${kc(v.work_total)} · materiál ${kc(v.mat_total)}${s.dph === "1" ? " · ceny bez DPH" : ""}</div></details></div>`; }).join("")}
+  <p class="muted" style="margin:10px 0 0">${s.dph === "1" ? "" : "Nejsem plátce DPH."}</p>
+</section>` : "";
 
   const gallery = (list, label) => list.length ? `<figure><figcaption>${label}</figcaption><div class="ph">${list.map((p) => `<img src="${pic(p)}" alt="${label}">`).join("")}</div></figure>` : "";
 
@@ -103,6 +117,14 @@ form.acc .chk input{width:22px;height:22px;margin:1px 0 0;flex:none}
 .pad button{position:absolute;right:8px;top:8px;border:1px solid #CDD1CB;background:#fff;border-radius:8px;padding:6px 10px;font:600 13px Manrope,sans-serif;cursor:pointer}
 .err{color:#B42318;font-weight:700;margin:0}
 .ok-line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.var{border:1.5px solid #E2E4E0;border-radius:14px;padding:14px;margin-top:10px}
+.var:has(input:checked){border-color:${brandOf(s)};background:#FFF8F3}
+.vh{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.vh input{width:22px;height:22px;margin:3px 0 0;flex:none;accent-color:${brandOf(s)}}
+.vb{display:flex;flex-direction:column;gap:2px;min-width:0}
+.vt{margin-left:auto;font-size:20px;white-space:nowrap}
+details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#3F4852}
+details table{margin-top:6px}
 @media print{form.acc{display:none}}
 </style></head>
 <body><main>
@@ -119,12 +141,12 @@ form.acc .chk input{width:22px;height:22px;margin:1px 0 0;flex:none}
   <div><h2>Zakázka</h2><b>${esc(job.title || "")}</b><div class="muted">${job.start_at ? (isRozpocet ? "Termín: " : "Provedeno: ") + czDate(job.start_at) : ""}</div></div>
 </section>
 
-<section class="card">
-  <h2>${isRozpocet ? "Práce a materiál" : "Provedené práce a materiál"}</h2>
-  <table><thead><tr><th>Položka</th><th class="r">Množství</th><th class="r">Cena/j.</th><th class="r">Celkem</th></tr></thead><tbody>${rows}</tbody></table>
+${choose ? variantsHtml : `<section class="card">
+  <h2>${isRozpocet ? "Práce a materiál" + (chosen ? ` – varianta „${esc(chosen)}“` : "") : "Provedené práce a materiál"}</h2>
+  <table>${head}<tbody>${rows}</tbody></table>
   <div class="total"><span>${isRozpocet ? "Celkem" : "Celkem k úhradě"}${s.dph === "1" ? " (bez DPH)" : ""}</span><b>${kc(total)}</b></div>
   <p class="muted" style="margin:6px 0 0">${s.dph === "1" ? "" : "Nejsem plátce DPH."}</p>
-</section>
+</section>`}
 
 ${qr ? `<section class="card pay"><div id="qr" data-spayd="${esc(qr)}" role="img" aria-label="QR platba"></div>
   <div><h2>QR platba</h2><div>Naskenujte kód v aplikaci své banky.</div>
@@ -132,7 +154,7 @@ ${qr ? `<section class="card pay"><div id="qr" data-spayd="${esc(qr)}" role="img
 
 ${before.length || after.length ? `<section class="card"><h2>Fotodokumentace</h2>${gallery(before, "Před")}${gallery(after, "Po")}</section>` : ""}
 
-${isRozpocet ? acceptBlock(job, client, total) : ""}
+${isRozpocet ? (choose ? acceptVariants(job, client) : acceptBlock(job, client, total)) : ""}
 
 ${isRozpocet ? "" : `<section class="card">
   <h2>Předávací protokol</h2>
@@ -143,7 +165,8 @@ ${isRozpocet ? "" : `<section class="card">
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button>
 ${s.review_link && !isRozpocet ? `<a class="btn" style="background:#15202B" href="${esc(s.review_link)}">Ohodnotit nás na Googlu ★</a>` : ""}</div>
 </main>
-${isRozpocet && canAccept(job, total) ? ACCEPT_SCRIPT : ""}
+${isRozpocet && (choose || canAccept(job, total)) ? ACCEPT_SCRIPT : ""}
+${choose ? `<script>window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true;});});</script>` : ""}
 ${qr ? `<script src="/app/vendor/qrcode.js"></script><script>
 (function(){var el=document.getElementById('qr');var q=qrcode(0,'M');q.addData(el.dataset.spayd);q.make();el.innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true});})();
 </script>` : ""}
@@ -156,7 +179,7 @@ function acceptBlock(job, client, total) {
   const same = job.quote_accepted_at && job.quote_accepted_total === total;
   if (same) {
     return `<section class="card" id="souhlas"><h2>Souhlas s rozpočtem</h2>
-  <div class="ok-line"><span class="paid">✓ Potvrzeno</span><span>${czDateTime(job.quote_accepted_at)} — ${esc(job.quote_accepted_name || "")}</span></div>
+  <div class="ok-line"><span class="paid">✓ Potvrzeno${job.quote_variant ? ` – varianta „${esc(job.quote_variant)}“` : ""}</span><span>${czDateTime(job.quote_accepted_at)} — ${esc(job.quote_accepted_name || "")}</span></div>
   ${job.quote_signature ? `<div class="sign" style="margin-top:10px"><img src="${job.quote_signature}" alt="Podpis zákazníka"><div class="muted">Podpis zákazníka</div></div>` : ""}
   <p class="muted" style="margin:10px 0 0">Děkujeme, ozveme se vám a domluvíme termín.</p></section>`;
   }
@@ -167,6 +190,19 @@ function acceptBlock(job, client, total) {
     <label>Jméno a příjmení<input type="text" name="name" value="${esc(client?.name || "")}" autocomplete="name" required></label>
     <div><div style="font-weight:700;margin-bottom:6px">Podpis</div><div class="pad"><canvas aria-label="Pole pro podpis"></canvas><span>Podepište se prstem nebo myší</span><button type="button" id="clr">Smazat</button></div></div>
     <label class="chk"><input type="checkbox" name="agree"> <span>Souhlasím s rozpočtem na <b>${kc(total)}</b> a objednávám uvedené práce.</span></label>
+    <p class="err" role="alert"></p>
+    <button class="btn" type="submit">Potvrdit objednávku</button>
+  </form></section>`;
+}
+// the same form for an offer in variants: the choice is one of the radios above (form="acc")
+function acceptVariants(job, client) {
+  return `<section class="card" id="souhlas"><h2>Výběr varianty a souhlas</h2>
+  ${job.quote_accepted_at ? `<p class="muted" style="margin-top:0">Nabídka byla po vašem potvrzení změněna. Vyberte a potvrďte prosím znovu.</p>` : `<p class="muted" style="margin-top:0">Vyberte variantu nahoře, napište své jméno a podepište se. Ušetříte si telefonát a my můžeme rovnou objednat materiál.</p>`}
+  <form class="acc" id="acc" data-total="0" novalidate>
+    <div class="muted">Vybraná varianta: <b id="vsum" style="color:#15202B">zatím žádná</b></div>
+    <label>Jméno a příjmení<input type="text" name="name" value="${esc(client?.name || "")}" autocomplete="name" required></label>
+    <div><div style="font-weight:700;margin-bottom:6px">Podpis</div><div class="pad"><canvas aria-label="Pole pro podpis"></canvas><span>Podepište se prstem nebo myší</span><button type="button" id="clr">Smazat</button></div></div>
+    <label class="chk"><input type="checkbox" name="agree"> <span>Souhlasím s vybranou variantou a objednávám uvedené práce.</span></label>
     <p class="err" role="alert"></p>
     <button class="btn" type="submit">Potvrdit objednávku</button>
   </form></section>`;
@@ -182,14 +218,19 @@ const ACCEPT_SCRIPT = `<script>
   c.addEventListener('pointermove',function(e){if(!down)return;var p=pos(e);x.lineTo(p[0],p[1]);x.stroke();dirty=true;f.querySelector('.pad span').style.display='none';});
   c.addEventListener('pointerup',function(){down=false;});
   document.getElementById('clr').onclick=function(){x.clearRect(0,0,c.width,c.height);dirty=false;f.querySelector('.pad span').style.display='';};
+  var vs=[].slice.call(document.querySelectorAll('input[name=variant]'));
+  vs.forEach(function(r){r.addEventListener('change',function(){document.getElementById('vsum').textContent=r.dataset.label;if(err.textContent==='Vyberte prosím jednu z variant.')err.textContent='';});});
+  function picked(){for(var i=0;i<vs.length;i++)if(vs[i].checked)return vs[i];return null;}
   f.onsubmit=function(e){
     e.preventDefault();err.textContent='';
+    var v=picked();
+    if(vs.length&&!v){err.textContent='Vyberte prosím jednu z variant.';return;}
     if(!f.elements['name'].value.trim()){err.textContent='Napište prosím své jméno.';return;}
     if(!dirty){err.textContent='Podepište se prosím prstem nebo myší do rámečku.';return;}
     if(!f.elements['agree'].checked){err.textContent='Potvrďte prosím souhlas s rozpočtem.';return;}
     var w=420,h=Math.round(w*c.height/c.width),t=document.createElement('canvas');t.width=w;t.height=h;t.getContext('2d').drawImage(c,0,0,w,h);
     var b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='Odesílám…';
-    fetch(location.pathname.replace(/\\/$/,'')+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.elements['name'].value.trim(),agree:true,total:Number(f.dataset.total),signature:t.toDataURL('image/png')})})
+    fetch(location.pathname.replace(/\\/$/,'')+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.elements['name'].value.trim(),agree:true,total:v?Number(v.dataset.total):Number(f.dataset.total),variant:v?v.value:undefined,signature:t.toDataURL('image/png')})})
       .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||'Chyba '+r.status);});})
       .then(function(){location.reload();})
       .catch(function(e2){err.textContent=e2.message||'Nepodařilo se odeslat. Zkuste to prosím znovu.';b.disabled=false;b.textContent='Potvrdit objednávku';});
@@ -200,6 +241,7 @@ const ACCEPT_SCRIPT = `<script>
 // ---- Protokol o tlakové zkoušce (voda: ČSN EN 806-4, topení: ČSN EN 14336) ----
 const n1 = (v) => (v == null || v === "" ? "—" : String(v).replace(".", ","));
 export function renderProtocol({ job, client, p, settings: s }) {
+  if (p.kind === "balance") return renderBalance({ job, client, p, settings: s });
   const water = p.kind !== "heat";
   const title = water ? "Protokol o tlakové zkoušce vnitřního vodovodu" : "Protokol o tlakové zkoušce otopné soustavy";
   const norm = water ? "dle ČSN EN 806-4 a ČSN 75 5409" : "dle ČSN EN 14336";
@@ -249,6 +291,67 @@ dt{color:#5B6470}dd{margin:0;font-weight:600}
 <section class="card grid">
   <div class="sign"><h2>Zkoušku provedl</h2>${p.sign_tech ? `<img src="${p.sign_tech}" alt="Podpis">` : "<div style='height:60px;border-bottom:1px solid #15202B'></div>"}<div>${esc(p.tech || s.owner_name || "")}</div><div class="muted">${esc(p.tech_cert || s.tech_cert || "")}</div></div>
   <div class="sign"><h2>Za objednatele</h2>${p.sign_client ? `<img src="${p.sign_client}" alt="Podpis">` : "<div style='height:60px;border-bottom:1px solid #15202B'></div>"}<div>${esc(p.client_name || client?.name || "")}</div></div>
+</section>
+<div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>
+</main></body></html>`;
+}
+
+// ---- Protokol o hydraulickém vyvážení otopné soustavy: preset of every radiator valve, set on site ----
+const signBlock = (h, img, name, sub) => `<div class="sign"><h2>${h}</h2>${img ? `<img src="${img}" alt="Podpis">` : "<div style='height:60px;border-bottom:1px solid #15202B'></div>"}<div>${esc(name)}</div>${sub ? `<div class="muted">${esc(sub)}</div>` : ""}</div>`;
+function renderBalance({ job, client, p, settings: s }) {
+  const title = "Protokol o hydraulickém vyvážení otopné soustavy";
+  const rows = p.rows || [];
+  const same = (a, b) => String(a ?? "").replace(",", ".").trim() === String(b ?? "").replace(",", ".").trim();
+  const diff = rows.some((r) => r.set && r.calc && !same(r.set, r.calc));
+  const sumQ = rows.reduce((a, r) => a + (Number(r.q) || 0), 0);
+  const body = rows.map((r, i) => `<tr><td class="r">${i + 1}</td><td>${esc(r.room)}${r.dp != null || r.kv != null ? `<small class="nar">Δp\u00a0${n1(r.dp)}\u00a0kPa · kv\u00a0${n1(r.kv)}</small>` : ""}</td><td class="r">${r.q == null ? "—" : Math.round(r.q).toLocaleString("cs-CZ")}</td><td class="r wide">${n1(r.dp)}</td><td class="r wide">${n1(r.kv)}</td><td class="r">${esc(r.calc || "—")}</td><td class="r"><b>${esc(r.set || "—")}</b>${r.set && r.calc && !same(r.set, r.calc) ? " *" : ""}</td></tr>`).join("");
+  const ok = p.result === "ok";
+  return `<!doctype html>
+<html lang="cs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${title} — ${esc(s.firm || "Váš Instalatér")}</title>
+<style>
+${BASE_CSS(brandOf(s))}
+.res{display:inline-block;border-radius:999px;padding:6px 14px;font-weight:800;font-size:16px}
+.res.ok{background:#E3F1E8;color:#1F5C38;border:1px solid #2F7D4F}
+.res.wait{background:#FFF7ED;color:#9A3412;border:1px solid #FDBA74}
+dl{display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:4px 16px;margin:0}
+dt{color:#5B6470}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.tw{overflow-x:auto}
+tfoot td{font-weight:800;border-top:2px solid #15202B;border-bottom:0}
+.nar{display:none;color:#5B6470;font-size:12px;font-weight:400}
+/* On a phone: Δp and kv move under the room, so «Vypočteno» and «Nastaveno» stay in view */
+@media (max-width:560px){.wide{display:none}.nar{display:block}.bt td,.bt th{padding-left:4px;padding-right:4px}.bt th.r{white-space:normal}}
+@media print{td,th{font-size:12px;padding:5px 4px}.wide{display:table-cell}.nar{display:none}}
+</style></head>
+<body><main>
+<section class="card head">${firmBlock(s)}
+  <div style="text-align:right"><div style="font-weight:800;font-size:18px">${title}</div><div class="muted">dle ČSN EN 14336 a ČSN 06 0310</div><div class="muted">Datum: ${czDate(p.date)}</div></div>
+</section>
+<section class="card grid">
+  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div></div>
+  <div><h2>Otopná soustava</h2><dl>
+    <dt>Soustava</dt><dd>${esc(p.system || "otopná soustava")}</dd>
+    ${p.source ? `<dt>Zdroj tepla</dt><dd>${esc(p.source)}</dd>` : ""}
+    <dt>Teplotní spád</dt><dd>${n1(p.t_flow)} / ${n1(p.t_return)} °C</dd>
+    <dt>Plnicí tlak</dt><dd>${n1(p.p_fill)} bar</dd></dl></div>
+</section>
+<section class="card"><h2>Nastavení</h2><dl>
+  <dt>Termostatické ventily</dt><dd>${esc(p.valve || "—")}</dd>
+  <dt>Tlaková diference na nejvzdálenějším ventilu</dt><dd>${n1(p.dp_valve)} kPa</dd>
+  <dt>Oběhové čerpadlo</dt><dd>${esc(p.pump || "—")}</dd></dl>
+  <p class="muted" style="margin:10px 0 0">Přednastavení ventilů je určeno výpočtem z průtoků otopných těles a tlakových ztrát jednotlivých okruhů (kv při xp = 2 K podle technických listů výrobce): nejvzdálenější těleso má největší otevření, bližší menší, aby všechna tělesa dostala svůj průtok.</p>
+</section>
+<section class="card"><h2>Přednastavení termostatických ventilů</h2><div class="tw"><table class="bt"><thead><tr><th class="r">č.</th><th>Místnost / těleso</th><th class="r">Průtok [l/h]</th><th class="r wide">Δp ventilu [kPa]</th><th class="r wide">kv [m³/h]</th><th class="r">Vypočteno</th><th class="r">Nastaveno</th></tr></thead>
+  <tbody>${body}</tbody>${rows.length ? `<tfoot><tr><td></td><td>Celkem</td><td class="r">${Math.round(sumQ).toLocaleString("cs-CZ")}</td><td class="wide"></td><td class="wide"></td><td></td><td></td></tr></tfoot>` : ""}</table></div>
+  ${diff ? `<p class="muted" style="margin:10px 0 0">* Nastaveno jinak než podle výpočtu (upřesněno na místě).</p>` : ""}
+  <p style="margin:14px 0 0">${p.vent === "1" ? "Soustava napuštěna a odvzdušněna, ventily přednastaveny podle tabulky, oběhové čerpadlo nastaveno, funkce ověřena." : "Kontrola po napuštění a odvzdušnění zatím nebyla potvrzena."}${p.note ? " " + esc(p.note) : ""}</p>
+  <p style="margin:10px 0 0"><span class="res ${ok ? "ok" : "wait"}">${ok ? "Hydraulické vyvážení PROVEDENO" : "Rozpracováno"}</span></p>
+</section>
+<section class="card grid">
+  ${signBlock("Vyvážení provedl", p.sign_tech, p.tech || s.owner_name || "", p.tech_cert || s.tech_cert || "")}
+  ${signBlock("Za objednatele", p.sign_client, p.client_name || client?.name || "", "")}
 </section>
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>
 </main></body></html>`;

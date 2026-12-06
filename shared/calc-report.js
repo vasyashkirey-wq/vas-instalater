@@ -77,7 +77,7 @@ ${s.warn.length ? `<div class="warn">${s.warn.map((w) => `<div>${esc(w)}</div>`)
 </section>`;
 }
 
-export function renderCalcReport({ calc, report: r, settings: s }) {
+export function renderCalcReport({ calc, report: r, settings: s, drawingsHref = "" }) {
   const brand = brandOf(s);
   const number = `TZ-${calc.id}${r.rev > 1 ? `/${r.rev}` : ""}`;
   const firm = s.firm || "Váš Instalatér";
@@ -129,6 +129,45 @@ ${r.norms.length ? `<section class="card"><h2>Použité normy a předpisy</h2><u
   <div class="sign"><h2>Zpracoval</h2><div style="height:56px;border-bottom:1px solid #15202B;max-width:260px"></div><div><b>${esc(r.author || s.owner_name || "")}</b></div><div class="muted">${esc(r.cert || s.tech_cert || "")}</div><div class="muted">${esc(firm)}${s.ico ? ` · IČO ${esc(s.ico)}` : ""}</div></div>
   <div><h2>Vydáno</h2><div>${czDateTime(calc.report_at)}</div><div class="muted">Revize ${r.rev || 1}</div></div>
 </section>
-<div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>
+<div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button>${r.images.length ? `<a class="btn" style="background:#15202B" href="${esc(drawingsHref)}">Jen výkresy (A4 na šířku)</a>` : ""}</div>
+</main></body></html>`;
+}
+
+// The drawings alone, one per A4 landscape sheet with a title block (razítko) — for printing or a PDF for the designer
+export function renderCalcDrawings({ calc, report: r, settings: s, back }) {
+  const brand = brandOf(s);
+  const number = `TZ-${calc.id}${r.rev > 1 ? `/${r.rev}` : ""}`;
+  const firm = s.firm || "Váš Instalatér";
+  const sheets = r.images.map((x, i) => {
+    const h = x.title || `Schéma${x.caption ? ` – ${x.caption}` : ""}`;
+    const plan = /^půdorys/i.test(h);   // floor plans carry a 2 m scale bar; schematics and the axonometry have no scale
+    return `<section class="sheet"><div class="draw"><img src="${x.svg}" alt="${esc(h)}"></div>
+<table class="stamp"><tr><th>Firma</th><td colspan="3"><b>${esc(firm)}</b>${s.ico ? ` · IČO ${esc(s.ico)}` : ""}</td></tr>
+<tr><th>Akce</th><td colspan="3">${esc([r.object.name, r.object.address].filter(Boolean).join(", ") || "—")}</td></tr>
+<tr><th>Výkres</th><td colspan="3"><b>${esc(h)}</b></td></tr>
+<tr><th>Číslo</th><td>${esc(number)}/V${i + 1}</td><th>Datum</th><td>${czDate(calc.report_at)}</td></tr>
+<tr><th>Měřítko</th><td>${plan ? "grafické (úsečka 2 m)" : "bez měřítka"}</td><th>Formát</th><td>A4</td></tr>
+<tr><th>Zpracoval</th><td colspan="3">${esc(r.author || s.owner_name || "")}${r.cert ? ` · ${esc(r.cert)}` : ""}</td></tr></table></section>`;
+  }).join("\n");
+  return `<!doctype html>
+<html lang="cs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Výkresy ${esc(number)} — ${esc(firm)}</title>
+<style>
+${BASE_CSS(brand)}
+main{max-width:1100px}
+.sheet{background:#fff;border:1px solid #E2E4E0;border-radius:16px;padding:16px;margin-bottom:14px;display:flex;flex-direction:column;gap:10px}
+.draw img{width:100%;height:auto;display:block}
+.stamp{width:auto;min-width:min(100%,460px);margin-left:auto;border:1.5px solid #15202B;border-collapse:collapse}
+.stamp th,.stamp td{border:1px solid #15202B;padding:3px 7px;font-size:12px;line-height:1.3}
+.stamp th{color:#5B6470;font-weight:700;white-space:nowrap;text-align:left}
+@page{size:A4 landscape;margin:8mm}
+@media print{main{max-width:none;padding:0}.sheet{border:0;border-radius:0;padding:0;margin:0;height:190mm;break-after:page;justify-content:space-between}.sheet:last-of-type{break-after:auto}
+.draw{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}.draw img{max-height:150mm;width:auto;max-width:100%}.stamp th,.stamp td{font-size:9pt}}
+</style></head>
+<body><main>
+${sheets || `<section class="card">Dokument nemá výkresy.</section>`}
+<div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button><a class="btn" style="background:#15202B" href="${esc(back)}">Celá technická zpráva</a></div>
 </main></body></html>`;
 }
