@@ -21,6 +21,35 @@
     });
   }
 
+  // Where the visitor came from, sent with the request (the app shows it in the report «Звідки клієнти»).
+  // Nothing is stored on the device: ad parameters (utm_*, gclid…) stay in the address and are passed on to the
+  // links of this site; the other site the visitor came from is read once. Only the name of a click id is sent.
+  var AD = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'sznclid', 'msclkid'];
+  var CLICK = AD.slice(5);
+  var visit = {}, carry = [];
+  try {
+    var qs = new URLSearchParams(location.search);
+    AD.forEach(function (k) {
+      var v = qs.get(k);
+      if (!v) return;
+      carry.push([k, v.slice(0, 200)]);
+      if (CLICK.indexOf(k) >= 0) { if (!visit.click) visit.click = k; }
+      else visit[k.slice(4)] = v.slice(0, 100);
+    });
+    if (document.referrer) {
+      var rh = new URL(document.referrer).hostname;
+      if (rh && rh !== location.hostname) visit.ref = rh;
+    }
+    if (carry.length) {
+      document.querySelectorAll('a[href^="/"]').forEach(function (a) {
+        var u = new URL(a.getAttribute('href'), location.origin);
+        if (/^\/(app|api|assets|uploads|img)\//.test(u.pathname) || /\.[a-z0-9]{2,4}$/i.test(u.pathname)) return;
+        carry.forEach(function (p) { if (!u.searchParams.has(p[0])) u.searchParams.set(p[0], p[1]); });
+        a.setAttribute('href', u.pathname + u.search + u.hash);
+      });
+    }
+  } catch (err) { /* very old browser: the request goes without its source */ }
+
   // Show "3 photos chosen" under the photo button
   document.querySelectorAll('form.js-form input[name=fotky]').forEach(function (inp) {
     inp.addEventListener('change', function () {
@@ -47,6 +76,7 @@
         var data = new FormData(form);
         data.delete('fotky');
         small.forEach(function (f) { data.append('fotky', f, 'foto.jpg'); });
+        Object.keys(visit).forEach(function (k) { data.append('src_' + k, visit[k]); });
         // Email copy (Web3Forms) goes without files — the free plan does not accept them.
         var mail = new FormData(form);
         mail.delete('fotky');

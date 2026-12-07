@@ -56,7 +56,7 @@ export function spayd({ iban, amount, vs, msg }) {
   return `SPD*1.0*ACC:${iban}*AM:${Number(amount).toFixed(2)}*CC:CZK${vs ? `*X-VS:${String(vs).replace(/\D/g, "").slice(0, 10)}` : ""}${msg ? `*MSG:${ascii(msg)}` : ""}`;
 }
 
-export function renderPublicAct({ job, client, photos, settings: s, base, kind }) {
+export function renderPublicAct({ job, client, photos, settings: s, base, kind, credits = [], showcase = [] }) {
   const isRozpocet = kind === "rozpocet";
   const total = (job.work_total || 0) + (job.mat_total || 0);
   const issued = job.done_at || job.created_at;
@@ -64,7 +64,14 @@ export function renderPublicAct({ job, client, photos, settings: s, base, kind }
   const dueDays = Number.isFinite(Number(s.due_days)) ? Number(s.due_days) : 14;
   const due = plusDays(issued, dueDays);
   const paid = !isRozpocet && job.status === "paid";
-  const qr = !paid && !isRozpocet && total > 0 && s.iban ? spayd({ iban: s.iban, amount: total, vs: job.invoice_no, msg: `Faktura ${job.invoice_no || job.id}` }) : "";
+  // Deductions on the invoice: dobropisy, a paid záloha; then what is left to pay (or to return)
+  const credited = credits.reduce((t, c) => t + c.amount, 0), refunded = credits.reduce((t, c) => t + (c.refund_amount || 0), 0);
+  const deposit = job.deposit_paid_at ? job.deposit || 0 : 0;
+  const final = paid ? (job.paid_amount ?? total) : 0;
+  const owed = total - credited - deposit - final + refunded;
+  const toPay = Math.max(0, owed);
+  const deductions = !isRozpocet && (credited || deposit);
+  const qr = !paid && !isRozpocet && toPay > 0 && s.iban ? spayd({ iban: s.iban, amount: toPay, vs: job.invoice_no, msg: `Faktura ${job.invoice_no || job.id}` }) : "";
   const pic = (p) => `${base}/api/app/public/photo/${job.public_token}/${p.id}`;
   const before = photos.filter((p) => p.kind === "before"), after = photos.filter((p) => p.kind === "after");
   const sign = photos.find((p) => p.kind === "sign");
@@ -124,6 +131,16 @@ form.acc .chk input{width:22px;height:22px;margin:1px 0 0;flex:none}
 .vb{display:flex;flex-direction:column;gap:2px;min-width:0}
 .vt{margin-left:auto;font-size:20px;white-space:nowrap}
 details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#3F4852}
+.ded td{font-size:14px}.ded a{color:inherit}
+.btn.ghost{background:#fff;color:#15202B;border:1.5px solid #CDD1CB}
+.stars-in{display:flex;gap:4px;flex-direction:row-reverse;justify-content:flex-end}
+.stars-in input{position:absolute;opacity:0;width:1px;height:1px}
+.stars-in label{font-size:36px;line-height:1;color:#D5D8D2;cursor:pointer;padding:2px}
+.stars-in input:checked~label,.stars-in label:hover,.stars-in label:hover~label{color:#E8A317}
+.stars-in input:focus-visible+label{outline:2px solid #15202B;border-radius:6px}
+.stars-out{color:#E8A317;font-size:22px;letter-spacing:2px}.stars-out span{color:#D5D8D2}
+form.acc textarea{min-height:96px;border:1px solid #CDD1CB;border-radius:12px;padding:10px 14px;font:500 16px Manrope,sans-serif;resize:vertical}
+@media print{#web,#hodnoceni{display:none}}
 details table{margin-top:6px}
 @media print{form.acc{display:none}}
 </style></head>
@@ -144,13 +161,16 @@ details table{margin-top:6px}
 ${choose ? variantsHtml : `<section class="card">
   <h2>${isRozpocet ? "Práce a materiál" + (chosen ? ` – varianta „${esc(chosen)}“` : "") : "Provedené práce a materiál"}</h2>
   <table>${head}<tbody>${rows}</tbody></table>
-  <div class="total"><span>${isRozpocet ? "Celkem" : "Celkem k úhradě"}${s.dph === "1" ? " (bez DPH)" : ""}</span><b>${kc(total)}</b></div>
+  <div class="total"><span>${isRozpocet || deductions ? "Celkem" : "Celkem k úhradě"}${s.dph === "1" ? " (bez DPH)" : ""}</span><b>${kc(total)}</b></div>
+  ${deductions ? `<table class="ded"><tbody>${credits.map((c) => `<tr><td>Dobropis č. <a href="${base}/api/app/public/dobropis/${esc(job.public_token)}/${c.id}">${esc(c.no)}</a> ze dne ${czDate(c.created_at)}<div class="muted">${esc(c.reason)}</div></td><td class="r">−${kc(c.amount)}</td></tr>`).join("")}${deposit ? `<tr><td>Uhrazeno zálohou č. <a href="${base}/api/app/public/zaloha/${esc(job.public_token)}">${esc(job.deposit_no || "")}</a> dne ${czDate(job.deposit_paid_at)}</td><td class="r">−${kc(deposit)}</td></tr>` : ""}</tbody></table>
+  <div class="total"><span>${owed < 0 ? "Přeplatek k vrácení" : paid ? "Zbývalo uhradit" : "Zbývá uhradit"}</span><b>${kc(Math.abs(owed < 0 ? owed : paid ? final : owed))}</b></div>` : ""}
+  ${refunded ? `<p class="muted" style="margin:6px 0 0">Vráceno: ${kc(refunded)}.</p>` : ""}
   <p class="muted" style="margin:6px 0 0">${s.dph === "1" ? "" : "Nejsem plátce DPH."}</p>
 </section>`}
 
 ${qr ? `<section class="card pay"><div id="qr" data-spayd="${esc(qr)}" role="img" aria-label="QR platba"></div>
   <div><h2>QR platba</h2><div>Naskenujte kód v aplikaci své banky.</div>
-  <div class="muted">Účet: ${esc(s.account || s.iban)}<br>Variabilní symbol: ${esc(String(job.invoice_no || "").replace(/\D/g, ""))}<br>Částka: ${kc(total)}</div></div></section>` : ""}
+  <div class="muted">Účet: ${esc(s.account || s.iban)}<br>Variabilní symbol: ${esc(String(job.invoice_no || "").replace(/\D/g, ""))}<br>Částka: ${kc(toPay)}</div></div></section>` : ""}
 
 ${before.length || after.length ? `<section class="card"><h2>Fotodokumentace</h2>${gallery(before, "Před")}${gallery(after, "Po")}</section>` : ""}
 
@@ -162,10 +182,13 @@ ${isRozpocet ? "" : `<section class="card">
   ${sign ? `<div class="sign"><img src="${pic(sign)}" alt="Podpis zákazníka"><div class="muted">Podpis zákazníka</div></div>` : ""}
 </section>`}
 
+${!isRozpocet && ["done", "paid"].includes(job.status) ? webBlocks({ job, client, showcase, hasPhotos: after.length > 0 }) : ""}
+
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button>
 ${s.review_link && !isRozpocet ? `<a class="btn" style="background:#15202B" href="${esc(s.review_link)}">Ohodnotit nás na Googlu ★</a>` : ""}</div>
 </main>
 ${isRozpocet && (choose || canAccept(job, total)) ? ACCEPT_SCRIPT : ""}
+${!isRozpocet && ["done", "paid"].includes(job.status) ? WEB_SCRIPT : ""}
 ${choose ? `<script>window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true;});});</script>` : ""}
 ${qr ? `<script src="/app/vendor/qrcode.js"></script><script>
 (function(){var el=document.getElementById('qr');var q=qrcode(0,'M');q.addData(el.dataset.spayd);q.make();el.innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true});})();
@@ -234,6 +257,66 @@ const ACCEPT_SCRIPT = `<script>
       .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||'Chyba '+r.status);});})
       .then(function(){location.reload();})
       .catch(function(e2){err.textContent=e2.message||'Nepodařilo se odeslat. Zkuste to prosím znovu.';b.disabled=false;b.textContent='Potvrdit objednávku';});
+  };
+})();
+</script>`;
+
+// ---- Na web: the client's own consent to show the before/after photos, and a review ----
+// The owner of the business decides afterwards what goes on the website; the client can withdraw here at any time.
+const signature = (name) => { const p = String(name || "").trim().split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0] || ""; };
+function webBlocks({ job, client, showcase, hasPhotos }) {
+  const work = showcase.find((x) => x.kind === "work"), review = showcase.find((x) => x.kind === "review");
+  let out = "";
+  if (hasPhotos) {
+    out += work && work.consent_at
+      ? `<section class="card" id="web"><h2>Fotky naší práce na webu</h2>
+  <div class="ok-line"><span class="paid">✓ Souhlas udělen</span><span>${czDateTime(work.consent_at)}</span></div>
+  <p class="muted">Fotografie před a po této práci můžeme ukázat na webu jako ukázku pro další zákazníky — bez adresy, jména a dalších údajů o vás. Souhlas můžete kdykoli odvolat a fotky z webu odstraníme.</p>
+  <div class="actions"><button type="button" class="btn ghost" data-consent="work" data-on="0">Odvolat souhlas</button></div></section>`
+      : `<section class="card" id="web"><h2>Můžeme ukázat fotky na webu?</h2>
+  <p style="margin-top:0">Rádi bychom fotografie před a po této práci ukázali na našem webu jako ukázku pro další zákazníky. Bez adresy, jména a dalších údajů o vás. Souhlas je dobrovolný a můžete ho kdykoli odvolat na této stránce.</p>
+  <div class="actions"><button type="button" class="btn" data-consent="work" data-on="1">Souhlasím se zveřejněním fotek</button></div><p class="err" role="alert"></p></section>`;
+  }
+  if (review) {
+    const n = Math.min(5, Math.max(1, review.stars || 5));
+    out += `<section class="card" id="hodnoceni"><h2>Vaše hodnocení</h2>
+  <div class="stars-out" role="img" aria-label="${n} z 5">${"★".repeat(n)}<span>${"★".repeat(5 - n)}</span></div>
+  ${review.text ? `<p style="white-space:pre-line">${esc(review.text)}</p><div class="muted">— ${esc(review.name || "")}</div>` : ""}
+  <p class="muted">${review.consent_at ? (review.status === "published" ? "Recenze je zveřejněná na našem webu." : "Se zveřejněním na webu souhlasíte; zobrazí se po kontrole.") + " Souhlas můžete kdykoli odvolat." : "Děkujeme! Hodnocení je jen pro nás, na web ho nedáváme."}</p>
+  ${review.text ? `<div class="actions">${review.consent_at ? `<button type="button" class="btn ghost" data-consent="review" data-on="0">Odvolat souhlas se zveřejněním</button>` : `<button type="button" class="btn ghost" data-consent="review" data-on="1">Souhlasím se zveřejněním na webu</button>`}</div>` : ""}<p class="err" role="alert"></p></section>`;
+  } else {
+    out += `<section class="card" id="hodnoceni"><h2>Jak jsme to zvládli?</h2>
+  <form class="acc" id="rev" novalidate>
+    <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:700;margin-bottom:4px">Hodnocení</legend><div class="stars-in">${[5, 4, 3, 2, 1].map((i) => `<input type="radio" name="stars" id="st${i}" value="${i}"><label for="st${i}" title="${i} z 5">★</label>`).join("")}</div></fieldset>
+    <label>Vaše zkušenost (nepovinné)<textarea name="text" maxlength="1000" placeholder="Co jsme dělali a jak jste byli spokojeni?"></textarea></label>
+    <label>Jméno pod recenzí<input type="text" name="name" maxlength="40" value="${esc(signature(client && client.name))}" autocomplete="off"></label>
+    <label class="chk"><input type="checkbox" name="publish"> <span>Souhlasím se zveřejněním recenze (hodnocení, text a jméno výše) na webu ${esc(job.site || "vasinstalater.online")}. Souhlas mohu kdykoli odvolat na této stránce.</span></label>
+    <p class="err" role="alert"></p>
+    <button class="btn" type="submit">Odeslat hodnocení</button>
+  </form></section>`;
+  }
+  return out;
+}
+const WEB_SCRIPT = `<script>
+(function(){
+  var base=location.pathname.replace(/\\/$/,'');
+  function post(path,data,errEl,btn){
+    if(btn){btn.disabled=true;}
+    return fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)})
+      .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||'Chyba '+r.status);});})
+      .then(function(){location.reload();})
+      .catch(function(e){if(errEl)errEl.textContent=e.message||'Nepodařilo se odeslat. Zkuste to prosím znovu.';if(btn)btn.disabled=false;});
+  }
+  document.querySelectorAll('[data-consent]').forEach(function(b){
+    b.addEventListener('click',function(){post('/consent',{kind:b.dataset.consent,on:b.dataset.on==='1'},b.closest('section').querySelector('.err'),b);});
+  });
+  var f=document.getElementById('rev');
+  if(f)f.onsubmit=function(e){
+    e.preventDefault();
+    var err=f.querySelector('.err'),st=f.querySelector('input[name=stars]:checked');
+    err.textContent='';
+    if(!st){err.textContent='Vyberte prosím počet hvězdiček.';return;}
+    post('/review',{stars:Number(st.value),text:f.elements['text'].value.trim(),name:f.elements['name'].value.trim(),publish:f.elements['publish'].checked},err,f.querySelector('button[type=submit]'));
   };
 })();
 </script>`;
@@ -357,5 +440,5 @@ tfoot td{font-weight:800;border-top:2px solid #15202B;border-bottom:0}
 </main></body></html>`;
 }
 
-// Shared with the calculation report (shared/calc-report.js)
-export { esc, czDate, czDateTime, brandOf, firmBlock, BASE_CSS };
+// Shared with the calculation report (shared/calc-report.js) and the záloha and dobropis pages (shared/money-docs.js)
+export { esc, kc, czDate, czDateTime, plusDays, brandOf, firmBlock, BASE_CSS };

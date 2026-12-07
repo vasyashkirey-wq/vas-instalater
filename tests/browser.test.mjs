@@ -978,3 +978,120 @@ test("reliability on a phone: the same house from another program room by room, 
   assert.deepEqual(failed, []);
   await ctx.close();
 }));
+
+test("záloha, dobropis and the website on a phone: QR advance, the rest to pay, the client's review and photos, published by the owner", { skip }, (t) => screenshotOnFailure(t, async () => {
+  // A 16×12 JPEG, as the app's own camera upload would send it
+  const JPEG = Buffer.from("/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABMAAEBAAAAAAAAAAAAAAAAAAAABQEBAQAAAAAAAAAAAAAAAAAABQYQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAMABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCYAfTT/9k=", "base64");
+  await appSend("PATCH", "settings", { iban: "CZ6508000000192000145399" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+
+  // A phone call: the source is picked in the new job form
+  await page.goto(srv.base + "/app/#/job/new");
+  await page.fill('input[name="client_name"]', "Marta Bojlerová");
+  await page.fill('input[name="address"]', "Vinohradská 12, Praha 2");
+  await page.fill('input[name="title"]', "Výměna bojleru");
+  await page.locator('select[name="lead_src"]').selectOption("referral");
+  await page.locator("#f button.primary").click();
+  await page.waitForURL(/#\/job\/\d+$/);
+  const id = Number(page.url().match(/job\/(\d+)/)[1]);
+  assert.equal((await appApi(`jobs/${id}`)).lead_src, "referral");
+  await page.getByText("Рекомендація").first().waitFor();
+  await appSend("PATCH", `jobs/${id}`, { items: [{ kind: "work", name: "Montáž bojleru", unit: "шт", price: 6000, qty: 1 }, { kind: "mat", name: "Bojler 80 l", unit: "шт", price: 6000, qty: 1 }] });
+
+  // Záloha: 50 % with one tap, the message to the client, the QR, paid in cash
+  await page.reload();
+  await page.locator('[data-act="depEdit"]').click();
+  await page.locator('#dlg [data-act="depPct"]', { hasText: "50 %" }).click();
+  assert.equal(await page.inputValue('#dlg input[name="amount"]'), "6000");
+  await page.locator('#dlg button[type="submit"]').click();
+  const bubble = page.locator("#dlg .bubble");
+  await bubble.waitFor();
+  assert.match(await bubble.textContent(), /zálohovou fakturu č\. ZF\d{7} na 6\s000\sKč.*\/api\/app\/public\/zaloha\//);
+  await page.locator("#dlg [data-close]").last().click();
+  await page.locator('[data-act="depQr"]').click();
+  await page.locator("#dlg .qr svg").waitFor();
+  await page.locator("#dlg [data-close]").click();
+  await page.locator('[data-act="depPaid"]').click();
+  await page.locator('#dlg select[name="method"]').selectOption("cash");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/✓ Оплачено готівкою/).waitFor();
+  await noHorizontalScroll(page, "job with a záloha");
+
+  // Photos and the finished job; the pay screen asks only for the rest
+  for (const kind of ["before", "after"]) {
+    const fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("file", new Blob([JPEG], { type: "image/jpeg" }), "foto.jpg");
+    const r = await fetch(`${srv.base}/api/app/jobs/${id}/photos`, { method: "POST", headers: { cookie: ownerCookie }, body: fd });
+    assert.equal(r.status, 200);
+  }
+  const { public_token: token } = await appSend("POST", `jobs/${id}/finish`);
+  await page.goto(srv.base + `/app/#/job/${id}/pay`);
+  await page.getByText(/Фактура 12\s000\sKč − záloha 6\s000\sKč/).waitFor();
+  assert.match(await page.locator(".card").first().textContent(), /До сплати6\s000\sKč/);
+  await page.locator(".qr svg").waitFor();
+
+  // Dobropis from the job screen: the document link goes to the client
+  await page.goto(srv.base + `/app/#/job/${id}`);
+  await page.locator('[data-act="crAdd"]').click();
+  await page.fill('#dlg input[name="amount"]', "1000");
+  await page.fill('#dlg input[name="reason"]', "Sleva za zpoždění");
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator("#dlg .bubble", { hasText: /dobropis\) č\. DB\d{7}/ }).waitFor();
+  await page.locator("#dlg [data-close]").last().click();
+  const j = await appApi(`jobs/${id}`);
+  assert.equal(j.credits.length, 1);
+  assert.equal(j.money.due, 5000, "12 000 − 6 000 záloha − 1 000 dobropis");
+  await appSend("POST", `jobs/${id}/paid`, { method: "transfer" });
+
+  // The client, on the invoice page: allows the photos, writes a review
+  const client = await open(PHONE);
+  await client.page.goto(`${srv.base}/api/app/public/akt/${token}`);
+  await Promise.all([client.page.waitForLoadState("load"), client.page.locator('[data-consent="work"][data-on="1"]').click()]);
+  await client.page.getByText("✓ Souhlas udělen").waitFor();
+  await client.page.locator('label[for="st5"]').click();
+  await client.page.fill('#rev textarea[name="text"]', "Bojler vyměnili za dopoledne, uklizeno.");
+  await client.page.locator('#rev input[name="publish"]').check();
+  await Promise.all([client.page.waitForLoadState("load"), client.page.locator('#rev button[type="submit"]').click()]);
+  await client.page.getByText(/zobrazí se po kontrole/).waitFor();
+  await noHorizontalScroll(client.page, "the invoice page with the review");
+  assert.deepEqual(client.errors, []);
+  await client.ctx.close();
+
+  // The owner: a banner on the home screen, then «На сайті» → publish both
+  await page.goto(srv.base + "/app/#/");
+  await page.locator('a.banner[href="#/web"]').waitFor();
+  await page.goto(srv.base + "/app/#/web");
+  await page.locator("#app h1", { hasText: "На сайті" }).waitFor();
+  for (let left = 2; left > 0; left--) {   // the newest first: the review, then the photos
+    await page.locator('#app [data-act="pub"].dark').first().click();
+    await page.locator("#dlg form").waitFor();
+    if (await page.locator('#dlg input[name="title_cz"]').count()) {
+      assert.equal(await page.inputValue('#dlg input[name="title_cz"]'), "Výměna bojleru", "the job's title is offered");
+      await page.fill('#dlg input[name="title_cz"]', "Výměna bojleru 80 l");
+      assert.equal(await page.locator("#dlg .pick-photos button.on").count(), 2, "the photos the server suggested are chosen");
+    } else assert.match(await page.locator("#dlg .bubble").textContent(), /Bojler vyměnili/);
+    await page.locator('#dlg button[type="submit"]').click();
+    await page.waitForFunction((n) => document.querySelectorAll('#app [data-act="pub"].dark').length === n, left - 1);
+  }
+  await page.waitForFunction(() => document.querySelectorAll("#app .chip.done").length === 2 && !document.querySelector('#app [data-act="pub"].dark'));
+  await noHorizontalScroll(page, "the website screen");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+
+  // The website's home page shows both, without the address
+  const site = await open(PHONE);
+  await site.page.goto(srv.base + "/");
+  await site.page.locator("#realizace").getByText("Výměna bojleru 80 l").waitFor();
+  await site.page.locator("#recenze").getByText("Bojler vyměnili za dopoledne, uklizeno.").waitFor();
+  assert.ok(!(await site.page.content()).includes("Vinohradská"), "no address on the website");
+  const img = site.page.locator('#realizace img[src^="/api/app/public/web/foto/"]').first();
+  await img.scrollIntoViewIfNeeded();
+  await site.page.waitForFunction((el) => el.complete && el.naturalWidth === 16, await img.elementHandle(), { timeout: 8000 });   // lazy: loads when seen
+  await noHorizontalScroll(site.page, "home page with works and reviews");
+  assert.deepEqual(site.errors, []);
+  assert.deepEqual(site.failed, []);
+  await site.ctx.close();
+}));

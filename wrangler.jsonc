@@ -11,8 +11,9 @@
     "binding": "ASSETS",
     // Missing pages get the nearest 404.html: /uk/… -> /uk/404.html, /en/… -> /en/404.html, else /404.html
     "not_found_handling": "404-page",
-    // Only /api/* (the website form and the staff app server) runs code; everything else is static
-    "run_worker_first": ["/api/*"]
+    // Code runs only for /api/* (the website form and the staff app server) and the three home pages
+    // (works and reviews published from the app are added to them); everything else is static
+    "run_worker_first": ["/api/*", "/", "/uk/", "/en/"]
   },
   // Database of the staff app. Wrangler creates it on the first deploy (no id needed);
   // the tables are created by lib/db-migrate.js on the first request.

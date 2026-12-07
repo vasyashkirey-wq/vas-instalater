@@ -172,6 +172,8 @@ input[type=checkbox]{min-height:auto;width:20px;height:20px;accent-color:var(--a
 .review blockquote{margin:0;flex:1}
 .review blockquote p{color:var(--ink-2)}
 .review figcaption{display:flex;align-items:center;gap:12px}
+.sc-note{margin-top:20px;font-size:14px;color:var(--muted);max-width:760px}
+.section[hidden],.nav a[hidden],.sc-note[hidden]{display:none}
 .avatar{flex:0 0 40px;height:40px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800}
 .who{display:flex;flex-direction:column;line-height:1.3}.who small{font-size:13px;color:var(--muted)}
 

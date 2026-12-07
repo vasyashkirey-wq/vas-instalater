@@ -1,14 +1,18 @@
 // Cloudflare Worker for vasinstalater.online.
 // Static pages, photos, the 404 pages, the staff app (/app/) and the HTTP headers
 // (src/_headers) are served by Cloudflare straight from the built _site folder.
-// This script runs only for /api/* (see "run_worker_first" in wrangler.jsonc):
+// This script runs only for /api/* and the home pages (see "run_worker_first" in wrangler.jsonc):
 //   /api/lead   — the website form: saves the request to the app and notifies phones / Telegram
 //   /api/app/*  — the staff app's server (login, jobs, estimates, team…)
 //   /api/slots  — free time windows for online booking and the «Dnes ještě přijedeme» badge
+//   / /uk/ /en/ — the home pages: works and reviews published from the app are added to the built page
 import { onRequestPost as sendLead } from "../functions/api/lead.js";
 import { onRequest as appApi } from "../functions/api/app/[[path]].js";
 import { ensureSchema } from "../lib/db-migrate.js";
 import { publicSlots } from "../shared/booking.js";
+import { loadShowcase, withShowcase } from "../shared/showcase.js";
+
+const HOMES = { "/": "cz", "/uk/": "ua", "/en/": "en" };
 
 const json = (body, status, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
@@ -44,6 +48,21 @@ export default {
         console.log("slots failed", e && e.message);
         return json({ booking: false, today_free: false, days: [] }, 200);
       }
+    }
+    if (HOMES[pathname] && (request.method === "GET" || request.method === "HEAD") && env.DB) {
+      try {
+        const data = await loadShowcase(env.DB);
+        if (data.works.length || data.reviews.length) {
+          // Asked without the browser's "is my copy still good?" headers: the page changes whenever something is published
+          const h = new Headers(request.headers);
+          h.delete("if-none-match"); h.delete("if-modified-since");
+          const res = await env.ASSETS.fetch(new Request(request.url, { method: request.method, headers: h }));
+          return res.status === 200 && /text\/html/.test(res.headers.get("content-type") || "") ? withShowcase(res, data, HOMES[pathname]) : res;
+        }
+      } catch (e) {
+        console.log("showcase failed", e && e.message);
+      }
+      return env.ASSETS.fetch(request);
     }
     if (pathname.startsWith("/api/")) return json({ success: false, reason: "not-found" }, 404);
     return env.ASSETS.fetch(request);

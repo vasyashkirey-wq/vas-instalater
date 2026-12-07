@@ -92,7 +92,13 @@
       {%- if item[0] == "poradna" %}{% if hasTips %}
       <a href="{{ tx.tipsPath }}"{% if page.url.startsWith(tx.tipsPath) %} aria-current="page"{% endif %}>{{ item[1] }}</a>
       {%- endif %}
-      {%- elif (item[0] != "realizace" or realizace.length) and (item[0] != "recenze" or recenze.length) %}
+      {%- elif item[0] == "realizace" or item[0] == "recenze" %}
+      {# shown on the home page also when the Worker adds works / reviews from the app #}
+      {%- set scEmpty = (item[0] == "realizace" and not realizace.length) or (item[0] == "recenze" and not recenze.length) %}
+      {%- if not scEmpty or page.url == tx.url %}
+      <a href="{{ tx.url }}#{{ item[0] }}"{% if scEmpty %} data-sc-nav="{{ item[0] }}" hidden{% endif %}>{{ item[1] }}</a>
+      {%- endif %}
+      {%- else %}
       <a href="{{ tx.url }}#{{ item[0] }}">{{ item[1] }}</a>
       {%- endif %}
       {%- endfor %}
