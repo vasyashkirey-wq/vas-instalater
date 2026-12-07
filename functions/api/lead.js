@@ -9,6 +9,7 @@ import { pushAll } from "../../shared/push.js";
 import { audit } from "../../shared/audit.js";
 import { slotStillFree } from "../../shared/booking.js";
 import { clientIp, allow } from "../../shared/ratelimit.js";
+import { classifyLead, LEAD_CZ } from "../../shared/lead-source.js";
 
 const FIELDS = [
   ["jmeno", "👤 Jméno"],
@@ -49,7 +50,14 @@ function langOf(page) {
   return "cz";
 }
 
-async function saveToDb(env, form, photos, slot) {
+// The ad parameters of the visit (utm_*, the name of a click id) and the site the visitor came from → one channel
+function leadOf(form, host) {
+  const f = {};
+  for (const k of ["source", "medium", "campaign", "content", "term", "click", "ref"]) f[k] = clean(form.get(`src_${k}`), 200);
+  return classifyLead(f, host);
+}
+
+async function saveToDb(env, form, photos, slot, lead) {
   const name = clean(form.get("jmeno"), 120) || "Klient z webu";
   const phone = clean(form.get("telefon"), 40);
   const digits = phone.replace(/\D/g, "");
@@ -71,9 +79,10 @@ async function saveToDb(env, form, photos, slot) {
 
   const urgent = /havári|únik|аварі|протік|leak|emergency/i.test(problem + " " + popis) ? 1 : 0;
   const job = await env.DB.prepare(
-    `INSERT INTO jobs(client_id, source, status, title, description, address, urgent, page, start_at, preferred)
-     VALUES (?, 'web', 'new', ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-  ).bind(client.id, problem || popis.slice(0, 80) || "Poptávka z webu", popis, address, urgent, page, slot.start, slot.text).first();
+    `INSERT INTO jobs(client_id, source, status, title, description, address, urgent, page, start_at, preferred, lead_src, lead_info)
+     VALUES (?, 'web', 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(client.id, problem || popis.slice(0, 80) || "Poptávka z webu", popis, address, urgent, page, slot.start, slot.text,
+    lead.src, lead.info ? JSON.stringify(lead.info) : null).first();
 
   let saved = 0;
   if (env.PHOTOS) {
@@ -90,12 +99,13 @@ async function saveToDb(env, form, photos, slot) {
   return { jobId: job.id, photos: saved };
 }
 
-async function sendTelegram(env, form, photoCount, slot) {
+async function sendTelegram(env, form, photoCount, slot, lead) {
   const lines = [`<b>${clean(form.get("subject"), 120) || "Nová poptávka"}</b>`];
   for (const [key, label] of FIELDS) {
     const v = clean(form.get(key), key === "popis" ? 1500 : 200);
     if (v) lines.push(`${label}: ${v}`);
   }
+  if (lead && lead.src !== "web") lines.push(`📣 Zdroj: ${LEAD_CZ[lead.src]}${lead.info && lead.info.campaign ? ` · kampaň ${lead.info.campaign}` : lead.info && lead.info.ref ? ` · ${lead.info.ref}` : ""}`);
   if (photoCount) lines.push(`📷 Fotky: ${photoCount} (v aplikaci)`);
   if (slot && slot.taken) lines.push(`⚠️ Termín nezapsán: ${slot.text}`);
   const res = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
@@ -163,9 +173,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
     } catch (e) { console.log("slot check failed", e && e.message); }
   }
 
+  const lead = leadOf(form, new URL(request.url).hostname);
   if (env.DB) {
     try {
-      const r = await saveToDb(env, form, photos, slot);
+      const r = await saveToDb(env, form, photos, slot, lead);
       dbOk = true;
       photoCount = r.photos;
       waitUntil(pushAll(env));
@@ -175,7 +186,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   }
 
   if (hasTg) {
-    try { tgOk = await sendTelegram(env, form, photoCount, slot); } catch { tgOk = false; }
+    try { tgOk = await sendTelegram(env, form, photoCount, slot, lead); } catch { tgOk = false; }
   }
 
   return dbOk || tgOk ? json({ success: true, slot: slot.taken ? "taken" : slot.start ? "booked" : null }) : json({ success: false, reason: "not-saved" }, 502);

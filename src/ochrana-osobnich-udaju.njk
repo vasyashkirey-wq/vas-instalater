@@ -11,17 +11,21 @@ sitemap: false
 
 <h2>2. Jaké údaje zpracováváme</h2>
 <p>Pouze údaje, které nám sami poskytnete prostřednictvím formuláře, telefonu, e-mailu nebo messengeru: jméno, telefonní číslo, adresu místa zakázky, popis požadované práce a případně fotografie problému. Pro vystavení faktury dále fakturační údaje.</p>
+<p>K poptávce z formuláře připojíme také, odkud jste na web přišli: označení reklamy z odkazu (např. utm_campaign nebo jen název parametru gclid, nikoli jeho hodnotu) a název webu, ze kterého jste přišli. Ve vašem prohlížeči se kvůli tomu nic neukládá.</p>
+<p>Pokud po dokončení zakázky na stránce svého předávacího protokolu napíšete hodnocení, zpracujeme počet hvězdiček, text a jméno, které uvedete.</p>
 
 <h2>3. Proč a na jakém právním základě</h2>
 <ul>
   <li><b>Vyřízení poptávky a provedení zakázky</b> — jednání o smlouvě a její plnění (čl. 6 odst. 1 písm. b) GDPR).</li>
   <li><b>Vystavení a archivace účetních a daňových dokladů</b> — plnění právní povinnosti (čl. 6 odst. 1 písm. c) GDPR).</li>
   <li><b>Ochrana našich právních nároků</b>, např. při reklamaci — oprávněný zájem (čl. 6 odst. 1 písm. f) GDPR).</li>
+  <li><b>Vyhodnocení, odkud přicházejí poptávky</b> (která reklama funguje) — oprávněný zájem (čl. 6 odst. 1 písm. f) GDPR).</li>
+  <li><b>Zveřejnění fotografií provedené práce a vašeho hodnocení na našem webu</b> — jen s vaším souhlasem (čl. 6 odst. 1 písm. a) GDPR), který udělíte a kdykoli odvoláte na stránce svého předávacího protokolu. Zveřejňujeme jen městskou část (např. Praha 5), nikdy adresu; z fotografií odstraňujeme údaje o poloze a fotoaparátu. U hodnocení uvádíme jméno v podobě, kterou sami zvolíte.</li>
 </ul>
-<p>Vaše údaje nepoužíváme k marketingu a neprodáváme je třetím osobám.</p>
+<p>Vaše kontaktní údaje nepoužíváme k zasílání reklamy a neprodáváme je třetím osobám.</p>
 
 <h2>4. Jak dlouho údaje uchováváme</h2>
-<p>Údaje z poptávky, ze které nevznikla zakázka, mažeme nejpozději do {{ gdpr.mazani_mesicu or 6 }} měsíců. Údaje o provedené zakázce uchováváme po dobu záruky a dále po dobu, kterou ukládají právní předpisy pro daňové a účetní doklady.</p>
+<p>Údaje z poptávky, ze které nevznikla zakázka, mažeme nejpozději do {{ gdpr.mazani_mesicu or 6 }} měsíců. Údaje o provedené zakázce uchováváme po dobu záruky a dále po dobu, kterou ukládají právní předpisy pro daňové a účetní doklady. Po odvolání souhlasu fotografie a hodnocení z webu ihned odstraníme.</p>
 
 <h2>5. Kdo k údajům má přístup</h2>
 <p>Údaje zpracovává pouze správce. Technicky nám pomáhají tito zpracovatelé:</p>
@@ -31,7 +35,7 @@ sitemap: false
 </ul>
 
 <h2>6. Cookies</h2>
-<p>Tento web nepoužívá cookies. {% if k.umami_id %}Návštěvnost měříme anonymně nástrojem Umami, který cookies nepoužívá a návštěvníky neidentifikuje. {% endif %}Písma jsou načítána přímo z našeho serveru, nikoli od třetích stran.</p>
+<p>Tento web nepoužívá cookies. {% if k.umami_id %}Návštěvnost měříme anonymně nástrojem Umami, který cookies nepoužívá a návštěvníky neidentifikuje. {% endif %}Písma jsou načítána přímo z našeho serveru, nikoli od třetích stran. Označení reklamy v odkazu se nikam neukládá — odešle se jen spolu s vaší poptávkou.</p>
 
 <h2>7. Vaše práva</h2>
 <p>Máte právo na přístup ke svým údajům, jejich opravu nebo výmaz, omezení zpracování, přenositelnost a právo vznést námitku proti zpracování založenému na oprávněném zájmu. Svá práva můžete uplatnit e-mailem na <a href="mailto:{{ k.email }}">{{ k.email }}</a>.</p>

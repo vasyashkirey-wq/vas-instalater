@@ -153,11 +153,12 @@ isHome: true
 </section>
 {%- endif %}
 
-{%- if realizace.length %}
-<section class="section" id="realizace">
+{# Works and reviews from the staff app are added by the Worker when the page is served (shared/showcase.js):
+    the sections are always in the page, hidden while empty. #}
+<section class="section" id="realizace"{% if not realizace.length %} hidden{% endif %}>
   <div class="wrap">
     <h2 class="h2" style="margin-bottom:36px">{{ tx.worksH }}</h2>
-    <div class="cards">
+    <div class="cards" data-sc="works" data-l-before="{{ tx.before }}" data-l-after="{{ tx.after }}" data-l-zoom="{{ tx.zoom }}">
       {%- for w in realizace %}
       {%- set wname = w | loc("nazev", lang) %}
       {%- set wdesc = w | loc("popis", lang) %}
@@ -192,10 +193,8 @@ isHome: true
     <button type="button" class="lb-btn lb-next" data-lb="next" aria-label="{{ tx.nextPhoto }}">›</button>
   </dialog>
 </section>
-{%- endif %}
 
-{%- if recenze.length %}
-<section class="section" id="recenze">
+<section class="section" id="recenze"{% if not recenze.length %} hidden{% endif %}>
   <div class="wrap">
     <div class="sec-head">
       <div>
@@ -204,7 +203,7 @@ isHome: true
       </div>
       {%- if k.google_recenze_url %}<a class="btn btn-ghost" href="{{ k.google_recenze_url }}" target="_blank" rel="noopener" data-umami-event="reviews-google">{{ tx.reviewsAll }}</a>{% endif %}
     </div>
-    <div class="cards">
+    <div class="cards" data-sc="reviews" data-l-stars="{{ tx.stars('{n}') }}" data-l-src="{{ tx.reviewSrc.web }}" data-l-locale="{{ tx.dateLocale }}">
       {%- for r in recenze %}
       {%- set n = r.hvezdy or 5 %}
       <figure class="review">
@@ -217,9 +216,9 @@ isHome: true
       </figure>
       {%- endfor %}
     </div>
+    <p class="sc-note" data-sc-note hidden>{{ tx.reviewsNote }}</p>
   </div>
 </section>
-{%- endif %}
 
 <section class="section-tight">
   <div class="wrap">

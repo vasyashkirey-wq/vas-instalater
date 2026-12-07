@@ -159,7 +159,7 @@
   function renderTabbar(tab, path) {
     var t = [['home', '#/', 'home', 'Головна'], ['zayavky', '#/zayavky', 'cal', 'Заявки'], ['klienty', '#/klienty', 'users', 'Клієнти'], ['sklad', '#/sklad', 'box', 'Склад'], ['more', '#/more', 'more', 'Ще']];
     var tools = [['#/vypocet', 'calc', 'Розрахунок'], ['#/karta', 'pin', 'Карта'], ['#/servis', 'bell', 'Сервіс і відгуки']];
-    if (money()) tools.push(['#/zvit', 'chart', 'Гроші', MONEY_PATHS], ['#/zhurnal', 'clock', 'Журнал і кошик', ['#/zhurnal', '#/koshyk']]);
+    if (money()) tools.push(['#/zvit', 'chart', 'Гроші', MONEY_PATHS], ['#/web', 'star', 'На сайті'], ['#/zhurnal', 'clock', 'Журнал і кошик', ['#/zhurnal', '#/koshyk']]);
     else tools.push(['#/kasa', 'wallet', 'Каса й заробіток', ['#/kasa', '#/zarplata']]);
     tools.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'doc', 'Прайс'], ['#/komanda', 'users', 'Команда й вихідні']);
     var link = function (href, ic, label, on, cls) {
@@ -402,6 +402,23 @@
         ua: 'Дякуємо за довіру! Якщо Вам сподобалась наша робота, будемо вдячні за короткий відгук: ' + link,
         en: 'Thank you! If you were happy with our work, we would appreciate a short review: ' + link }[l];
     },
+    // The advance invoice (záloha): the link with the QR payment is added after the text
+    deposit: function (l, no, amount, due) {
+      return { cz: 'Dobrý den, posíláme zálohovou fakturu č. ' + no + ' na ' + kc(amount) + ' se splatností ' + czWhen(due) + ' (' + firm() + '). Údaje a QR platba:',
+        ua: 'Добрий день! Надсилаємо рахунок на передоплату (zálohová faktura) № ' + no + ' на ' + kc(amount) + ', оплатити до ' + czWhen(due) + ' (' + firm() + '). Реквізити й QR для оплати:',
+        en: 'Hello, here is the advance invoice (zálohová faktura) no. ' + no + ' for ' + kc(amount) + ', due ' + czWhen(due) + ' (' + firm() + '). Details and QR payment:' }[l];
+    },
+    credit: function (l, no, amount) {
+      return { cz: 'Dobrý den, posíláme opravný doklad (dobropis) č. ' + no + ', který snižuje fakturu o ' + kc(amount) + ' (' + firm() + '):',
+        ua: 'Добрий день! Надсилаємо коригувальний документ (dobropis) № ' + no + ', який зменшує рахунок на ' + kc(amount) + ' (' + firm() + '):',
+        en: 'Hello, here is the credit note (dobropis) no. ' + no + ', which reduces the invoice by ' + kc(amount) + ' (' + firm() + '):' }[l];
+    },
+    // A review and the photos for our own website: both on the client's invoice page, with consent
+    web: function (l, link) {
+      return { cz: 'Děkujeme za důvěru! Budeme rádi za krátké hodnocení. Pokud souhlasíte, můžeme na našem webu ukázat i fotky této práce (bez adresy). Obojí najdete zde: ' + link,
+        ua: 'Дякуємо за довіру! Будемо вдячні за короткий відгук. Якщо Ви не проти, покажемо на нашому сайті й фото цієї роботи (без адреси). Усе тут: ' + link,
+        en: 'Thank you! We would appreciate a short review. If you agree, we can also show photos of this work (without the address) on our website. Both are here: ' + link }[l];
+    },
     service: function (l, what) {
       return { cz: 'Dobrý den, blíží se termín pravidelného servisu (' + what + '). Můžeme se domluvit na termínu? ' + firm(),
         ua: 'Добрий день! Наближається час планового обслуговування (' + what + '). Домовимось про зручний час? ' + firm(),
@@ -563,6 +580,10 @@
           alerts += '<a class="banner warn" href="#/borhy">' + icon('alert', 22) + '<span class="grow"><b>Прострочені оплати: ' + kc(d.debt.late_sum) + '</b><br><span class="small">' +
             d.debt.late + ' ' + plural(d.debt.late, 'рахунок', 'рахунки', 'рахунків') + ' після терміну оплати</span></span>' + icon('right', 18) + '</a>';
         }
+        if (d.showcase_new) {
+          alerts += '<a class="banner ok" href="#/web">' + icon('star', 22, '#2F7D4F') + '<span class="grow"><b>Для сайту: ' + d.showcase_new + ' ' + plural(d.showcase_new, 'новий запис', 'нові записи', 'нових записів') + '</b><br><span class="small">' +
+            'Клієнт дав згоду на фото або написав відгук — перегляньте й опублікуйте</span></span>' + icon('right', 18, '#5B6470') + '</a>';
+        }
         (d.quotes || []).forEach(function (x) {
           alerts += '<a class="banner ok" href="#/job/' + x.id + '">' + icon('check', 22, '#2F7D4F') + '<span class="grow"><b>Клієнт підтвердив кошторис</b><br><span class="small">' +
             esc([x.client_name, x.title, kc(x.quote_accepted_total)].filter(Boolean).join(' · ')) + '</span></span>' + icon('right', 18, '#5B6470') + '</a>';
@@ -720,6 +741,22 @@
     });
   }
 
+  // ---------- where clients come from ----------
+  // The website form fills it from the ad tags of the visit; jobs typed in by hand get it from this list
+  var LEAD = { referral: 'Рекомендація', repeat: 'Постійний клієнт', google: 'Google: пошук і Мапи', google_ads: 'Реклама Google', meta: 'Facebook / Instagram',
+    seznam: 'Seznam / Firmy.cz', web: 'Сайт (напряму)', offline: 'Авто, листівка, вивіска', other: 'Інше' };
+  function leadSelect(cur) {
+    return '<label class="f">Звідки клієнт<select name="lead_src"><option value="">— не знаю —</option>' + Object.keys(LEAD).map(function (k) {
+      return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + LEAD[k] + '</option>';
+    }).join('') + '</select></label>';
+  }
+  // «Реклама Google · bojlery-praha»: the campaign, or the site the visitor came from
+  function leadText(j) {
+    if (!j.lead_src) return '';
+    var i = j.lead_info || {};
+    return (LEAD[j.lead_src] || j.lead_src) + (i.campaign ? ' · ' + i.campaign : i.ref ? ' · ' + i.ref : '');
+  }
+
   // ---------- new job ----------
   function workerSelect(cur) {
     return '<label class="f">Хто їде<select name="worker_id"><option value="">— ще не вирішено —</option>' + ME.team.map(function (u) {
@@ -739,7 +776,7 @@
         fld('Що сталося', 'title', q.get('title') || '', 'text', 'required placeholder="Напр.: тече змішувач"') +
         fld('Подробиці', 'description', '', 'textarea', 'id="desc" rows="3"') + micBtn('#desc') +
         '<div class="grid2">' + fld('Дата', 'date', then === 'estimate' ? '' : selDate, 'date') + fld('Час', 'time', '', 'time') + '</div>' +
-        workerSelect(ME.user.role === 'master' ? ME.user.id : null) +
+        workerSelect(ME.user.role === 'master' ? ME.user.id : null) + leadSelect(c || eqId ? 'repeat' : '') +
         '<label class="check"><input type="checkbox" name="urgent"> Терміново</label>' +
         '<p class="err" id="e"></p><button class="btn primary big block">' + (then === 'estimate' ? 'Далі — кошторис' : 'Зберегти заявку') + '</button></form>');
       $('#f').onsubmit = function (e) {
@@ -864,18 +901,20 @@
         cDel: function (el) { var cs = (j.costs || []).filter(function (x, i) { return i !== Number(el.dataset.i); }); return api('PATCH', 'jobs/' + id, { costs: cs }).then(function () { viewJob(q, id); }); },
         edit: function () {
           openDlg('<form><h2>Змінити заявку</h2>' + fld('Що сталося', 'title', j.title) + fld('Адреса', 'address', j.address) + fld('Подробиці', 'description', j.description, 'textarea') +
-            '<label class="check"><input type="checkbox" name="urgent"' + (j.urgent ? ' checked' : '') + '> Терміново</label>' +
+            leadSelect(j.lead_src) + '<label class="check"><input type="checkbox" name="urgent"' + (j.urgent ? ' checked' : '') + '> Терміново</label>' +
             dlgButtons('Зберегти', money() ? '<button type="button" class="btn danger" data-act="trash">' + icon('trash', 18) + 'У кошик</button>' : '') + '</form>', function (fd) {
-            return api('PATCH', 'jobs/' + id, { title: fd.get('title'), address: fd.get('address'), description: fd.get('description'), urgent: !!fd.get('urgent') }).then(function () { viewJob(q, id); });
+            return api('PATCH', 'jobs/' + id, { title: fd.get('title'), address: fd.get('address'), description: fd.get('description'), urgent: !!fd.get('urgent'), lead_src: fd.get('lead_src') }).then(function () { viewJob(q, id); });
           });
         },
         trash: toTrash
       };
+      Object.assign(ACT, moneyActs(j, function () { return viewJob(q, id); }));
 
       var clientPhotos = j.photos.filter(function (p) { return p.kind === 'client'; });
       var cashOut = j.status === 'paid' && j.paid_method === 'cash' && !j.cash_handed_at;
       var html = top(c.name || 'Заявка', '#/zayavky', [j.address, '№ ' + j.id].filter(Boolean).join(' · '), '<button type="button" class="icon-btn" data-act="edit" aria-label="Змінити">' + icon('edit', 20) + '</button>') +
-        '<div class="chips">' + chip(j.status) + progChip(j) + (j.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + (j.source === 'web' ? '<span class="chip">З сайту</span>' : '') + (total ? '<span class="chip">' + kc(total) + '</span>' : '') +
+        '<div class="chips">' + chip(j.status) + progChip(j) + (j.urgent ? '<span class="chip new">ТЕРМІНОВО</span>' : '') + (j.source === 'web' ? '<span class="chip">З сайту</span>' : '') +
+        (j.lead_src && !(j.lead_src === 'web' && j.source === 'web') ? '<span class="chip">' + esc(leadText(j)) + '</span>' : '') + (total ? '<span class="chip">' + kc(total) + '</span>' : '') +
         (cashOut ? '<span class="chip warn">готівка в ' + esc(firstName(j.paid_by_name) || '—') + '</span>' : '') + '</div>' +
         '<div class="grid3">' +
         (c.phone ? '<a class="btn" href="tel:+' + phoneIntl(c.phone) + '">' + icon('phone', 18) + 'Дзвінок</a>' : '<span></span>') +
@@ -931,6 +970,7 @@
       html += '<section class="section"><div class="row-between"><span class="label">Розрахунки й технічні звіти</span><a class="btn sm" href="#/vypocet?job=' + j.id + '&new=1">' + icon('plus', 16) + 'Новий</a></div>' +
         (calcs.length ? calcList(calcs) : '<div class="hint">Труби, опалення, тепла підлога, вартість опалення за рік — розрахунок зберігається тут, і з нього складається документ для клієнта.</div>') + '</section>';
 
+      html += moneyBlock(j) + webBlock(j);
       if (j.status !== 'cancel') {
         html += '<section class="section"><div class="grid2"><a class="btn big" href="#/job/' + j.id + '/estimate">' + icon('calc', 20) + 'Кошторис</a>' +
           '<a class="btn big primary" href="#/job/' + j.id + '/akt">' + icon('doc', 20) + (j.status === 'done' || j.status === 'paid' ? 'Акт' : 'Завершити') + '</a></div>' +
@@ -1288,6 +1328,144 @@
     });
   }
 
+  // ---------- záloha and dobropis on a job ----------
+  var PAY_UA = { qr: 'QR', cash: 'готівкою', card: 'карткою', transfer: 'переказом' };
+  function payMethodSelect(label, withQr) {
+    return '<label class="f">' + label + '<select name="method">' + (withQr ? '<option value="qr">QR-оплата</option>' : '') +
+      '<option value="transfer">Переказ на рахунок</option><option value="cash">Готівка</option><option value="card">Картка</option></select></label>';
+  }
+  function docLink(path) { return location.origin + '/api/app/public/' + path; }
+
+  function moneyBlock(j) {
+    var mo = j.money || {}, total = j.work_total + j.mat_total, open = j.status === 'new' || j.status === 'planned', html = '';
+    if (j.deposit > 0) {
+      var paidD = !!j.deposit_paid_at, cashOut = paidD && j.deposit_method === 'cash' && !j.deposit_cash_handed_at;
+      html += '<section class="card' + (paidD ? ' ok' : '') + '"><div class="row-between" style="align-items:center"><span class="label" style="margin:0">Záloha ' + esc(j.deposit_no || '') + '</span><b style="font-size:18px">' + kc(j.deposit) + '</b></div>' +
+        (paidD ? '<span class="small">✓ Оплачено ' + (PAY_UA[j.deposit_method] || '') + ' · ' + esc(j.deposit_paid_by_name || '—') + ' · ' + whenLocal(j.deposit_paid_at) + '</span>' +
+            (cashOut ? '<span class="small" style="font-weight:700;color:var(--accent-ink)">Готівка в ' + esc(firstName(j.deposit_paid_by_name) || '—') + ' — ще не здана</span>' : '') +
+            '<span class="small muted">У фінальній фактурі ця сума відніметься сама.</span>'
+          : '<span class="small">Оплатити до ' + shortDate(j.deposit_due) + '. Клієнт отримує zálohovou fakturu з QR; після оплати сума відніметься у фінальній фактурі.</span>') +
+        '<div class="btns">' + (paidD ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(docLink('zaloha/' + j.public_token)) + '">' + icon('doc', 16) + 'Документ</a>' +
+            (j.status === 'paid' ? '' : '<button type="button" class="btn sm" data-act="depUndo">' + icon('undo', 16) + 'Скасувати оплату</button>')
+          : '<button type="button" class="btn" data-act="depSend">' + icon('send', 18) + 'Надіслати</button><button type="button" class="btn" data-act="depQr">QR</button>' +
+            '<button type="button" class="btn dark" data-act="depPaid">Оплачено</button>') + '</div>' +
+        (paidD ? '' : '<button type="button" class="btn sm" style="align-self:flex-start" data-act="depEdit">' + icon('edit', 16) + 'Змінити суму або скасувати</button>') + '</section>';
+    } else if (open && total > 0) {
+      html += '<section class="card"><div class="row-between" style="align-items:center;gap:12px"><span><b>Záloha (передоплата)</b><br><span class="small muted">На матеріал чи велику роботу: клієнт платить частину наперед за QR, у фінальній фактурі вона віднімається</span></span>' +
+        '<button type="button" class="btn sm" data-act="depEdit">' + icon('plus', 16) + 'Виставити</button></div></section>';
+    }
+    if (money() && j.invoice_no) {
+      var cr = j.credits || [];
+      html += '<section class="card"><div class="row-between" style="align-items:center"><span class="label" style="margin:0">Dobropis до фактури</span>' +
+        '<button type="button" class="btn sm" data-act="crAdd">' + icon('plus', 16) + 'Dobropis</button></div>' +
+        (cr.length ? '<div class="list">' + cr.map(function (c) {
+          return '<div class="li" style="padding:10px 4px 10px 12px;gap:4px"><span class="grow"><span class="t">' + esc(c.no) + ' <b class="nowrap">−' + kc(c.amount) + '</b></span><span class="s">' + esc(c.reason || '') + ' · ' + whenLocal(c.created_at) +
+            (c.refund_at ? ' · повернуто ' + kc(c.refund_amount) + ' ' + (PAY_UA[c.refund_method] || '') : '') + '</span></span>' +
+            '<a class="icon-btn" style="border:0;min-width:36px" target="_blank" rel="noopener" href="' + esc(docLink('dobropis/' + j.public_token + '/' + c.id)) + '" aria-label="Документ">' + icon('doc', 18) + '</a>' +
+            '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="crSend" data-id="' + c.id + '" aria-label="Надіслати клієнту">' + icon('send', 18) + '</button>' +
+            (c.refund_at ? '' : '<button type="button" class="icon-btn" style="border:0;min-width:36px" data-act="crDel" data-id="' + c.id + '" aria-label="Анулювати">×</button>') + '</div>';
+        }).join('') + '</div>' + '<span class="small muted">Фактура ' + kc(mo.total) + ' → після dobropisu ' + kc(mo.total - mo.credits) + '</span>'
+          : '<span class="hint">Знижка після фактури, не зроблена частина роботи, повернений матеріал — оформіть dobropis: фактура зменшиться, а якщо клієнт уже заплатив, програма нагадає повернути різницю.</span>') +
+        (mo.refund > 0 ? '<div class="banner warn">' + icon('alert', 22) + '<span class="grow"><b>Повернути клієнту ' + kc(mo.refund) + '</b><br><span class="small">Клієнт заплатив більше, ніж фактура після dobropisu</span></span></div>' +
+          '<button type="button" class="btn dark" data-act="refund">' + icon('check', 18) + 'Я повернув ' + kc(mo.refund) + '</button>' : '') +
+        (cr.some(function (c) { return c.refund_at; }) ? '<button type="button" class="btn sm" style="align-self:flex-start" data-act="refundUndo">' + icon('undo', 16) + 'Скасувати позначку повернення</button>' : '') +
+        '</section>';
+    }
+    return html;
+  }
+
+  function moneyActs(j, reload) {
+    var total = j.work_total + j.mat_total, c = j.client || {}, l = lang(c);
+    function credit(id) { return (j.credits || []).find(function (x) { return x.id === Number(id); }); }
+    function sendDeposit(x) { var link = docLink('zaloha/' + x.public_token); shareDlg('Záloha клієнту', MSG.deposit(l, x.deposit_no, x.deposit, x.deposit_due), link, link, c.phone); }
+    function sendCredit(tok, x) { var link = docLink('dobropis/' + tok + '/' + x.id); shareDlg('Dobropis клієнту', MSG.credit(l, x.no, x.amount), link, link, c.phone); }
+    return {
+      depEdit: function () {
+        var pick = total > 0 ? '<div class="chips">' + [30, 50].map(function (p) {
+          var v = Math.round(total * p / 100);
+          return '<button type="button" class="pill" data-act="depPct" data-v="' + v + '">' + p + ' % · ' + kc(v) + '</button>';
+        }).join('') + '</div>' : '';
+        openDlg('<form><h2>' + (j.deposit ? 'Záloha ' + esc(j.deposit_no || '') : 'Záloha (передоплата)') + '</h2>' + pick +
+          '<div class="grid2">' + fld('Сума, Kč', 'amount', j.deposit || '', 'number', 'required inputmode="numeric" min="1"' + (total ? ' max="' + total + '"' : '')) +
+          fld('Оплатити до', 'due', j.deposit_due || ymd(addDays(new Date(), 7)), 'date') + '</div>' +
+          '<p class="hint" style="margin:0">Zálohová faktura — не податковий документ. Податковий документ — фінальна фактура після роботи, у якій záloha віднімається.' + (total ? ' Не більше за кошторис (' + kc(total) + ').' : '') + '</p>' +
+          dlgButtons(j.deposit ? 'Зберегти' : 'Виставити', j.deposit ? '<button type="button" class="btn danger" data-act="depCancel">Скасувати zálohu</button>' : '') + '</form>', function (fd) {
+          var a = Math.round(Number(fd.get('amount')));
+          if (!(a > 0)) throw new Error('Вкажіть суму');
+          return api('POST', 'jobs/' + j.id + '/deposit', { amount: a, due: fd.get('due') }).then(function (r) {
+            return reload().then(function () { sendDeposit({ public_token: r.public_token, deposit_no: r.deposit_no, deposit: r.deposit, deposit_due: r.deposit_due }); return 'keep'; });
+          });
+        });
+      },
+      depPct: function (el) { dlg.querySelector('[name=amount]').value = el.dataset.v; },
+      depCancel: function () {
+        confirmDlg('Скасувати zálohu ' + (j.deposit_no || '') + ' на ' + kc(j.deposit) + '? Клієнт її ще не оплатив.', 'Скасувати zálohu', function () {
+          return api('POST', 'jobs/' + j.id + '/deposit', { amount: 0 }).then(function () { toast('Zálohu скасовано'); reload(); });
+        });
+      },
+      depSend: function () { sendDeposit(j); },
+      depQr: function () {
+        var s = ME.settings || {};
+        if (!s.iban) throw new Error(money() ? 'Впишіть IBAN у Налаштуваннях — тоді буде QR' : 'Власник ще не вписав номер рахунку для QR-оплати');
+        openDlg('<div class="in"><h2>Záloha ' + esc(j.deposit_no || '') + ' · ' + kc(j.deposit) + '</h2><div class="qr" role="img" aria-label="QR platba">' +
+          qrSvg(spayd(s.iban, j.deposit, '9' + String(j.deposit_no || '').replace(/\D/g, ''), 'Zaloha ' + (j.deposit_no || ''))) + '</div>' +
+          '<p style="margin:0;text-align:center;font-weight:700;color:var(--blue)">Клієнт сканує банківським додатком</p><button type="button" class="btn dark" data-close>Готово</button></div>');
+      },
+      depPaid: function () {
+        openDlg('<form><h2>Záloha ' + esc(j.deposit_no || '') + ' оплачена</h2><b style="font-size:24px">' + kc(j.deposit) + '</b>' + payMethodSelect('Як заплатив клієнт', true) +
+          '<p class="hint" style="margin:0">Готівка лишається у вас «на руках», доки власник не прийме її в «Каса».</p>' + dlgButtons('Оплачено') + '</form>', function (fd) {
+          return api('POST', 'jobs/' + j.id + '/deposit/paid', { method: fd.get('method') }).then(function () { toast('Оплату zálohy записано'); reload(); });
+        });
+      },
+      depUndo: function () {
+        confirmDlg('Скасувати позначку оплати zálohy ' + (j.deposit_no || '') + '?', 'Скасувати', function () {
+          return api('POST', 'jobs/' + j.id + '/deposit/paid', { undo: true }).then(function () { reload(); });
+        });
+      },
+      crAdd: function () {
+        var mo = j.money || {}, left = mo.total - mo.credits;
+        openDlg('<form><h2>Dobropis до фактури ' + esc(j.invoice_no || '') + '</h2>' +
+          fld('На скільки зменшити, Kč', 'amount', '', 'number', 'required inputmode="numeric" min="1" max="' + left + '"') +
+          fld('Причина (буде в документі, краще чеською)', 'reason', '', 'text', 'required minlength="3" maxlength="300" placeholder="Sleva za zpoždění"') +
+          '<p class="hint" style="margin:0">Фактура ' + kc(mo.total) + (mo.credits ? ', уже зменшена на ' + kc(mo.credits) : '') + '. Dobropis отримає свій номер і окреме посилання для клієнта; сама фактура не змінюється.</p>' +
+          dlgButtons('Виставити') + '</form>', function (fd) {
+          var a = Math.round(Number(fd.get('amount')));
+          return api('POST', 'jobs/' + j.id + '/credits', { amount: a, reason: fd.get('reason') }).then(function (r) {
+            toast('Dobropis ' + r.no + (r.refund ? ' · повернути клієнту ' + kc(r.refund) : ''));
+            return reload().then(function () { sendCredit(r.public_token, { id: r.id, no: r.no, amount: a }); return 'keep'; });
+          });
+        });
+      },
+      crSend: function (el) { sendCredit(j.public_token, credit(el.dataset.id)); },
+      crDel: function (el) {
+        var x = credit(el.dataset.id);
+        confirmDlg('Анулювати dobropis ' + x.no + ' на ' + kc(x.amount) + '? Він зникне з фактури клієнта.', 'Анулювати', function () {
+          return api('DELETE', 'credits/' + x.id).then(function () { toast('Dobropis анульовано'); reload(); });
+        });
+      },
+      refund: function () {
+        openDlg('<form><h2>Повернули клієнту</h2><b style="font-size:24px">' + kc(j.money.refund) + '</b>' + payMethodSelect('Як повернули', false) + dlgButtons('Повернув') + '</form>', function (fd) {
+          return api('POST', 'jobs/' + j.id + '/refund', { method: fd.get('method') }).then(function (r) { toast('Записано: повернуто ' + kc(r.amount)); reload(); });
+        });
+      },
+      refundUndo: function () {
+        confirmDlg('Скасувати позначку, що гроші повернуто клієнту?', 'Скасувати', function () {
+          return api('POST', 'jobs/' + j.id + '/refund', { undo: true }).then(function () { reload(); });
+        });
+      }
+    };
+  }
+
+  // What the client allowed for our website on this job (owner / partner)
+  function webBlock(j) {
+    if (!money() || !(j.showcase || []).length) return '';
+    var ST = { new: 'чекає вашого рішення', published: 'на сайті', hidden: 'не показується' };
+    return '<a class="banner" href="#/web">' + icon('star', 22, '#B7791F') + '<span class="grow"><b>Для сайту</b><br><span class="small">' + j.showcase.map(function (x) {
+      return (x.kind === 'work' ? 'Фото роботи' : 'Відгук ' + stars(x.stars)) + ': ' + (x.consent_at ? ST[x.status] || x.status : 'без згоди клієнта');
+    }).join(' · ') + '</span></span>' + icon('right', 18, '#5B6470') + '</a>';
+  }
+  function stars(n) { n = Math.max(0, Math.min(5, n || 0)); return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n); }
+
   // ---------- act / finish ----------
   function viewAkt(q, id) {
     return api('GET', 'jobs/' + id).then(function (j) {
@@ -1358,23 +1536,27 @@
     var q = qrcode(0, 'M'); q.addData(text); q.make();
     return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   }
-  var payMethod = 'qr';
+  var payMethod = 'qr', revTpl = 'web';
 
   function viewPay(q, id) {
     return api('GET', 'jobs/' + id).then(function (j) {
       var s = ME.settings || {}, total = j.work_total + j.mat_total, c = j.client || {};
-      var paid = j.status === 'paid';
+      var paid = j.status === 'paid', mo = j.money || { due: total };
+      // What the client pays now: the invoice minus a paid záloha and dobropisy
+      var toPay = paid ? (j.paid_amount != null ? j.paid_amount : total) : mo.due;
       ACT = {
         m: function (el) { payMethod = el.dataset.v; viewPay(q, id); },
+        rev: function (el) { revTpl = el.dataset.v; viewPay(q, id); },
         paid: function () { return api('POST', 'jobs/' + id + '/paid', { method: payMethod }).then(function () { toast('Оплату записано'); viewPay(q, id); }); },
         undo: function () { return api('POST', 'jobs/' + id + '/paid', { undo: true }).then(function () { viewPay(q, id); }); },
         asked: function () { return api('POST', 'jobs/' + id + '/review-asked').then(function () { toast('Записано: відгук попрошено'); viewPay(q, id); }); }
       };
-      var PAY_UA = { qr: 'QR', cash: 'готівкою', card: 'карткою', transfer: 'переказом' };
       var body = '';
-      if (payMethod === 'qr') {
+      if (paid) body = '';   // no QR once paid: a second payment by mistake is worse than an extra tap
+      else if (payMethod === 'qr') {
         body = !(total > 0) ? '<div class="empty">Сума 0 Kč — спершу заповніть <a href="#/job/' + id + '/estimate">кошторис</a>, тоді зʼявиться QR.</div>'
-          : s.iban ? '<div class="qr" role="img" aria-label="QR платба">' + qrSvg(spayd(s.iban, total, j.invoice_no, 'Faktura ' + (j.invoice_no || j.id))) + '</div><p style="margin:0;text-align:center;font-weight:700;color:var(--blue)">Клієнт сканує банківським додатком</p>'
+          : !(toPay > 0) ? '<div class="empty">Фактуру вже покрито zálohou' + (mo.credits ? ' і dobropisem' : '') + ' — лишилось позначити оплату.</div>'
+          : s.iban ? '<div class="qr" role="img" aria-label="QR платба">' + qrSvg(spayd(s.iban, toPay, j.invoice_no, 'Faktura ' + (j.invoice_no || j.id))) + '</div><p style="margin:0;text-align:center;font-weight:700;color:var(--blue)">Клієнт сканує банківським додатком</p>'
           : (money() ? '<div class="empty">Щоб показувати QR, впишіть номер рахунку (IBAN) у <a href="#/settings">Налаштуваннях</a>.</div>' : '<div class="empty">Власник ще не вписав номер рахунку для QR-оплати.</div>');
       } else if (payMethod === 'cash') body = '<p class="muted" style="text-align:center;margin:0">Готівка: отримайте гроші й позначте нижче.</p>';
       else if (payMethod === 'card') body = '<p class="muted" style="text-align:center;margin:0">Картка: оплата через ваш термінал. Після оплати позначте нижче.</p>';
@@ -1382,23 +1564,27 @@
 
       var html = top('Оплата', '#/job/' + id, (c.name || '') + (j.invoice_no ? ' · faktura ' + j.invoice_no : '')) +
         seg([['qr', 'QR'], ['cash', 'Готівка'], ['card', 'Картка'], ['transfer', 'Переказ']], payMethod, 'm') +
-        '<section class="card" style="align-items:center;text-align:center"><span class="muted">До сплати</span><span style="font-weight:800;font-size:40px">' + kc(total) + '</span>' + body +
+        '<section class="card" style="align-items:center;text-align:center"><span class="muted">' + (paid ? 'Оплачено' : 'До сплати') + '</span><span style="font-weight:800;font-size:40px">' + kc(toPay) + '</span>' +
+        (mo.deposit || mo.credits ? '<span class="small muted">Фактура ' + kc(total) + (mo.credits ? ' − dobropis ' + kc(mo.credits) : '') + (mo.deposit ? ' − záloha ' + kc(mo.deposit) : '') + '</span>' : '') + body +
         (paid ? '<button type="button" class="btn block" style="background:var(--green-soft);color:var(--green-ink);border-color:var(--green)" data-act="undo">✓ Оплачено — скасувати позначку</button>'
           : '<button type="button" class="btn dark big block" data-act="paid">Позначити як оплачено</button>') +
         (paid ? '<span class="small muted">Оплату записав ' + esc(j.paid_by_name || '—') + ' · ' + whenLocal(j.paid_at) + ' · ' + (PAY_UA[j.paid_method] || '') + '</span>' : '') +
         (paid && j.paid_method === 'cash' ? '<span class="small" style="font-weight:700;color:' + (j.cash_handed_at ? 'var(--green-ink)' : 'var(--accent-ink)') + '">' +
           (j.cash_handed_at ? '✓ Готівка в касі' + (j.cash_handed_at !== j.paid_at ? ' (здано ' + whenLocal(j.cash_handed_at) + ')' : '')
             : j.paid_by === ME.user.id ? 'Готівка у вас — здайте власнику (Гроші → Каса)' : 'Готівка в ' + esc(firstName(j.paid_by_name)) + ' — ще не здана') + '</span>' : '') + '</section>';
+      if (!paid && j.deposit > 0 && !j.deposit_paid_at) html += '<p class="hint">Záloha ' + esc(j.deposit_no || '') + ' не оплачена, тому у фактурі її не віднімаємо: клієнт платить усю суму.</p>';
+      if (mo.refund > 0) html += '<a class="banner warn" href="#/job/' + id + '">' + icon('alert', 22) + '<span class="grow"><b>Повернути клієнту ' + kc(mo.refund) + '</b><br><span class="small">Після dobropisu клієнт заплатив більше — позначте повернення в заявці</span></span>' + icon('right', 18) + '</a>';
       if (paid) {
-        if (s.review_link) {
-          var t = MSG.review(lang(c), s.review_link);
-          html += '<section class="card alert"><div style="display:flex;gap:8px;align-items:center">' + icon('star', 22, '#B7791F') + '<b style="font-size:16px">Попросити відгук у Google</b></div>' +
-            (j.review_asked_at ? '<span class="small" style="color:var(--green-ink);font-weight:700">✓ Відгук попрошено ' + whenLocal(j.review_asked_at) + '</span>' : '') +
-            '<div class="bubble" translate="no">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') +
-            (j.review_asked_at ? '' : '<button type="button" class="btn" data-act="asked">' + icon('check', 18) + 'Я попросив</button>') + '</section>';
-        } else if (money()) {
-          html += '<div class="empty">Додайте посилання на відгуки Google у <a href="#/settings">Налаштуваннях</a> — і тут зʼявиться кнопка «Попросити відгук».</div>';
-        }
+        // Google (more people see it) or our own website (a review and the photos of the work, with consent)
+        var tpl = s.review_link ? revTpl : 'web';
+        var t = tpl === 'google' ? MSG.review(lang(c), s.review_link) : MSG.web(lang(c), docLink('akt/' + j.public_token) + '#hodnoceni');
+        html += '<section class="card alert"><div style="display:flex;gap:8px;align-items:center">' + icon('star', 22, '#B7791F') + '<b style="font-size:16px">Попросити відгук</b></div>' +
+          (s.review_link ? seg([['web', 'Відгук і фото на наш сайт'], ['google', 'Відгук у Google']], tpl, 'rev') : '') +
+          (j.review_asked_at ? '<span class="small" style="color:var(--green-ink);font-weight:700">✓ Відгук попрошено ' + whenLocal(j.review_asked_at) + '</span>' : '') +
+          '<div class="bubble" translate="no">' + esc(t) + '</div>' + (c.phone ? smsLinks(c.phone, t) : '') +
+          '<span class="hint">' + (tpl === 'web' ? 'Клієнт пише відгук і дозволяє показати фото на сторінці свого акту. На сайт усе йде лише після вашої перевірки (Ще → На сайті).' : 'Відгуки в Google бачать усі, хто шукає сантехніка поруч.') + '</span>' +
+          (j.review_asked_at ? '' : '<button type="button" class="btn" data-act="asked">' + icon('check', 18) + 'Я попросив</button>') + '</section>';
+        if (!s.review_link && money()) html += '<p class="hint">Додайте посилання на відгуки Google у <a href="#/settings">Налаштуваннях</a> — тоді тут можна буде попросити й відгук у Google.</p>';
         html += '<a class="btn big block" href="#/">На головну</a>';
       }
       app.innerHTML = page(html);
@@ -1531,11 +1717,86 @@
     });
   }
 
+  // ---------- our website: photos of works and reviews, only with the client's consent ----------
+  var SC_ST = { new: ['new', 'чекає'], published: ['done', 'на сайті'], hidden: ['', 'приховано'] };
+  function viewWeb() {
+    if (!money()) { app.innerHTML = page(top('На сайті', '#/more') + '<div class="empty">Публікувати на сайті може лише власник або партнер.</div>'); return Promise.resolve(); }
+    return api('GET', 'showcase').then(function (list) {
+      function byId(id) { return list.find(function (x) { return x.id === Number(id); }); }
+      function save(x, b, msg) { return api('PATCH', 'showcase/' + x.id, b).then(function () { toast(msg); viewWeb(); }); }
+      function grid(x, k, kind, optional) {
+        var ph = (x.photos || []).filter(function (p) { return p.kind === kind && p.content_type === 'image/jpeg'; });
+        return '<span class="label">' + (kind === 'before' ? 'Фото до (необовʼязково)' : 'Фото після') + '</span><input type="hidden" name="' + k + '" value="' + (x[k] || '') + '"><div class="pick-photos">' +
+          (optional ? '<button type="button" class="pick-none' + (!x[k] ? ' on' : '') + '" data-act="pick" data-k="' + k + '" data-v="">без фото</button>' : '') +
+          ph.map(function (p) { return '<button type="button" class="' + (x[k] === p.id ? 'on' : '') + '" data-act="pick" data-k="' + k + '" data-v="' + p.id + '" aria-label="Вибрати фото"><img src="/api/app/photos/' + p.id + '" alt="" loading="lazy"></button>'; }).join('') +
+          (ph.length ? '' : '<span class="small muted">Немає фото — додайте їх в акті заявки</span>') + '</div>';
+      }
+      function workDlg(x) {
+        openDlg('<form><h2>Фото роботи на сайт</h2><span class="small muted">' + esc([x.client_name, x.job_title].filter(Boolean).join(' · ')) + '</span>' +
+          fld('Назва чеською (обовʼязково)', 'title_cz', x.title_cz || '', 'text', 'required maxlength="80" placeholder="Výměna baterie v koupelně"') +
+          '<div class="grid2">' + fld('Українською', 'title_ua', x.title_ua || '', 'text', 'maxlength="80"') + fld('Англійською', 'title_en', x.title_en || '', 'text', 'maxlength="80"') + '</div>' +
+          fld('Район (без вулиці)', 'area', x.area || '', 'text', 'maxlength="40" placeholder="Praha 5"') +
+          grid(x, 'photo_after', 'after', false) + grid(x, 'photo_before', 'before', true) +
+          '<p class="hint" style="margin:0">На сайті — лише назва, район і фото. Дані з камери (GPS, дату, модель телефону) програма прибирає сама. Перевірте, щоб на фото не було облич, документів чи номера будинку.</p>' +
+          dlgButtons(x.status === 'published' ? 'Зберегти' : 'Опублікувати') + '</form>', function (fd) {
+          var b = { title_cz: fd.get('title_cz'), title_ua: fd.get('title_ua'), title_en: fd.get('title_en'), area: fd.get('area'),
+            photo_after: Number(fd.get('photo_after')) || null, photo_before: Number(fd.get('photo_before')) || null, status: 'published' };
+          if (!b.photo_after) throw new Error('Виберіть фото «після»');
+          return save(x, b, x.status === 'published' ? 'Збережено' : 'Опубліковано на сайті');
+        });
+      }
+      function reviewDlg(x) {
+        openDlg('<form><h2>Відгук на сайт</h2><b class="stars" aria-label="' + x.stars + ' з 5">' + stars(x.stars) + '</b><div class="bubble" translate="no">' + esc(x.text || '') + '</div>' +
+          '<div class="grid2">' + fld('Підпис', 'name', x.name || '', 'text', 'required maxlength="40" placeholder="Jana N."') + fld('Район', 'area', x.area || '', 'text', 'maxlength="40" placeholder="Praha 5"') + '</div>' +
+          '<p class="hint" style="margin:0">Текст іде на сайт так, як його написав клієнт: відгуки не можна правити чи показувати лише хороші. Не публікуйте тільки текст з особистими даними чи образами.</p>' +
+          dlgButtons(x.status === 'published' ? 'Зберегти' : 'Опублікувати') + '</form>', function (fd) {
+          return save(x, { name: fd.get('name'), area: fd.get('area'), status: 'published' }, x.status === 'published' ? 'Збережено' : 'Відгук на сайті');
+        });
+      }
+      ACT = {
+        pub: function (el) { var x = byId(el.dataset.id); if (x.kind === 'work') workDlg(x); else reviewDlg(x); },
+        hide: function (el) { return save(byId(el.dataset.id), { status: 'hidden' }, 'На сайті не показується'); },
+        pick: function (el) {
+          dlg.querySelectorAll('[data-act=pick][data-k="' + el.dataset.k + '"]').forEach(function (b) { b.classList.toggle('on', b === el); });
+          dlg.querySelector('[name=' + el.dataset.k + ']').value = el.dataset.v;
+        }
+      };
+      function card(x) {
+        var st = x.consent_at ? SC_ST[x.status] || ['', x.status] : ['', 'без згоди'];
+        var body = x.kind === 'work'
+          ? (x.title_cz ? '<b>' + esc(x.title_cz) + '</b>' : '<span class="small muted">Ще без назви</span>') + (x.area ? '<span class="small muted">' + esc(x.area) + '</span>' : '') +
+            '<div class="photos">' + [x.photo_before, x.photo_after].filter(Boolean).map(function (id) {
+              return '<div class="photo"><img src="/api/app/photos/' + id + '" alt="Фото" loading="lazy" data-act="photo" data-src="/api/app/photos/' + id + '"></div>';
+            }).join('') + '</div>'
+          : '<div class="bubble" translate="no">' + esc(x.text || '') + '</div><span class="small">— ' + esc(x.name || 'без підпису') + (x.area ? ', ' + esc(x.area) : '') + '</span>';
+        var acts = !x.consent_at ? ''
+          : x.status === 'published' ? '<button type="button" class="btn sm" data-act="pub" data-id="' + x.id + '">' + icon('edit', 16) + 'Змінити</button><button type="button" class="btn sm" data-act="hide" data-id="' + x.id + '">Прибрати з сайту</button>'
+            : '<button type="button" class="btn dark" data-act="pub" data-id="' + x.id + '">Опублікувати…</button>' + (x.status === 'new' ? '<button type="button" class="btn" data-act="hide" data-id="' + x.id + '">Не публікувати</button>' : '');
+        return '<section class="card"><div class="row-between" style="align-items:center"><b>' + (x.kind === 'work' ? 'Фото роботи' : 'Відгук <span class="stars">' + stars(x.stars) + '</span>') + '</b>' +
+          '<span class="chip ' + st[0] + '">' + st[1] + '</span></div>' +
+          '<a class="small" href="#/job/' + x.job_id + '">' + esc([x.client_name, x.job_title].filter(Boolean).join(' · ') || 'Заявка №' + x.job_id) + '</a>' + body +
+          (acts ? '<div class="btns">' + acts + '</div>' : '') + '</section>';
+      }
+      var groups = [
+        ['Чекають рішення', list.filter(function (x) { return x.consent_at && x.status === 'new'; })],
+        ['На сайті', list.filter(function (x) { return x.consent_at && x.status === 'published'; })],
+        ['Не показуються', list.filter(function (x) { return x.consent_at && x.status === 'hidden'; })],
+        ['Без згоди на публікацію (лише для вас)', list.filter(function (x) { return !x.consent_at; })]
+      ];
+      var html = top('На сайті', '#/more', 'Фото робіт і відгуки — лише з дозволу клієнта', '<a class="btn sm" target="_blank" rel="noopener" href="/#realizace">' + icon('link', 16) + 'Сайт</a>');
+      html += list.length ? groups.filter(function (g) { return g[1].length; }).map(function (g) {
+        return '<section class="section"><span class="label">' + g[0] + ' <span class="chip">' + g[1].length + '</span></span>' + g[1].map(card).join('') + '</section>';
+      }).join('') : '<div class="empty">Тут поки порожньо. Після оплати надішліть клієнту SMS «Відгук і фото на наш сайт» (екран «Оплата»): на сторінці свого акту він напише відгук і дозволить показати фото роботи.</div>';
+      html += '<p class="hint">Згоду клієнт дає на сторінці свого акту й може її відкликати — тоді запис зникне з сайту одразу. Адреса на сайт не потрапляє, лише район. Відгук без згоди на публікацію бачите тільки ви.</p>';
+      app.innerHTML = page(html);
+    });
+  }
+
   // ---------- more ----------
   function viewMore() {
     ACT = {};
     var items = [['#/vypocet', 'calc', 'Розрахунок: вода, каналізація, опалення'], ['#/karta', 'pin', 'Карта: хто куди їде'], ['#/servis', 'bell', 'Сервіс і відгуки']];
-    if (money()) items.push(['#/zvit', 'chart', 'Гроші: звіт, каса, борги, витрати, зарплата'], ['#/zhurnal', 'clock', 'Журнал змін'], ['#/koshyk', 'trash', 'Кошик']);
+    if (money()) items.push(['#/zvit', 'chart', 'Гроші: звіт, каса, борги, витрати, зарплата'], ['#/web', 'star', 'На сайті: фото робіт і відгуки'], ['#/zhurnal', 'clock', 'Журнал змін'], ['#/koshyk', 'trash', 'Кошик']);
     else items.push(['#/kasa', 'wallet', 'Моя каса й заробіток']);
     items.push(['#/dovidnyk', 'book', 'Довідник'], ['#/katalog', 'calc', 'Прайс (роботи й матеріали)'], ['#/komanda', 'users', 'Команда, вихідні й відпустки'], ['#/settings', 'gear', 'Налаштування']);
     app.innerHTML = page('<h1>Ще</h1><div class="list">' + items.map(function (x) {
@@ -1646,6 +1907,8 @@
         '<div class="grid3">' + cell('Дохід', kc(r.income)) + cell('Матеріали', kc(r.mat)) + cell('Викликів', r.jobs) + '</div>' +
         '<div class="grid3">' + cell('Витрати по заявках', kc(r.costs || 0)) + cell('Витрати фірми', kc(r.expenses || 0)) + cell('Годин', String(r.hours || 0).replace('.', ',')) + '</div>' +
         '<div class="grid3">' + cell('Зарплата', kc(r.wages || 0)) + cell('Після зарплати', kc(afterPay)) + cell('За годину', r.perHour != null ? kc(r.perHour) : '—') + '</div>' +
+        (r.credited ? '<span class="small muted">Дохід уже без dobropisů (−' + kc(r.credited) + ')</span>' : '') +
+        (r.deposits && (r.deposits.month || r.deposits.open) ? '<span class="small muted">Zálohy: отримано цього місяця ' + kc(r.deposits.month) + (r.deposits.open ? ' · передоплати за ще не завершені роботи ' + kc(r.deposits.open) : '') + '</span>' : '') +
         (r.unpaid ? '<a class="small" style="color:#FDBA8C" href="#/borhy">Ще не оплачено: ' + kc(r.unpaid) + ' →</a>' : '') + '</section>' +
         '<section class="card"><span class="label">Дохід по тижнях</span><div class="bars" role="img" aria-label="Дохід по тижнях: ' + r.weeks.join(', ') + ' Kč">' + r.weeks.map(function (v, i) {
           return '<div><span>' + (v ? Math.round(v / 100) / 10 + 'k' : '') + '</span><span class="b" style="height:' + Math.round(v / max * 110) + 'px"></span><span class="muted">' + (CS ? 'T' : 'Т') + (i + 1) + '</span></div>';
@@ -1668,6 +1931,17 @@
           return '<div class="li">' + av(p.name, p.color) + '<span class="grow"><span class="t">' + esc(p.name) + '</span><span class="s">' + p.jobs + ' ' + plural(p.jobs, 'виклик', 'виклики', 'викликів') + ' · ' + String(p.hours).replace('.', ',') + ' год · роботи ' + kc(p.work) + '</span>' +
             (p.unpaid ? '<span class="s">не оплачено клієнтами: ' + kc(p.unpaid) + '</span>' : '') + '</span><span style="text-align:right"><b>' + kc(p.income) + '</b>' + (p.pay ? '<br><span class="small muted">зарплата ' + kc(p.pay) + '</span>' : '') + '</span></div>';
         }).join('') + '</div></section>';
+      }
+      if (r.sources && r.sources.length) {
+        var allLeads = 0, adLeads = 0;
+        r.sources.forEach(function (x) { allLeads += x.leads; if (x.src === 'google_ads' || x.src === 'meta') adLeads += x.leads; });
+        html += '<section class="section"><span class="label">Звідки клієнти</span><div class="list">' + r.sources.map(function (x) {
+          return '<div class="li"><span class="grow"><span class="t">' + esc(x.src ? LEAD[x.src] || x.src : 'Не вказано') + '</span><span class="s">' + x.leads + ' ' + plural(x.leads, 'заявка', 'заявки', 'заявок') +
+            ' · виконано ' + x.done + '</span></span><b>' + kc(x.income) + '</b></div>';
+        }).join('') + '</div>' +
+          (r.ads ? '<span class="small">Реклама за місяць: <b>' + kc(r.ads) + '</b>' + (adLeads ? ' · ' + kc(Math.round(r.ads / adLeads)) + ' за заявку з реклами Google і Facebook/Instagram' : '') +
+            (allLeads ? ' · ' + kc(Math.round(r.ads / allLeads)) + ' за будь-яку заявку' : '') + '</span>' : '') +
+          '<p class="hint">Заявки — створені цього місяця; виконано й дохід — роботи цього місяця. Заявки з сайту отримують джерело самі (з міток реклами в посиланні), для дзвінків його обирають у заявці. Реклама — з «Витрати» → «Реклама».</p></section>';
       }
       if (r.expBy && Object.keys(r.expBy).length) {
         html += '<section class="section"><div class="row-between"><span class="label">Витрати фірми</span><a href="#/vytraty" style="font-weight:700;text-decoration:none">Усі витрати</a></div><div class="list">' +
@@ -1701,7 +1975,7 @@
         html += r.people.map(function (p) {
           return '<section class="card"><div class="who">' + av(p.name, p.color) + '<span class="grow"><b>' + esc(p.name) + '</b><br><span class="small muted">' + p.jobs.length + ' ' + plural(p.jobs.length, 'оплата', 'оплати', 'оплат') + ' готівкою</span></span><b style="font-size:20px">' + kc(p.amount) + '</b></div>' +
             '<div class="list">' + p.jobs.map(function (j) {
-              return '<a class="li" href="#/job/' + j.id + '"><span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s">' + esc(j.title || 'Виклик') + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · ' + whenLocal(j.paid_at) + '</span></span><b>' + kc(j.amount) + '</b></a>';
+              return '<a class="li" href="#/job/' + j.id + '"><span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s">' + esc(j.title || 'Виклик') + (j.deposit ? ' · záloha ' + esc(j.deposit_no || '') : j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · ' + whenLocal(j.paid_at) + '</span></span><b>' + kc(j.amount) + '</b></a>';
             }).join('') + '</div>' +
             (m ? '<button type="button" class="btn dark" data-act="take" data-u="' + (p.user_id || 0) + '">' + icon('check', 18) + 'Прийняти ' + kc(p.amount) + '</button>' : '') + '</section>';
         }).join('');
@@ -1738,9 +2012,15 @@
       var html = top('Борги', '#/more', 'Виконано, але ще не оплачено') + moneyNav('#/borhy') +
         '<section class="dark-card"><span class="muted">Мають заплатити</span><span style="font-weight:800;font-size:36px">' + kc(r.total) + '</span>' +
         (r.late ? '<span style="color:#FDBA8C;font-weight:700">З них прострочено: ' + kc(r.late) + '</span>' : '<span class="muted small">Прострочених немає</span>') + '</section>';
+      if (r.refunds && r.refunds.length) {
+        html += '<section class="section"><span class="label">Повернути клієнтам (після dobropisu)</span><div class="list">' + r.refunds.map(function (j) {
+          return '<a class="li" href="#/job/' + j.id + '">' + icon('alert', 20, '#B45309') + '<span class="grow"><span class="t">' + esc(j.client_name || 'Клієнт') + '</span><span class="s">' + esc(j.title || 'Виклик') + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + '</span></span><b>' + kc(j.refund) + '</b></a>';
+        }).join('') + '</div></section>';
+      }
       html += r.list.length ? r.list.map(function (j) {
         return '<section class="card' + (j.late_days ? ' warn' : '') + '"><div class="row-between"><a href="#/job/' + j.id + '" style="color:var(--ink);text-decoration:none"><b style="font-size:16px">' + esc(j.client_name || 'Клієнт') + '</b></a><b style="font-size:18px">' + kc(j.total) + '</b></div>' +
           '<span class="small muted">' + esc(j.title || 'Виклик') + (j.invoice_no ? ' · faktura ' + esc(j.invoice_no) : '') + ' · виконано ' + shortDate(ymd(utcDate(j.done_at) || new Date())) + '</span>' +
+          (j.deposit || j.credited ? '<span class="small muted">Фактура ' + kc(j.invoice_total) + (j.credited ? ' − dobropis ' + kc(j.credited) : '') + (j.deposit ? ' − záloha ' + kc(j.deposit) : '') + '</span>' : '') +
           '<div class="chips">' + (j.late_days ? '<span class="chip late">прострочено ' + j.late_days + ' ' + plural(j.late_days, 'день', 'дні', 'днів') + '</span>' : '<span class="chip">оплатити до ' + shortDate(j.due) + '</span>') +
           (j.pay_reminders ? '<span class="chip">нагадано ' + j.pay_reminders + '× · ' + whenLocal(j.pay_reminded_at) + '</span>' : '') + '</div>' +
           '<div class="btns"><button type="button" class="btn" data-act="remind" data-id="' + j.id + '">' + icon('send', 18) + 'Нагадати</button><a class="btn dark" href="#/job/' + j.id + '/pay">Оплачено</a></div></section>';
@@ -2270,6 +2550,7 @@
     [/^#\/zarplata$/, viewZarplata, { tab: 'more' }],
     [/^#\/zhurnal$/, viewZhurnal, { tab: 'more' }],
     [/^#\/koshyk$/, viewKoshyk, { tab: 'more' }],
+    [/^#\/web$/, viewWeb, { tab: 'more' }],
     [/^#\/dovidnyk$/, viewDovidnyk, { tab: 'more' }],
     [/^#\/katalog$/, viewKatalog, { tab: 'more' }],
     [/^#\/komanda$/, viewKomanda, { tab: 'more' }],

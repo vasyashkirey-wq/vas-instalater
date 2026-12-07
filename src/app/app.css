@@ -131,7 +131,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-of
 .sign-box .btn{position:absolute;right:8px;top:8px}
 
 /* bubble */
-.bubble{padding:12px 14px;border-radius:14px 14px 14px 4px;background:var(--blue-soft);font-size:15px;line-height:1.45;white-space:pre-line}
+.bubble{padding:12px 14px;border-radius:14px 14px 14px 4px;background:var(--blue-soft);font-size:15px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 
 /* steps */
 .steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
@@ -376,3 +376,10 @@ details.small summary{cursor:pointer;font-weight:700;color:var(--blue);min-heigh
 .bal-head .icon-btn{border:0;background:transparent;color:var(--muted)}
 .bal-row .grid3{padding-left:34px}
 label.bal-off input:not([type=checkbox]):not([type=radio]){border-color:#B45309;background:#FFF8EB;font-weight:800}
+/* Ще → На сайті: choose the photos for the website */
+.pick-photos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.pick-photos button{aspect-ratio:1;padding:0;border:2px solid var(--line);border-radius:12px;overflow:hidden;background:var(--blue-soft);cursor:pointer;font-weight:700;font-size:13px;color:var(--ink)}
+.pick-photos button img{width:100%;height:100%;object-fit:cover;display:block}
+.pick-photos button.on{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.pick-photos .pick-none{background:var(--card)}
+.stars{color:#B7791F;letter-spacing:1px;font-weight:400}
