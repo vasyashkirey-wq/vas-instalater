@@ -347,3 +347,24 @@ test("DXF text: everything outside ASCII becomes \\U+XXXX, line breaks become sp
   assert.equal(VP.dxfText("a\nb"), "a b");
   assert.equal(VP.dxfText(null), "");
 });
+
+test("floor heating (ČSN EN 1264-4, table 1): what is under the floor and the least R of the insulation under the pipes", () => {
+  assert.equal(VP.r1264("heat", -12), 0.75);
+  assert.equal(VP.r1264("unh", -12), 1.25);
+  assert.equal(VP.r1264("gnd", -18), 1.25, "the ground does not depend on the frost");
+  assert.equal(VP.r1264("out", 2), 1.25);
+  assert.equal(VP.r1264("out", 0), 1.25);
+  assert.equal(VP.r1264("out", -5), 1.5);
+  assert.equal(VP.r1264("out", -12), 2.0);
+  assert.equal(VP.r1264("out", -15), 2.0);
+  // a house: the ground floor stands on the ground; upstairs over a heated room, or partly over the street — the stricter one
+  const low = room("Dole", 0, 0, 3, 4), up = room("Nahoře", 0, 0, 3, 4, { level: 1 }), big = room("Nahoře", 0, 0, 6, 4, { level: 1 });
+  assert.equal(VP.belowFloor(low, house([low, up], { levels: [0, 1] })).k, "gnd");
+  assert.equal(VP.belowFloor(up, house([low, up], { levels: [0, 1] })).k, "heat");
+  assert.equal(VP.belowFloor(big, house([low, big], { levels: [0, 1] })).k, "out", "half of the room hangs over the outside");
+  // a flat: a heated flat below, a cellar below, a passage below
+  const f = room("Pokoj", 0, 0, 4, 4), flat = (below) => ({ ...house([f]), kind: "flat", flat: { above: "nb", below, fl: 2 } });
+  assert.equal(VP.belowFloor(f, flat("nb")).k, "heat");
+  assert.equal(VP.belowFloor(f, flat("cellar")).k, "unh");
+  assert.equal(VP.belowFloor(f, flat("out")).k, "out");
+});

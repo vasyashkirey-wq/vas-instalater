@@ -340,6 +340,18 @@ details.hist summary .chip{margin-left:auto}
 .pc-ok .pc-dot{background:var(--green)}
 .pbadge{flex:none;font-size:13px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
 .pwhat{background:#F6FBF8;border-color:#9BD3B0}
+.ins-card{gap:8px}
+.ins-row{display:grid;grid-template-columns:minmax(0,1fr) 96px auto;gap:6px 10px;align-items:end;padding-top:10px;border-top:1px solid var(--line2)}
+.ins-t{display:flex;flex-direction:column;gap:2px;min-width:0;align-self:center}
+.ins-p{font-size:12px;gap:2px;color:var(--muted)}
+.ins-row label.ins-p input:not([type=checkbox]){min-height:40px;padding:0 8px}
+@media (max-width:420px){.ins-row{grid-template-columns:minmax(0,1fr) auto}.ins-t{grid-column:1/-1}}
+.li.fh-ins{align-items:flex-start}
+.fh-below{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px}
+.fh-below summary{font-weight:800;cursor:pointer;padding:12px 0;font-size:14px}
+.fh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px;padding:0 0 14px}
+.fh-grid label.f{font-size:13px;gap:4px}
+.fh-grid select{min-height:40px}
 .phpick{position:relative}
 .phx{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#F7F8F5;cursor:crosshair;touch-action:manipulation}
 .phx canvas{display:block;width:100%;height:auto}
