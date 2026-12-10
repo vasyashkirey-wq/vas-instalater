@@ -1134,6 +1134,7 @@
     ['eps', 'Пінополістирол EPS 70 F (білий)', 'EPS 70 F (bílý)', 0.039, 15, 'ins'],
     ['epsg', 'Пінополістирол сірий (графіт)', 'EPS šedý (grafitový)', 0.032, 15, 'ins'],
     ['xps', 'XPS (цоколь, підлога)', 'XPS', 0.034, 10, 'ins'],
+    ['eps150', 'Пінополістирол EPS 150 S (під стяжку)', 'EPS 150 S (pod mazaninu)', 0.035, 10, 'ins'],
     ['mwf', 'Мінвата фасадна (кам’яна)', 'Minerální vlna fasádní (kamenná)', 0.039, 16, 'ins'],
     ['mwg', 'Мінвата скляна (рулон, плити)', 'Minerální vlna skelná', 0.035, 20, 'ins'],
     ['mwr', 'Мінвата між кроквами (з деревом 10 %)', 'Minerální vlna mezi krokvemi (10 % dřeva)', 0.05, 20, 'ins'],
@@ -1146,6 +1147,27 @@
   var RS = { wall: [0.13, 0.04], roof: [0.10, 0.04], floor: [0.17, 0.0], inner: [0.13, 0.13] };
   // requirement U_N,20 and recommended value (ČSN 73 0540-2:2011, θim = 20 °C)
   var UN = { wall: [0.30, 0.25], roof: [0.24, 0.16], floor: [0.45, 0.30], inner: [0.60, 0.40], win: [1.5, 1.2], door: [1.7, 1.2] };
+  // ---------- what is under a heated floor: ČSN EN 1264-4, table 1 — the least thermal resistance R of the insulation
+  // under the pipes of floor heating, m²K/W: a heated room below 0,75; an unheated or now and then heated room below,
+  // or the ground (ground water deeper than 5 m) 1,25; the outdoor air below by the design outdoor temperature θd:
+  // θd ≥ 0 °C 1,25, 0 > θd ≥ −5 °C 1,50, −5 > θd ≥ −15 °C 2,00 (colder: 2,00 as well — the table ends there).
+  // A room partly over the ground and partly over a heated room takes the stricter requirement.
+  var BELOW_ORDER = { heat: 0, unh: 1, gnd: 2, out: 3 };
+  function belowFloor(room, ctx) {
+    var k = 'heat';
+    loss(room, ctx).items.forEach(function (it) {
+      if (it.el !== 'floor') return;
+      var c = it.cls === 'gnd' ? 'gnd' : it.cls === 'out' ? 'out' : 'unh';
+      if (BELOW_ORDER[c] > BELOW_ORDER[k]) k = c;
+    });
+    return { k: k };
+  }
+  function r1264(k, te) {
+    if (k === 'heat') return 0.75;
+    if (k !== 'out') return 1.25;
+    return te >= 0 ? 1.25 : te >= -5 ? 1.5 : 2.0;
+  }
+
   // layers: [{ m: key or '', name, lam, d (cm) }]; el: 'wall' | 'roof' | 'floor' | 'inner'
   function uLayers(layers, el) {
     var rs = RS[el] || RS.wall, rows = [], R = rs[0] + rs[1];
@@ -1257,7 +1279,7 @@
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
-    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,
     homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect

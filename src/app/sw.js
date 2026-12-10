@@ -1,5 +1,5 @@
 // Váš Instalatér — service worker: works offline (shows last loaded data) and shows push notifications.
-var SHELL = 'vi-shell-v28';
+var SHELL = 'vi-shell-v29';
 var DATA = 'vi-data-v1';
 var FILES = [
   '/app/', '/app/app.css', '/app/i18n.js', '/app/lang-cs.js', '/app/app.js', '/app/norms.js', '/app/plan.js', '/app/tech.js', '/app/calc.js', '/app/vendor/qrcode.js', '/app/manifest.webmanifest',

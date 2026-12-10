@@ -632,6 +632,100 @@ test("plan accuracy on a phone: wall thickness, U from layers, mansard, hot wate
   await ctx.close();
 }));
 
+test("insulation on a phone: variants for walls, ceiling and floor with kW, Kč a year and payback, one taken into the plan; insulation under floor heating by ČSN EN 1264-4; both in the Czech document", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const job = await appSend("POST", "jobs", { title: "Starý dům", address: "Lipová 8, Kladno" });
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + `/app/#/vypocet?job=${job.id}&new=1`);
+  await page.locator("#cproj").waitFor();
+  await page.locator('.chips [data-act="mode"][data-v="plan"]').click();
+  await page.locator('[data-act="pTpl"]').first().click();
+  await page.locator(".psteps li.on", { hasText: "Кімнати" }).waitFor();
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")));
+  const check = () => page.locator('[data-act="pStep"][data-v="check"]').first().click();
+  const sp = "[\\s\\u00a0\\u202f]";
+
+  // a new house: walls, ceiling and floor are already at the recommended level — nothing to offer
+  await check();
+  await page.getByText("Стіни, стеля й підлога вже на рекомендованому рівні ČSN 73 0540-2").waitFor();
+  assert.equal(await page.locator(".ins-row").count(), 0);
+
+  // an old house: three thicknesses for the facade, the ceiling under the attic and the floor on the ground, and all at once
+  await page.locator('[data-act="pStep"][data-v="type"]').first().click();
+  await page.selectOption('select[data-bind="heat.build"]', "old");
+  await check();
+  await page.locator(".ins-row").first().waitFor();
+  assert.equal(await page.locator(".ins-card").count(), 3);
+  assert.equal(await page.locator(".ins-row").count(), 9);
+  const wall = page.locator(".ins-card", { hasText: "Фасад" });
+  // U1 = 1 / (1/1,2 + 0,14/0,039) = 0,23 W/(m²·K)
+  await wall.locator(".ins-row", { hasText: "+ 14 см" }).getByText("→ U 0,23").waitFor();
+  const kw = await wall.locator(".ins-t").allInnerTexts().then((a) => a.map((s) => Number(s.match(/−([\d,]+) кВт/)[1].replace(",", "."))));
+  assert.ok(kw[0] > 0 && kw[0] < kw[1] && kw[1] < kw[2], `more insulation saves more: ${kw}`);
+  assert.match(await wall.innerText(), new RegExp(`−[\\d,]+ кВт \\(−\\d+ %\\) · ≈ [\\d${sp.slice(1, -1)}]+ Kč на рік`));
+  await page.getByText("Усе разом (середні варіанти)").waitFor();
+  await noHorizontalScroll(page, "insulation variants");
+
+  // the price with work per m² from the insulating firm → the investment and the payback (108 m² × 1 800 Kč)
+  await wall.locator('input[data-bind="plan.ins.wall_14"]').fill("1800");
+  await wall.locator('input[data-bind="plan.ins.wall_14"]').blur();
+  await page.locator(".ins-card", { hasText: "Фасад" }).getByText(new RegExp(`Вкладення 194${sp}000 Kč · окупність ≈ \\d+ (рік|роки|років)`)).waitFor();
+  assert.equal((await state()).plan.ins.wall_14, 1800);
+
+  // «Взяти»: the plan counts the heating of the insulated house from now on
+  await page.locator('[data-act="pInsUse"][data-v="wall"][data-d="14"]').click();
+  await page.getByText("Зовнішня стіна: U 1,2 → 0,23").waitFor();
+  assert.ok(Math.abs((await state()).plan.U.wall - 1 / (1 / 1.2 + 0.14 / 0.039)) < 0.001);
+  await page.locator(".ins-card", { hasText: "Фасад" }).getByText("Уже на рекомендованому рівні").waitFor();
+
+  // floor heating everywhere: the system board alone (R 0,75) is not enough on the ground (1,25) → EPS 150 S 20 mm in the material
+  await page.locator('[data-act="pVar"]').click();
+  await page.locator('[data-act="pPick"][data-v="ff"]').click();
+  await page.locator('.chips [data-act="mode"][data-v="floor"]').click();
+  const fh = page.locator("section", { hasText: "Утеплення під трубами (ČSN EN 1264-4)" }).last();
+  await fh.getByText("Під підлогою: Ґрунт").waitFor();
+  await fh.getByText("Потрібно R ≥ 1,25 м²K/Вт: плита 0,75 + EPS 20 мм 0,57 = 1,32").waitFor();
+  await page.getByText("Додаткове утеплення під теплу підлогу: EPS 150 S, 20 мм").first().waitFor();
+  // one room over a passage: −12 °C in Prague → R ≥ 2,0 → 50 mm more
+  await fh.locator(".fh-below summary").click();
+  await fh.locator(".fh-grid select").first().selectOption("out");
+  await page.locator("section", { hasText: "Утеплення під трубами" }).last().getByText("Під підлогою: Зовнішнє повітря").waitFor();
+  await page.locator("section", { hasText: "Утеплення під трубами" }).last().getByText("Потрібно R ≥ 2 м²K/Вт: плита 0,75 + EPS 50 мм 1,43 = 2,18").waitFor();
+  await noHorizontalScroll(page, "insulation under floor heating");
+  // 100 mm of EPS already under the board (a newer floor): nothing to add anywhere
+  await page.fill('input[data-bind="floor.insMm"]', "100");
+  await page.locator('input[data-bind="floor.insMm"]').blur();
+  await page.locator("section", { hasText: "Утеплення під трубами" }).last().getByText("плита 0,75 + утеплювач під плитою 2,86 = 3,61").first().waitFor();
+  assert.equal(await page.getByText("Додаткове утеплення під теплу підлогу").count(), 0);
+  const st = await state();
+  assert.equal(st.heat.rooms.filter((r) => r.fbl === "out").length, 1);
+
+  // the Czech document: the insulation under the pipes in the floor heating, the insulation variants with the norms
+  let calcs = [];
+  for (let i = 0; i < 40 && !calcs.length; i++) { await page.waitForTimeout(250); calcs = await appApi(`calcs?job=${job.id}`); }
+  assert.equal(calcs.length, 1);
+  await page.locator('[data-act="projDoc"]').last().click();
+  await page.locator("#dlg form").waitFor();
+  await page.locator('#dlg input[name="part"][value="ins"]').check();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
+  const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
+  const doc = await ctx.newPage();
+  await doc.goto(link);
+  const body = await doc.locator("body").innerText();
+  for (const s of ["Tepelná izolace pod otopnými trubkami (ČSN EN 1264-4, tab. 1)", "Stávající izolace pod deskou", "venkovní vzduch", "zemina", "ČSN EN 1264-4 Zabudované vodní velkoplošné otopné a chladicí soustavy",
+    "Varianty po konstrukcích", "Fasáda, 108 m²", "již na doporučené úrovni", "Strop pod půdou, 132 m²", "+ 12 cm EPS 150 S pod novou mazaninu (λ 0,035)",
+    "U = 1 / (1/U0 + d/λ) podle ČSN EN ISO 6946", "ČSN 73 0540-2 Tepelná ochrana budov"]) assert.ok(body.includes(s), `the document has «${s}»`);
+  assert.match(body, /\+ 24 cm foukaná celulóza \(λ 0,040\)\t0,8 → 0,14\t[\d,]+ kW \(\d+ %\)/);
+  assert.doesNotMatch(body, /[А-Яа-яІіЇїЄєҐґ]/, "the document is Czech only");
+  await noHorizontalScroll(doc, "the document with insulation on a phone");
+  await doc.close();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
 test("heat pump, gas, rainwater and waste water on a phone: bivalence chart, D57d, subsidies, gas pipes, tank, soakaway, the Czech document, the estimate", { skip }, (t) => screenshotOnFailure(t, async () => {
   const job = await appSend("POST", "jobs", { title: "Rodinný dům", address: "Lesní 7, Říčany" });
   const { ctx, page, errors, failed } = await open(PHONE);

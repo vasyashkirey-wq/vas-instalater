@@ -1357,6 +1357,39 @@
   // ======================================================================
   var FPIPE = { pexa17: ['PE-Xa 17×2', 'PE-Xa 17×2'], pexa16: ['PE-Xa 16×2', 'PE-Xa 16×2'], pert16: ['PE-RT 16×2', 'PE-RT 16×2'], multi16: ['Металопластик 16×2', 'Vícevrstvá 16×2'] };
   var SPACING = [[100, 10], [150, 6.7], [200, 5], [250, 4]];   // мм → м труби на м²
+  // ---- insulation under the pipes: ČSN EN 1264-4, tab. 1 (values in plan.js r1264) ----
+  // R under the pipes = the system board (R from its data sheet, 0,75 typical for 30–35 mm EPS) + the insulation layers
+  // of the floor composition («Підлога з шарів»); what is missing is added as EPS 150 S (λ 0,035) in standard thicknesses.
+  var FH_BELOW = { heat: 'Опалюване приміщення', unh: 'Неопалюване або рідко опалюване', gnd: 'Ґрунт', out: 'Зовнішнє повітря' };
+  var FH_BELOW_CZ = { heat: 'vytápěný prostor', unh: 'nevytápěný / občas vytápěný prostor', gnd: 'zemina', out: 'venkovní vzduch' };
+  var FH_LAM = 0.035, FH_EPS = [20, 30, 40, 50, 60, 80, 100, 120, 140, 160, 200];
+  function insR(layers) {
+    var R = 0;
+    (layers || []).forEach(function (L) {
+      var m = VP.MATK[L.m], lam = num(L.lam, m ? m[3] : 0), d = num(L.d, 0) / 100;
+      if (m && m[5] === 'ins' && lam > 0 && d > 0) R += d / lam;
+    });
+    return R;
+  }
+  function fhBelowAuto(r) {
+    var p = S.plan;
+    if (isGeo(r) && p) return VP.belowFloor(r, planCtx()).k;
+    if (p && p.kind === 'flat') { var b = (p.flat && p.flat.below) || 'nb'; return b === 'nb' ? 'heat' : b === 'out' ? 'out' : 'unh'; }
+    return rLevel(r) > 0 ? 'heat' : 'gnd';
+  }
+  function fhLay() { var l = S.plan && S.plan.lay && S.plan.lay.floor; return l && l.length ? l : null; }
+  function fhIns(r) {
+    var auto = fhBelowAuto(r), k = FH_BELOW[r.fbl] ? r.fbl : auto, rmin = VP.r1264(k, tOut());
+    // what is already under the board: the floor composed from layers (step «Тип»), else the millimetres the worker typed;
+    // only above the ground, a cellar or outside — a ceiling between heated floors has no insulation of its own
+    var rb = Math.max(0, num(S.floor.boardR, 0.75)), lay = fhLay();
+    var rl = k === 'heat' ? 0 : lay ? insR(lay) : Math.max(0, num(S.floor.insMm, 0)) / 1000 / FH_LAM, need = rmin - rb - rl, mm = 0;
+    if (need > 0.005) {
+      var dm = need * FH_LAM * 1000;
+      mm = FH_EPS.find(function (d) { return d >= dm - 0.5; }) || Math.ceil(dm / 10) * 10;
+    }
+    return { k: k, auto: auto, own: !!FH_BELOW[r.fbl], rmin: rmin, rb: rb, rl: rl, mm: mm, have: rb + rl + mm / 1000 / FH_LAM, ok: !(need > 0.005) };
+  }
   function calcFloor() {
     var F = S.floor, rooms = S.heat.rooms.filter(function (r) { return fmode(r) !== 'none'; }), bag = new Bag(), res = { rows: [], bag: bag, warn: [] };
     var loops = 0, totalPipe = 0, totalQ = 0, maxLoop = 0;
@@ -1377,6 +1410,8 @@
       if (!row.ok) res.warn.push('«' + r.name + '»: підлога не покриє втрати (потрібно ' + Math.round(q) + ' Вт/м², максимум ' + Math.round(qMax) + '). Виберіть у кімнаті «Тепла підлога + радіатор» або утепліть.');
       res.rows.push(row);
       bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + r.name, 'м²', area * 1.05, 'other');
+      row.ins = fhIns(r);
+      if (row.ins.mm) bag.add('Додаткове утеплення під теплу підлогу: EPS 150 S, ' + row.ins.mm + ' мм', 'Doplňková izolace pod podlahové vytápění: EPS 150 S, ' + row.ins.mm + ' mm', 'м²', area * 1.05, 'other');
       bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', 4 * Math.sqrt(area) * 1.1, 'other');
     });
     res.loops = loops; res.totalPipe = totalPipe; res.totalQ = totalQ;
@@ -1443,7 +1478,7 @@
           (x.mode === 'both' ? '<span class="s" style="color:var(--blue)">' + (x.rad > 0 ? 'Підлога дає ' + Math.round(x.Q) + ' Вт, радіатор догріває ' + Math.round(x.rad) + ' Вт' : 'Підлоги вистачає — радіатор не потрібен') + '</span>' : '') +
           '<span class="s">' + Math.round(x.Q) + ' Вт · ' + Math.round(x.q) + ' Вт/м² (макс. ' + Math.round(x.qMax) + ') · підлога ≈ ' + d1(x.tf) + ' °C (≤ ' + x.tmax + ')</span>' +
           '<span class="s">' + Math.ceil(x.pipe) + ' м труби · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + ' · ' + d2(x.loopLs * 60) + ' л/хв · ' + d1(x.loopKpa) + ' кПа</span></span>' + (x.ok ? '<b style="color:var(--green)">✓</b>' : '<b style="color:#B42318">⚠</b>') + '</div>';
-      }).join('') + '</div></section>' +
+      }).join('') + '</div></section>' + fhInsHtml(r) +
       '<section class="section"><span class="label">Що виставити на витратомірах колектора</span><div class="list">' + r.rows.map(function (x) {
         var out = '';
         for (var k = 0; k < x.loops; k++) out += '<div class="li"><span class="grow t">' + esc(x.r.name) + (x.loops > 1 ? ' — контур ' + (k + 1) : '') + '</span><b class="big-num" style="font-size:20px">' + String(d1(x.loopLs * 60)).replace('.', ',') + ' л/хв</b></div>';
@@ -1454,6 +1489,43 @@
       r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag) +
       '<p class="hint">Крок труби: 100 мм ≈ 10 м/м², 150 мм ≈ 6,7 м/м², 200 мм ≈ 5 м/м². Площа з трубою ≈ 85 % кімнати (без меблів біля стін). Поверхня підлоги — до 29 °C у кімнатах, до 33 °C у ванній (ČSN EN 1264). Температуру подачі (зазвичай 30–40 °C) візьміть з таблиць виробника системи — вона залежить від покриття.</p>';
     return html;
+  }
+
+  // insulation under the pipes, room by room: what is below (from the plan or chosen), R needed and R there
+  // rooms with the same result in one line; what is under each room's floor — in a fold (taken from the plan)
+  function fhGroups(rows) {
+    var groups = [], by = {};
+    rows.forEach(function (x) {
+      var n = x.ins, key = n.k + '|' + n.mm + '|' + r2(n.rl) + '|' + (n.own ? 1 : 0);
+      if (!by[key]) { by[key] = { n: n, rooms: [] }; groups.push(by[key]); }
+      by[key].rooms.push(x.r);
+    });
+    var html = '<div class="list">' + groups.map(function (g) {
+      var n = g.n, parts = 'плита ' + d2(n.rb) + (n.rl > 0 ? (fhLay() ? ' + шари підлоги ' : ' + утеплювач під плитою ') + d2(n.rl) : '') + (n.mm ? ' + EPS ' + n.mm + ' мм ' + d2(n.mm / 1000 / FH_LAM) : '') + ' = ' + d2(n.have);
+      return '<div class="li fh-ins"><span class="grow"><span class="t">Під підлогою: ' + esc(FH_BELOW[n.k]) + '</span>' +
+        '<span class="s">' + g.rooms.map(function (x) { return esc(x.name); }).join(', ') + '</span>' +
+        '<span class="s">Потрібно R ≥ ' + d2(n.rmin) + ' м²K/Вт: ' + parts + '</span>' +
+        (n.mm ? '<span class="s" style="color:#9A3412">Додати під плиту EPS 150 S ' + n.mm + ' мм — уже в матеріалі</span>' : '') + '</span>' +
+        (n.mm ? '<b style="color:#B45309">+' + n.mm + '</b>' : '<b style="color:var(--green)">✓</b>') + '</div>';
+    }).join('') + '</div>';
+    html += '<details class="fh-below"><summary>Що під підлогою кожної кімнати</summary><div class="fh-grid">' + rows.map(function (x) {
+      var n = x.ins, idx = S.heat.rooms.indexOf(x.r);
+      return '<label class="f"><span>' + esc(x.r.name) + '</span><select data-bind="heat.rooms.' + idx + '.fbl"><option value=""' + (n.own ? '' : ' selected') + '>' + esc(FH_BELOW[n.auto]) + (isGeo(x.r) ? ' (з плану)' : ' (типово)') + '</option>' +
+        Object.keys(FH_BELOW).map(function (k) { return '<option value="' + k + '"' + (n.own && n.k === k ? ' selected' : '') + '>' + esc(FH_BELOW[k]) + '</option>'; }).join('') + '</select></label>';
+    }).join('') + '</div></details>';
+    return html;
+  }
+  function fhInsHtml(r) {
+    var F = S.floor, te = tOut(), bad = r.rows.filter(function (x) { return !x.ins.ok; }).length;
+    return '<section class="section"><span class="label">Утеплення під трубами (ČSN EN 1264-4)</span>' +
+      '<div class="card" style="gap:8px">' + bindInput('Системна плита: тепловий опір R, м²K/Вт', 'floor.boardR', String(num(F.boardR, 0.75)).replace('.', ',')) +
+      '<span class="hint">З технічного листа плити. Типово 0,75 — пінополістирол 30–35 мм.</span>' +
+      (fhLay() ? '<span class="hint">Під плитою над ґрунтом, підвалом чи вулицею — утеплення з «Підлога з шарів» (крок «Тип» плану): R ' + d2(insR(fhLay())) + ' м²K/Вт, зараховано.</span>' :
+        '<label class="f">Утеплювач, що вже є під плитою над ґрунтом, підвалом чи вулицею, мм<input data-bind="floor.insMm" data-blank value="' + (F.insMm != null && F.insMm !== '' ? esc(String(F.insMm)) : '') + '" inputmode="numeric" placeholder="0"></label>' +
+        '<span class="hint">Пінополістирол, λ 0,035. У новобудові він зазвичай уже є в підлозі — впишіть товщину, і зайве не докупите. Точніше — складіть «Підлога з шарів» у кроці «Тип» плану.</span>') + '</div>' +
+      fhGroups(r.rows) +
+      '<span class="hint">Найменший опір утеплювача під трубами: над опалюваним приміщенням 0,75; над неопалюваним або рідко опалюваним приміщенням і на ґрунті 1,25 (ґрунтова вода глибше 5 м); над зовнішнім повітрям ' + d2(VP.r1264('out', te)) + ' м²K/Вт (мороз ' + czT(te) + ' °C). ' +
+      'Над опалюваним приміщенням вистачає самої плити.' + (bad ? ' Де не вистачає — EPS 150 S уже доданий до матеріалу.' : '') + '</span></section>';
   }
 
   // ======================================================================
@@ -3189,10 +3261,7 @@
       html += '<section class="card" style="gap:6px"><div class="row-between"><b>Найслабше місце — «' + esc(worst.r.name) + '»</b><span class="pbadge">' + Math.round(worst.q / num(worst.r.area, 1)) + ' Вт/м²</span></div>' +
         '<span class="small">Найбільше тепла йде через ' + big[0][1] + ' (' + Math.round(pp[big[0][0]]) + ' Вт) і ' + big[1][1] + ' (' + Math.round(pp[big[1][0]]) + ' Вт).' + (worst.ht && !worst.ht.ok ? ' Нагрівач на межі — розгляньте більший або теплу підлогу.' : '') + '</span></section>';
     }
-    var wi = whatIf();
-    if (wi) html += '<section class="card pwhat"><b>А якщо утеплити стіни +10 см?</b><span class="small">U стін ' + d2(wi.u0) + ' → ' + d2(wi.u1) + ': ' + (p.kind === 'flat' ? 'квартира' : 'дім') + ' ' + d1(wi.q0 / 1000) + ' → ' + d1(wi.q1 / 1000) + ' кВт (−' + Math.round((1 - wi.q1 / wi.q0) * 100) + ' %)' +
-      (wi.kc > 0 ? ', опалення ≈ −' + VI.kc(Math.round(wi.kc / 100) * 100) + ' на рік (' + esc(wi.sys) + ')' : '') + '. Пінополістирол λ 0,039.</span>' + (wi.kc > 0 ? '<button type="button" class="btn sm" data-act="mode" data-v="cost">Вартість опалення за рік</button>' : '') + '</section>';
-    html += '</section>';
+    html += '</section>' + insHtml();
     // drawings
     var lay = ['heat', 'water', 'sewer', 'axo'].indexOf(p.draw) >= 0 ? p.draw : 'heat';
     html += '<section class="section"><span class="label">Креслення</span>' + VI.seg([['heat', 'Опалення'], ['water', 'Вода'], ['sewer', 'Каналізація'], ['axo', '3D схема']], lay, 'pDraw');
@@ -3208,18 +3277,137 @@
     html += variantsHtml();
     return html;
   }
-  function whatIf() {
-    var hr = calcHeat();
-    if (!hr.total || !geoRooms().length) return null;
-    var p = P(), u0 = uPlan().wall, u1 = 1 / (1 / u0 + 0.10 / 0.039), keep = p.U.wall, q1;
-    if (u0 < 0.18) return null;
-    try { p.U.wall = u1; q1 = calcHeat().total; } finally { p.U.wall = keep; }
-    var q0 = hr.total, kc = 0, sys = '';
-    try {
-      var c = calcCost();
-      if (c.qh > 0 && c.base) { kc = c.qh * (1 - q1 / q0) / (c.base.eta || 1) * c.base.kwh; sys = c.base.ua.toLowerCase(); }
-    } catch (e) {}
-    return q0 - q1 > 50 ? { u0: u0, u1: u1, q0: q0, q1: q1, kc: kc, sys: sys } : null;
+  // ---- insulation variants: the same house with more insulation on the walls, the ceiling or the floor ----
+  // An added layer: U1 = 1 / (1/U0 + d/λ) (ČSN EN ISO 6946). The heat loss is counted again on the plan — the floor on the
+  // ground again through ČSN EN ISO 13370 — and the yearly heat follows the design heat loss (degree days, ČSN 38 3350),
+  // with the present way of heating from «Вартість опалення». The price per m² comes from whoever insulates (no guesses).
+  var INS = {
+    wall: { el: 'wall', m: 'eps', ds: [10, 14, 20], ua: 'Фасад: пінополістирол EPS 70 F', sh: 'Фасад', cz: 'Fasáda', mat: 'EPS 70 F' },
+    attic: { el: 'roof', m: 'cel', ds: [16, 24, 30], ua: 'Стеля під горищем: вдувна целюлоза або мінвата', sh: 'Стеля під горищем', cz: 'Strop pod půdou', mat: 'foukaná celulóza' },
+    roof: { el: 'roof', m: 'mwg', ds: [8, 12, 16], ua: 'Дах: ще шар мінвати під кроквами', sh: 'Дах', cz: 'Střecha', mat: 'minerální vlna pod krokvemi' },
+    gnd: { el: 'floor', m: 'eps150', ds: [8, 12, 16], ua: 'Підлога на ґрунті: EPS 150 S під нову стяжку', sh: 'Підлога на ґрунті', cz: 'Podlaha na zemině', mat: 'EPS 150 S pod novou mazaninu', note: 'Лише разом з новою підлогою: стару стяжку знімають.' },
+    cellar: { el: 'floor', m: 'eps', ds: [8, 12, 16], ua: 'Стеля підвалу знизу: пінополістирол або мінвата', sh: 'Стеля підвалу', cz: 'Strop nad sklepem', mat: 'EPS zespodu' },
+    under: { el: 'floor', m: 'eps', ds: [10, 14, 20], ua: 'Підлога над вулицею, проїздом: утеплення знизу', sh: 'Підлога над вулицею', cz: 'Podlaha nad exteriérem', mat: 'EPS zespodu' }
+  };
+  var INS_CACHE = null;
+  // runs fn with an extra thermal resistance on some constructions ({ wall: R, roof: R, floor: R }), then puts back the U values
+  function withExtra(adds, fn) {
+    var p = P(), base = uPlan(), keepP = {}, keepR = [];
+    Object.keys(adds).forEach(function (el) {
+      keepP[el] = Object.prototype.hasOwnProperty.call(p.U, el) ? p.U[el] : undefined;
+      p.U[el] = 1 / (1 / base[el] + adds[el]);
+    });
+    S.heat.rooms.forEach(function (r) {
+      if (!r.U) return;
+      Object.keys(adds).forEach(function (el) { var u = num(r.U[el], 0); if (u > 0) { keepR.push([r, el, r.U[el]]); r.U[el] = 1 / (1 / u + adds[el]); } });
+    });
+    try { return fn(); } finally {
+      Object.keys(keepP).forEach(function (el) { if (keepP[el] === undefined) delete p.U[el]; else p.U[el] = keepP[el]; });
+      keepR.forEach(function (x) { x[0].U[x[1]] = x[2]; });
+    }
+  }
+  function insHeat() {
+    var p = P(), skip = { ins: 1, lvl: 1, draw: 1, layer: 1, view: 1, step: 1 }, pk = {};
+    Object.keys(p).forEach(function (k) { if (!skip[k]) pk[k] = p[k]; });
+    var key = sig({ h: S.heat, p: pk });
+    if (INS_CACHE && INS_CACHE.key === key) return INS_CACHE.v;
+    var ctx = planCtx(), U = uPlan(), A = { wall: 0, attic: 0, roof: 0, gnd: 0, cellar: 0, under: 0 };
+    geoRooms().forEach(function (r) {
+      if (r.nh) return;
+      VP.loss(r, ctx).items.forEach(function (it) {
+        if (it.el === 'wall' && /^(out|gnd|garage|attic)$/.test(it.cls)) A.wall += it.A;
+        else if (it.el === 'roof' && it.cls === 'attic') A.attic += it.A;
+        else if (it.el === 'roof' && it.cls === 'out') A.roof += it.A;
+        else if (it.el === 'floor' && it.cls === 'gnd') A.gnd += it.A;
+        else if (it.el === 'floor' && it.cls === 'out') A.under += it.A;
+        else if (it.el === 'floor' && (it.cls === 'cellar' || it.cls === 'garage')) A.cellar += it.A;
+      });
+    });
+    var q0 = calcHeat().total, list = [];
+    var fk = A.gnd >= A.cellar && A.gnd >= A.under ? 'gnd' : A.cellar >= A.under ? 'cellar' : 'under';
+    [['wall', A.wall], [A.attic >= A.roof ? 'attic' : 'roof', A.attic + A.roof], [fk, A.gnd + A.cellar + A.under]].forEach(function (c) {
+      var def = INS[c[0]], el = def.el, u0 = U[el], area = c[1];
+      if (!(area > 0.5) || !(u0 > 0) || !(q0 > 0)) return;
+      var lam = VP.MATK[def.m][3], x = { k: c[0], el: el, A: area, u0: u0, lam: lam, good: u0 <= VP.UN[el][1] + 1e-9, rows: [] };
+      if (!x.good) def.ds.forEach(function (d) {
+        var R = d / 100 / lam, adds = {}; adds[el] = R;
+        var q1 = withExtra(adds, function () { return calcHeat().total; });
+        x.rows.push({ d: d, R: R, u1: 1 / (1 / u0 + R), q1: q1, dq: q0 - q1 });
+      });
+      list.push(x);
+    });
+    // everything at once — the middle variant of each construction
+    var many = list.filter(function (x) { return x.rows.length; }), all = null;
+    if (many.length > 1) {
+      var adds = {};
+      many.forEach(function (x) { adds[x.el] = x.rows[1].R; });
+      var qa = withExtra(adds, function () { return calcHeat().total; });
+      all = { q1: qa, dq: q0 - qa, parts: many.map(function (x) { return { x: x, r: x.rows[1] }; }) };
+    }
+    INS_CACHE = { key: key, v: { q0: q0, list: list, all: all } };
+    return INS_CACHE.v;
+  }
+  // + money: Kč a year at the present heating, the investment from the price per m², the payback
+  function insVariants() {
+    if (!geoRooms().length) return null;
+    var h = insHeat();
+    if (!h.list.length) return null;
+    var c = null;
+    try { c = calcCost(); } catch (e) { c = null; }
+    var base = c && c.base, perW = c && base && c.qh > 0 && c.lossKw > 0 ? c.qh / (c.lossKw * 1000) / (base.eta || 1) * base.kwh : 0;   // Kč a year per watt of heat loss
+    var kwhW = c && c.qh > 0 && c.lossKw > 0 ? c.qh / (c.lossKw * 1000) : 0;
+    var pr = P().ins || {};
+    function money(x, r) {
+      var price = num(pr[x.el + '_' + r.d], 0), inv = price > 0 ? price * x.A : 0, kc = r.dq * perW;
+      return { kwh: r.dq * kwhW, kc: kc, price: price, inv: inv, pb: inv > 0 ? (kc > 0 ? inv / kc : Infinity) : null };
+    }
+    var list = h.list.map(function (x) { return { k: x.k, el: x.el, A: x.A, u0: x.u0, lam: x.lam, good: x.good, rows: x.rows.map(function (r) { return Object.assign({}, r, money(x, r)); }) }; });
+    var all = null;
+    if (h.all) {
+      var inv = 0, priced = true;
+      h.all.parts.forEach(function (o) { var m = money(o.x, o.r); if (m.inv > 0) inv += m.inv; else priced = false; });
+      var kc = h.all.dq * perW;
+      all = { q1: h.all.q1, dq: h.all.dq, kwh: h.all.dq * kwhW, kc: kc, inv: priced ? inv : 0, pb: priced && inv > 0 ? (kc > 0 ? inv / kc : Infinity) : null,
+        parts: h.all.parts.map(function (o) { return { k: o.x.k, d: o.r.d }; }) };
+    }
+    return { q0: h.q0, list: list, all: all, base: base, perW: perW };
+  }
+  function yrsUa(y) {
+    if (!isFinite(y)) return 'не окупиться';
+    if (y > 40) return 'понад 40 років';
+    if (y < 1) return 'менше року';
+    var n = Math.round(y), I = window.VI_I18N;
+    return '≈ ' + n + ' ' + (I && I.lang === 'cs' ? I.plural(n, 'рік', 'роки', 'років') : plUa(n, 'рік', 'роки', 'років'));
+  }
+  function insHtml() {
+    var v = insVariants();
+    if (!v) return '';
+    var pr = P().ins || {}, html = '<section class="section"><span class="label">Варіанти утеплення</span>';
+    v.list.forEach(function (x) {
+      var def = INS[x.k];
+      html += '<div class="card ins-card"><div class="row-between"><b>' + esc(def.ua) + '</b><span class="pbadge">' + Math.round(x.A) + ' м²</span></div>' +
+        '<span class="small muted">Зараз U ' + d2(x.u0) + ' Вт/(м²·K) ' + unMark(x.u0, x.el) + (x.good ? '' : ' · утеплювач λ ' + x.lam.toFixed(3).replace('.', ',')) + '</span>' +
+        (x.good ? '<span class="small" style="color:var(--green)">Уже на рекомендованому рівні — далі утеплювати мало сенсу.</span>' : '');
+      x.rows.forEach(function (r) {
+        var key = x.el + '_' + r.d;
+        html += '<div class="ins-row"><div class="ins-t"><span><b>+ ' + r.d + ' см</b> → U ' + d2(r.u1) + ' ' + unMark(r.u1, x.el) + '</span>' +
+          '<span class="small">−' + d1(r.dq / 1000) + ' кВт (−' + Math.round(r.dq / v.q0 * 100) + ' %)' + (r.kc > 0 ? ' · ≈ ' + VI.kc(Math.round(r.kc / 100) * 100) + ' на рік' : '') + '</span>' +
+          (r.pb != null ? '<span class="small">Вкладення ' + VI.kc(Math.round(r.inv / 1000) * 1000) + ' · окупність ' + yrsUa(r.pb) + '</span>' : '') + '</div>' +
+          '<label class="f ins-p">Kč/м²<input data-bind="plan.ins.' + key + '" data-blank value="' + (pr[key] !== '' && pr[key] != null ? esc(String(pr[key])) : '') + '" inputmode="numeric" placeholder="ціна" aria-label="Ціна з роботою за м², + ' + r.d + ' см"></label>' +
+          '<button type="button" class="btn sm" data-act="pInsUse" data-v="' + x.k + '" data-d="' + r.d + '">Взяти</button></div>';
+      });
+      if (def.note && x.rows.length) html += '<span class="hint">' + esc(def.note) + '</span>';
+      html += '</div>';
+    });
+    if (v.all) {
+      html += '<div class="card pwhat"><b>Усе разом (середні варіанти)</b><span class="small">' + v.all.parts.map(function (o) { return esc(INS[o.k].sh) + ' +' + o.d + ' см'; }).join(' · ') + '</span>' +
+        '<span class="small">Тепловтрати ' + d1(v.q0 / 1000) + ' → ' + d1(v.all.q1 / 1000) + ' кВт (−' + Math.round(v.all.dq / v.q0 * 100) + ' %)' + (v.all.kc > 0 ? ' · ≈ ' + VI.kc(Math.round(v.all.kc / 100) * 100) + ' на рік' : '') + '</span>' +
+        (v.all.pb != null ? '<span class="small">Вкладення ' + VI.kc(Math.round(v.all.inv / 1000) * 1000) + ' · окупність ' + yrsUa(v.all.pb) + '</span>' : '') + '</div>';
+    }
+    if (!v.list.some(function (x) { return x.rows.length; })) return html + '<p class="hint">Стіни, стеля й підлога вже на рекомендованому рівні ČSN 73 0540-2 — додаткове утеплення окупається погано.</p></section>';
+    html += '<p class="hint">Гроші — при теперішньому опаленні' + (v.base ? ' («' + esc(v.base.ua) + '», ' + d2(v.base.kwh) + ' Kč/кВт·год)' : '') + ', як у «Вартість опалення за рік». ' +
+      'Ціну з роботою за м² візьміть з пропозиції фірми, що утеплює, — тоді тут буде окупність. «Взяти» — рахувати опалення вже для утепленого будинку.</p>';
+    return html + '</section>';
   }
   function variantsHtml() {
     var p = P();
@@ -3676,6 +3864,16 @@
       pAdd: function (el) { geoDlg(null, el.dataset.near); },
       pGeo: function (el) { var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }); if (r) geoDlg(r); },
       pLay: function (el) { layDlg(el.dataset.v); },
+      // take an insulation variant: the construction gets the extra layer (also in its composition, if it has one)
+      pInsUse: function (el) {
+        var p = P(), def = INS[el.dataset.v], d = num(el.dataset.d, 0);
+        if (!def || !(d > 0)) return;
+        var e = def.el, u0 = uPlan()[e], u1 = 1 / (1 / u0 + d / 100 / VP.MATK[def.m][3]);
+        if (p.lay && p.lay[e] && p.lay[e].length) { p.lay[e] = p.lay[e].concat([{ m: def.m, d: d }]); var u = VP.uLayers(p.lay[e], e); if (u.U) u1 = u.U; }
+        p.U[e] = Math.round(u1 * 1000) / 1000;
+        VAR_RES = null; save(); draw();
+        VI.toast(LAY_EL[e] + ': U ' + d2(u0) + ' → ' + d2(p.U[e]) + '. Повернути — у кроці «Тип».');
+      },
       pLayDel: function (el) { var p = P(); if (p.lay) delete p.lay[el.dataset.v]; VI.dlg.close(); save(); draw(); },
       pDup: function (el) {
         var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; });
@@ -4355,7 +4553,8 @@
   var NORMS_CZ = {
     loss: ['ČSN EN 12831-1 Energetická náročnost budov – Metoda výpočtu tepelného výkonu – Část 1: Tepelný výkon pro vytápění', 'ČSN 73 0540-2 Tepelná ochrana budov – Část 2: Požadavky'],
     heat: ['ČSN EN 442-2 Otopná tělesa – Část 2: Zkušební metody a hodnocení', 'ČSN 06 0310 Tepelné soustavy v budovách – Projektování a montáž'],
-    floor: ['ČSN EN 1264 Zabudované vytápěcí a chladicí systémy s vodou jako teplonosnou látkou'],
+    floor: ['ČSN EN 1264 Zabudované vytápěcí a chladicí systémy s vodou jako teplonosnou látkou', 'ČSN EN 1264-4 Zabudované vodní velkoplošné otopné a chladicí soustavy – Část 4: Instalace'],
+    ins: ['ČSN EN ISO 6946 Stavební prvky a stavební konstrukce – Tepelný odpor a součinitel prostupu tepla – Výpočtová metoda', 'ČSN EN ISO 13370 Tepelné chování budov – Přenos tepla zeminou – Výpočtové metody', 'ČSN 73 0540-2 Tepelná ochrana budov – Část 2: Požadavky', 'ČSN 38 3350 Zásobování teplem – Všeobecné zásady (denostupňová metoda)'],
     exp: ['ČSN 06 0830 Tepelné soustavy v budovách – Zabezpečovací zařízení'],
     water: ['ČSN 75 5455 Výpočet vnitřních vodovodů', 'ČSN EN 806-3 Vnitřní vodovod pro rozvod vody určené k lidské spotřebě – Část 3: Dimenzování potrubí – Zjednodušená metoda', 'Vyhláška č. 193/2007 Sb. (izolace rozvodů tepla a teplé vody)'],
     sewer: ['ČSN EN 12056-2 Vnitřní kanalizace – Gravitační systémy – Část 2: Odvádění splaškových odpadních vod – Navrhování a výpočet', 'ČSN 75 6760 Vnitřní kanalizace'],
@@ -4377,6 +4576,8 @@
     if (hasData('sewer')) list.push(['sewer', 'Каналізація', true]);
     if (hr.rooms.length || model('bojler') || S.mode === 'boiler') list.push(['boiler', 'Гаряча вода (бойлер)', hasData('boiler') || S.mode === 'boiler']);
     if (calcCost().lossKw > 0) list.push(['cost', 'Вартість опалення за рік і окупність', S.mode === 'cost' || !!S.cost]);
+    var iv = planDrawn() ? insVariants() : null;
+    if (iv && iv.list.some(function (x) { return x.rows.length; })) list.push(['ins', 'Варіанти утеплення: кВт, гроші за рік, окупність', iv.list.some(function (x) { return x.rows.some(function (r) { return r.inv > 0; }); })]);
     var seen = (S.tools && S.tools.seen) || {};
     if ((hr.total > 0 || num(S.tools.tc.loss, 0) > 0) && (seen.tc || model('tcModel'))) list.push(['tc', 'Тепловий насос: бівалентність, тариф D57d', !!seen.tc]);
     if (gasCalc()) list.push(['gas', 'Газопровід і відвід спалин', true]);
@@ -4644,9 +4845,13 @@
         kv: [['Teplotní spád', num(F.tf, 35) + '/' + num(F.tr, 30) + ' °C'], ['Trubka', fp[1]], ['Výkon podlahového topení', d1(fr.totalQ / 1000) + ' kW'], ['Počet okruhů', String(fr.loops)], ['Délka trubek celkem', czInt(fr.totalPipe) + ' m'],
           ['Dopravní výška čerpadla', '≈ ' + d1(fr.pumpKpa / 9.81) + ' m'], ['Směšování', fr.mix ? 'ano – směšovací sestava (zdroj má vyšší teplotu)' : 'není potřeba']],
         tables: [{ caption: 'Místnosti s podlahovým topením', head: ['Místnost', 'Výkon W', 'q W/m²', 'θ podlahy °C', 'Rozteč mm', 'Okruhy', 'Trubka m', 'Průtok l/min', 'Ztráta kPa'], num: [false, true, true, true, true, true, true, true, true],
-          rows: fr.rows.map(function (x) { return [roomCz(x.r.name), czInt(x.Q), czInt(x.q), d1(x.tf), String(x.sp[0]), String(x.loops), czInt(x.pipe), x.loopLs != null ? d2(x.loopLs * 60) : '—', x.loopKpa != null ? d1(x.loopKpa) : '—']; }) }],
+          rows: fr.rows.map(function (x) { return [roomCz(x.r.name), czInt(x.Q), czInt(x.q), d1(x.tf), String(x.sp[0]), String(x.loops), czInt(x.pipe), x.loopLs != null ? d2(x.loopLs * 60) : '—', x.loopKpa != null ? d1(x.loopKpa) : '—']; }) },
+          { caption: 'Tepelná izolace pod otopnými trubkami (ČSN EN 1264-4, tab. 1)', head: ['Místnost', 'Pod podlahou', 'Požadováno R m²K/W', 'Systémová deska', 'Stávající izolace pod deskou', 'Doplnit', 'Celkem R m²K/W'], num: [false, false, true, true, true, false, true],
+            rows: fr.rows.map(function (x) { var n = x.ins; return [roomCz(x.r.name), FH_BELOW_CZ[n.k], d2(n.rmin), d2(n.rb), n.rl > 0 ? d2(n.rl) : '—', n.mm ? 'EPS 150 S ' + n.mm + ' mm' : '—', d2(n.have)]; }) }],
         warn: fr.rows.filter(function (x) { return !x.ok; }).map(function (x) { return roomCz(x.r.name) + ': podlaha sama nepokryje ztrátu – doplnit otopné těleso.'; })
       });
+      sections[sections.length - 1].p.push('Tepelný odpor izolace pod otopnými trubkami podle ČSN EN 1264-4: nejméně 0,75 m²K/W nad vytápěným prostorem, 1,25 m²K/W nad nevytápěným nebo občas vytápěným prostorem a na zemině (hladina podzemní vody níže než 5 m), ' +
+        d2(VP.r1264('out', tOut())) + ' m²K/W nad venkovním vzduchem (θe = ' + czT(tOut()) + ' °C). Chybějící odpor je doplněn deskami EPS 150 S (λ = 0,035 W/(m·K)).');
     }
 
     if (on('exp')) {
@@ -4751,6 +4956,34 @@
 
     var images = planDrawn() ? planDocImages(sel) : [];
     if (images.length) basis.push('Půdorys sestavený z rozměrů naměřených na místě (světlé rozměry místností, okna a dveře); plochy ochlazovaných konstrukcí a délky potrubí odečteny z půdorysu. Teploty nevytápěných prostor podle ČSN 06 0210.');
+    if (on('ins')) {
+      var iv = insVariants();
+      if (iv) {
+        scope.push('Varianty zateplení obálky budovy (orientační)'); addNorms('ins');
+        var irows = [], yrsCz = function (y) { if (y == null) return '—'; if (!isFinite(y)) return 'nenávratné'; if (y > 40) return 'přes 40 let'; if (y < 1) return 'méně než rok'; var n = Math.round(y); return '≈ ' + n + (n === 1 ? ' rok' : n <= 4 ? ' roky' : ' let'); };
+        iv.list.forEach(function (x) {
+          var def = INS[x.k];
+          var name = def.cz + ', ' + czInt(x.A) + ' m²';
+          if (!x.rows.length) irows.push([name, 'již na doporučené úrovni', d2(x.u0), '—', '—', '—', '—']);
+          x.rows.forEach(function (r) {
+            irows.push([name, '+ ' + r.d + ' cm ' + def.mat + ' (λ ' + x.lam.toFixed(3).replace('.', ',') + ')', d2(x.u0) + ' → ' + d2(r.u1), d1(r.dq / 1000) + ' kW (' + Math.round(r.dq / iv.q0 * 100) + ' %)',
+              r.kc > 0 ? czKc(Math.round(r.kc / 100) * 100) : '—', r.inv > 0 ? czKc(Math.round(r.inv / 1000) * 1000) : '—', yrsCz(r.pb)]);
+          });
+        });
+        var ikv = [['Tepelná ztráta objektu dnes', d1(iv.q0 / 1000) + ' kW']];
+        if (iv.all) ikv.push(['Vše najednou (' + iv.all.parts.map(function (o) { return INS[o.k].cz.toLowerCase() + ' +' + o.d + ' cm'; }).join(', ') + ')',
+          d1(iv.all.q1 / 1000) + ' kW (−' + Math.round(iv.all.dq / iv.q0 * 100) + ' %)' + (iv.all.kc > 0 ? ', úspora ≈ ' + czKc(Math.round(iv.all.kc / 100) * 100) + '/rok' : '') + (iv.all.pb != null ? ', návratnost ' + yrsCz(iv.all.pb) : '')]);
+        sections.push({
+          h: 'Varianty zateplení (orientační)',
+          p: ['Přidaná vrstva tepelné izolace: U = 1 / (1/U0 + d/λ) podle ČSN EN ISO 6946. Tepelné ztráty jsou pro každou variantu přepočteny na půdorysu (podlaha na zemině podle ČSN EN ISO 13370); roční potřeba tepla denostupňovou metodou ČSN 38 3350' +
+            (iv.base ? ' při současném způsobu vytápění (' + iv.base.cz + ', ' + d2(iv.base.kwh) + ' Kč/kWh).' : '.'),
+            'Investice podle ceny za m² včetně práce zadané zhotovitelem zateplení, bez dotací. Požadované a doporučené hodnoty U podle ČSN 73 0540-2: stěna 0,30 / 0,25, střecha a strop pod půdou 0,24 / 0,16, podlaha 0,45 / 0,30 W/(m²·K).'],
+          kv: ikv,
+          tables: [{ caption: 'Varianty po konstrukcích', head: ['Konstrukce', 'Opatření', 'U W/(m²·K)', 'Snížení ztráty', 'Úspora za rok', 'Investice', 'Návratnost'], num: [false, false, false, true, true, true, false], rows: irows }]
+        });
+      }
+    }
+
     if (on('svg_heat')) { var s1 = svgData('heat'); if (s1) images.push({ svg: s1, caption: 'vytápění' }); }
     if (on('svg_water')) { var s2 = svgData('water'); if (s2) images.push({ svg: s2, caption: 'vodovod' }); }
 
