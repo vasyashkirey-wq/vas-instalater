@@ -535,14 +535,14 @@
       var sp = split(r), n = Math.max(1, num(r.rads, 1));
       if (sp.el > 0) {
         var he = pickHeater(r, sp.el / n);
-        bag.add(he.ua + ' — ' + r.name, he.cz + ' — ' + r.name, 'шт', n, 'rad');
+        bag.add(he.ua + ' — ' + r.name, he.cz + ' — ' + roomCz(r.name), 'шт', n, 'rad');
         bag.add('Розетка / підключення для обігрівача (у ванній IP44)', 'Zásuvka / připojení topného tělesa (koupelna IP44)', 'шт', n, 'other');
         return;
       }
       if (sp.rad <= 0) return;
       var hz = pickHeater(r, sp.rad / n), rm = model('rad_' + r.id);
-      if (rm) bag.add('Радіатор ' + rm.name + ' — ' + r.name, 'Otopné těleso ' + rm.name + ' — ' + r.name, 'шт', n, 'rad');
-      else bag.add(hz.ua + ' — ' + r.name, hz.cz + ' — ' + r.name, 'шт', n, 'rad');
+      if (rm) bag.add('Радіатор ' + rm.name + ' — ' + r.name, 'Otopné těleso ' + rm.name + ' — ' + roomCz(r.name), 'шт', n, 'rad');
+      else bag.add(hz.ua + ' — ' + r.name, hz.cz + ' — ' + roomCz(r.name), 'шт', n, 'rad');
       if (hz.k === 'ladder') {
         bag.add('Термостатичний вентильний комплект для рушникосушки (подача + зворот)', 'Připojovací ventilová sada termostatická pro koupelnový radiátor', 'шт', n, 'valve');
         bag.add('Термостатична головка', 'Termostatická hlavice', 'шт', n, 'valve');
@@ -1409,7 +1409,7 @@
       row.loopQ = Q / nLoops; row.loopLen = pipe / nLoops;
       if (!row.ok) res.warn.push('«' + r.name + '»: підлога не покриє втрати (потрібно ' + Math.round(q) + ' Вт/м², максимум ' + Math.round(qMax) + '). Виберіть у кімнаті «Тепла підлога + радіатор» або утепліть.');
       res.rows.push(row);
-      bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + r.name, 'м²', area * 1.05, 'other');
+      bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + roomCz(r.name), 'м²', area * 1.05, 'other');
       row.ins = fhIns(r);
       if (row.ins.mm) bag.add('Додаткове утеплення під теплу підлогу: EPS 150 S, ' + row.ins.mm + ' мм', 'Doplňková izolace pod podlahové vytápění: EPS 150 S, ' + row.ins.mm + ' mm', 'м²', area * 1.05, 'other');
       bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', 4 * Math.sqrt(area) * 1.1, 'other');

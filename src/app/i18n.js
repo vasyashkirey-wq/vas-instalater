@@ -11,7 +11,8 @@
   try { lang = localStorage.getItem(KEY) === 'cs' ? 'cs' : 'uk'; } catch (e) { /* private mode */ }
 
   var CYR = /[А-Яа-яІіЇїЄєҐґ]/;
-  var LET = /[0-9A-Za-zÀ-žА-Яа-яІіЇїЄєҐґʼ'’]/;   // a word goes on (a piece must not end or start inside a word)
+  var LET = /[0-9A-Za-zÀ-ÖØ-öø-žА-Яа-яІіЇїЄєҐґʼ'’]/;   // a word goes on (a piece must not end or start inside a word); × and ÷ are not letters
+  var CODE = /[A-Za-z]/, DIG = /[0-9]/;                 // «…при W» + 55, «ринва DN» + 100: a Latin code glued to a number ends the piece
   var D = null, BY2 = {}, BY1 = {}, cache = new Map();
   var has = Object.prototype.hasOwnProperty;
 
@@ -33,7 +34,7 @@
       if (!ks) continue;
       for (var j = 0; j < ks.length; j++) {
         var k = ks[j], e = i + k.length;
-        if (s.startsWith(k, i) && (e >= s.length || !LET.test(k[k.length - 1]) || !LET.test(s[e]))) out.push(k);
+        if (s.startsWith(k, i) && (e >= s.length || !LET.test(k[k.length - 1]) || !LET.test(s[e]) || (CODE.test(k[k.length - 1]) && DIG.test(s[e])))) out.push(k);
       }
     }
     return out;

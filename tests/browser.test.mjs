@@ -707,7 +707,8 @@ test("insulation on a phone: variants for walls, ceiling and floor with kW, Kč 
   assert.equal(calcs.length, 1);
   await page.locator('[data-act="projDoc"]').last().click();
   await page.locator("#dlg form").waitFor();
-  await page.locator('#dlg input[name="part"][value="ins"]').check();
+  // every part, the material list too: room names in it must be Czech as well
+  for (const c of await page.locator('#dlg input[name="part"]').all()) await c.check();
   await page.locator('#dlg button[type="submit"]').click();
   await page.getByText(/Документ TZ-\d+ готовий/).waitFor();
   const link = await page.locator("#dlg .bubble").innerText().then((s) => s.match(/https?:\/\/\S+/)[0]);
@@ -716,7 +717,7 @@ test("insulation on a phone: variants for walls, ceiling and floor with kW, Kč 
   const body = await doc.locator("body").innerText();
   for (const s of ["Tepelná izolace pod otopnými trubkami (ČSN EN 1264-4, tab. 1)", "Stávající izolace pod deskou", "venkovní vzduch", "zemina", "ČSN EN 1264-4 Zabudované vodní velkoplošné otopné a chladicí soustavy",
     "Varianty po konstrukcích", "Fasáda, 108 m²", "již na doporučené úrovni", "Strop pod půdou, 132 m²", "+ 12 cm EPS 150 S pod novou mazaninu (λ 0,035)",
-    "U = 1 / (1/U0 + d/λ) podle ČSN EN ISO 6946", "ČSN 73 0540-2 Tepelná ochrana budov"]) assert.ok(body.includes(s), `the document has «${s}»`);
+    "U = 1 / (1/U0 + d/λ) podle ČSN EN ISO 6946", "ČSN 73 0540-2 Tepelná ochrana budov", "Systémová deska — Obývací pokoj s kuchyní"]) assert.ok(body.includes(s), `the document has «${s}»`);
   assert.match(body, /\+ 24 cm foukaná celulóza \(λ 0,040\)\t0,8 → 0,14\t[\d,]+ kW \(\d+ %\)/);
   assert.doesNotMatch(body, /[А-Яа-яІіЇїЄєҐґ]/, "the document is Czech only");
   await noHorizontalScroll(doc, "the document with insulation on a phone");
