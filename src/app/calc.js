@@ -535,14 +535,14 @@
       var sp = split(r), n = Math.max(1, num(r.rads, 1));
       if (sp.el > 0) {
         var he = pickHeater(r, sp.el / n);
-        bag.add(he.ua + ' — ' + r.name, he.cz + ' — ' + r.name, 'шт', n, 'rad');
+        bag.add(he.ua + ' — ' + r.name, he.cz + ' — ' + roomCz(r.name), 'шт', n, 'rad');
         bag.add('Розетка / підключення для обігрівача (у ванній IP44)', 'Zásuvka / připojení topného tělesa (koupelna IP44)', 'шт', n, 'other');
         return;
       }
       if (sp.rad <= 0) return;
       var hz = pickHeater(r, sp.rad / n), rm = model('rad_' + r.id);
-      if (rm) bag.add('Радіатор ' + rm.name + ' — ' + r.name, 'Otopné těleso ' + rm.name + ' — ' + r.name, 'шт', n, 'rad');
-      else bag.add(hz.ua + ' — ' + r.name, hz.cz + ' — ' + r.name, 'шт', n, 'rad');
+      if (rm) bag.add('Радіатор ' + rm.name + ' — ' + r.name, 'Otopné těleso ' + rm.name + ' — ' + roomCz(r.name), 'шт', n, 'rad');
+      else bag.add(hz.ua + ' — ' + r.name, hz.cz + ' — ' + roomCz(r.name), 'шт', n, 'rad');
       if (hz.k === 'ladder') {
         bag.add('Термостатичний вентильний комплект для рушникосушки (подача + зворот)', 'Připojovací ventilová sada termostatická pro koupelnový radiátor', 'шт', n, 'valve');
         bag.add('Термостатична головка', 'Termostatická hlavice', 'шт', n, 'valve');
@@ -1409,7 +1409,7 @@
       row.loopQ = Q / nLoops; row.loopLen = pipe / nLoops;
       if (!row.ok) res.warn.push('«' + r.name + '»: підлога не покриє втрати (потрібно ' + Math.round(q) + ' Вт/м², максимум ' + Math.round(qMax) + '). Виберіть у кімнаті «Тепла підлога + радіатор» або утепліть.');
       res.rows.push(row);
-      bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + r.name, 'м²', area * 1.05, 'other');
+      bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + roomCz(r.name), 'м²', area * 1.05, 'other');
       row.ins = fhIns(r);
       if (row.ins.mm) bag.add('Додаткове утеплення під теплу підлогу: EPS 150 S, ' + row.ins.mm + ' мм', 'Doplňková izolace pod podlahové vytápění: EPS 150 S, ' + row.ins.mm + ' mm', 'м²', area * 1.05, 'other');
       bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', 4 * Math.sqrt(area) * 1.1, 'other');
@@ -3284,7 +3284,7 @@
   var INS = {
     wall: { el: 'wall', m: 'eps', ds: [10, 14, 20], ua: 'Фасад: пінополістирол EPS 70 F', sh: 'Фасад', cz: 'Fasáda', mat: 'EPS 70 F' },
     attic: { el: 'roof', m: 'cel', ds: [16, 24, 30], ua: 'Стеля під горищем: вдувна целюлоза або мінвата', sh: 'Стеля під горищем', cz: 'Strop pod půdou', mat: 'foukaná celulóza' },
-    roof: { el: 'roof', m: 'mwg', ds: [8, 12, 16], ua: 'Дах: ще шар мінвати під кроквами', sh: 'Дах', cz: 'Střecha', mat: 'minerální vlna pod krokvemi' },
+    roof: { el: 'roof', m: 'mwg', ds: [8, 12, 16], ua: 'Дах: ще шар утеплювача', sh: 'Дах', cz: 'Střecha', mat: 'minerální vlna nebo EPS', note: 'Скатний дах — мінвата між кроквами й під ними; плоский — EPS або PIR зверху.' },
     gnd: { el: 'floor', m: 'eps150', ds: [8, 12, 16], ua: 'Підлога на ґрунті: EPS 150 S під нову стяжку', sh: 'Підлога на ґрунті', cz: 'Podlaha na zemině', mat: 'EPS 150 S pod novou mazaninu', note: 'Лише разом з новою підлогою: стару стяжку знімають.' },
     cellar: { el: 'floor', m: 'eps', ds: [8, 12, 16], ua: 'Стеля підвалу знизу: пінополістирол або мінвата', sh: 'Стеля підвалу', cz: 'Strop nad sklepem', mat: 'EPS zespodu' },
     under: { el: 'floor', m: 'eps', ds: [10, 14, 20], ua: 'Підлога над вулицею, проїздом: утеплення знизу', sh: 'Підлога над вулицею', cz: 'Podlaha nad exteriérem', mat: 'EPS zespodu' }
@@ -3396,7 +3396,8 @@
           '<label class="f ins-p">Kč/м²<input data-bind="plan.ins.' + key + '" data-blank value="' + (pr[key] !== '' && pr[key] != null ? esc(String(pr[key])) : '') + '" inputmode="numeric" placeholder="ціна" aria-label="Ціна з роботою за м², + ' + r.d + ' см"></label>' +
           '<button type="button" class="btn sm" data-act="pInsUse" data-v="' + x.k + '" data-d="' + r.d + '">Взяти</button></div>';
       });
-      if (def.note && x.rows.length) html += '<span class="hint">' + esc(def.note) + '</span>';
+      var note = def.note || (x.k === 'wall' && P().kind === 'flat' ? 'Фасад утеплюють для всього будинку (рішення SVJ / власників), не для однієї квартири.' : '');
+      if (note && x.rows.length) html += '<span class="hint">' + esc(note) + '</span>';
       html += '</div>';
     });
     if (v.all) {

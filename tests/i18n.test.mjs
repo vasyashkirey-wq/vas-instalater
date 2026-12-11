@@ -92,6 +92,10 @@ test("i18n engine: a sentence from pieces, whole words only, Czech plural, Ukrai
   assert.equal(I.t("2-й поверх"), "2. NP");
   // a piece never matches inside a longer word
   assert.equal(I.t("ігри"), "ігри");
+  // … but a Latin code glued to a number (W55, DN100) ends a piece, and «×» after a number is no letter
+  assert.equal(I.t("тепловий насос при W55"), "tepelné čerpadlo při W55");
+  assert.equal(I.t("Потрібна потужність ТН при −12 °C надворі, W55"), "Potřebný výkon TČ při −12 °C venku, W55");
+  assert.doesNotMatch(I.t("Без дозволу на скид, але вивозити ≈ кожні 30 днів (12× на рік при 100 л на людину). Доклади про вивіз зберігати."), /[А-Яа-яІіЇїЄєҐґ]/);
   assert.equal(I.plural(1, "zakázka", "zakázky", "zakázek"), "zakázka");
   assert.equal(I.plural(3, "zakázka", "zakázky", "zakázek"), "zakázky");
   assert.equal(I.plural(5, "zakázka", "zakázky", "zakázek"), "zakázek");
