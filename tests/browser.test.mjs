@@ -264,7 +264,8 @@ test("app on a phone: «Їду» asks when, offers the message to the client, th
   assert.equal(j.eta, eta);
 
   await page.locator('[data-act="pArrive"]').click();
-  await page.locator('[data-act="pReset"]').waitFor();
+  // after «Їду» a «Скасувати «Їду»» button (pReset) is already there — wait for the on-site one
+  await page.locator('[data-act="pReset"]', { hasText: "Скасувати позначку" }).waitFor();
   j = await appApi(`jobs/${id}`);
   assert.ok(j.arrived_at);
   assert.equal(j.time_log.length, 1, "the work timer is running");

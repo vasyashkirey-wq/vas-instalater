@@ -3284,7 +3284,7 @@
   var INS = {
     wall: { el: 'wall', m: 'eps', ds: [10, 14, 20], ua: 'Фасад: пінополістирол EPS 70 F', sh: 'Фасад', cz: 'Fasáda', mat: 'EPS 70 F' },
     attic: { el: 'roof', m: 'cel', ds: [16, 24, 30], ua: 'Стеля під горищем: вдувна целюлоза або мінвата', sh: 'Стеля під горищем', cz: 'Strop pod půdou', mat: 'foukaná celulóza' },
-    roof: { el: 'roof', m: 'mwg', ds: [8, 12, 16], ua: 'Дах: ще шар мінвати під кроквами', sh: 'Дах', cz: 'Střecha', mat: 'minerální vlna pod krokvemi' },
+    roof: { el: 'roof', m: 'mwg', ds: [8, 12, 16], ua: 'Дах: ще шар утеплювача', sh: 'Дах', cz: 'Střecha', mat: 'minerální vlna nebo EPS', note: 'Скатний дах — мінвата між кроквами й під ними; плоский — EPS або PIR зверху.' },
     gnd: { el: 'floor', m: 'eps150', ds: [8, 12, 16], ua: 'Підлога на ґрунті: EPS 150 S під нову стяжку', sh: 'Підлога на ґрунті', cz: 'Podlaha na zemině', mat: 'EPS 150 S pod novou mazaninu', note: 'Лише разом з новою підлогою: стару стяжку знімають.' },
     cellar: { el: 'floor', m: 'eps', ds: [8, 12, 16], ua: 'Стеля підвалу знизу: пінополістирол або мінвата', sh: 'Стеля підвалу', cz: 'Strop nad sklepem', mat: 'EPS zespodu' },
     under: { el: 'floor', m: 'eps', ds: [10, 14, 20], ua: 'Підлога над вулицею, проїздом: утеплення знизу', sh: 'Підлога над вулицею', cz: 'Podlaha nad exteriérem', mat: 'EPS zespodu' }
@@ -3396,7 +3396,8 @@
           '<label class="f ins-p">Kč/м²<input data-bind="plan.ins.' + key + '" data-blank value="' + (pr[key] !== '' && pr[key] != null ? esc(String(pr[key])) : '') + '" inputmode="numeric" placeholder="ціна" aria-label="Ціна з роботою за м², + ' + r.d + ' см"></label>' +
           '<button type="button" class="btn sm" data-act="pInsUse" data-v="' + x.k + '" data-d="' + r.d + '">Взяти</button></div>';
       });
-      if (def.note && x.rows.length) html += '<span class="hint">' + esc(def.note) + '</span>';
+      var note = def.note || (x.k === 'wall' && P().kind === 'flat' ? 'Фасад утеплюють для всього будинку (рішення SVJ / власників), не для однієї квартири.' : '');
+      if (note && x.rows.length) html += '<span class="hint">' + esc(note) + '</span>';
       html += '</div>';
     });
     if (v.all) {
