@@ -396,14 +396,16 @@ route("GET", "jobs", async ({ env, user, url }) => {
 
 // --- protocols / time / costs (JSON in jobs) ---
 // kind: water / heat — pressure test; balance — hydraulic balancing of radiator valves (rows = one radiator each)
+// and of the floor heating loops (loops = one outlet of a floor manifold each: its flow in l/min on the flow meter)
 const PROTO_KEYS = ["kind", "date", "system", "material", "parts", "medium", "p_work", "p_test", "t_water", "t_air", "steps", "result", "note", "tech", "tech_cert", "sign_tech", "sign_client", "client_name", "leak",
-  "source", "valve", "dp_valve", "pump", "t_flow", "t_return", "p_fill", "vent", "rows", "calc_id"];
+  "source", "valve", "dp_valve", "pump", "t_flow", "t_return", "p_fill", "vent", "rows", "loops", "calc_id"];
 function cleanProtocols(list) {
   return (Array.isArray(list) ? list : []).slice(0, 20).map((p) => {
     const o = {};
     for (const k of PROTO_KEYS) {
       if (!(k in (p || {}))) continue;
       if (k === "rows") o.rows = (Array.isArray(p.rows) ? p.rows : []).slice(0, 60).map((r) => ({ room: str(r && r.room, 60), q: num(r && r.q), dp: num(r && r.dp), kv: num(r && r.kv), calc: str(r && r.calc, 8), set: str(r && r.set, 8) }));
+      else if (k === "loops") o.loops = (Array.isArray(p.loops) ? p.loops : []).slice(0, 60).map((r) => ({ room: str(r && r.room, 80), len: num(r && r.len), dp: num(r && r.dp), kv: num(r && r.kv), calc: str(r && r.calc, 8), set: str(r && r.set, 8) }));
       else if (k === "steps") o.steps = (Array.isArray(p.steps) ? p.steps : []).slice(0, 6).map((s) => ({ name: str(s && s.name, 60), p_start: num(s && s.p_start), p_end: num(s && s.p_end), min: num(s && s.min), max_drop: num(s && s.max_drop) }));
       else if (k.startsWith("sign_")) o[k] = typeof p[k] === "string" && /^data:image\/(png|jpeg);base64,/.test(p[k]) && p[k].length < 120000 ? p[k] : "";
       else o[k] = str(p[k], k === "note" ? 600 : 120);

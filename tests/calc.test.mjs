@@ -330,6 +330,47 @@ test("balancing protocol: rows and settings kept, a Czech page for the client; a
   assert.match(log, /протоколи змінено/);
 });
 
+test("balancing protocol with floor heating (ČSN EN 1264-3): loop flows on the manifold, the index loop open; a floor-only system shows no radiator valves", async () => {
+  const loops = Array.from({ length: 65 }, (_, i) => ({ room: `Okruh ${i + 1} – Pokoj`, len: 80, dp: 10, kv: 0.4, calc: "2", set: "2" }));
+  loops[0] = { room: "Okruh 1 – Obývák <i>", len: "92,4", dp: "18,6", kv: null, calc: "2,9", set: "2,9", extra: 1 };
+  loops[1] = { room: "Okruh 2 – Koupelna", len: 41.2, dp: 3.1, kv: "0,21", calc: "1,1", set: "1,4" };
+  const floor = { id: "balf", kind: "balance", date: "2026-12-11", system: "podlahové vytápění", source: "Tepelné čerpadlo", pump: "podlaha Δp-c, 1,6 m",
+    t_flow: 35, t_return: 30, p_fill: "1,2", vent: "1", result: "ok", rows: [], loops, tech: "Petro Zeikan", client_name: "Jana Nováková" };
+  const both = { ...floor, id: "balb", system: "otopná soustava, dvoutrubková, s podlahovým vytápěním", valve: "Heimeier V-exact II", dp_valve: 10,
+    rows: [{ room: "Ložnice", q: 640, dp: 6.2, kv: 0.18, calc: "3", set: "3" }], loops: loops.slice(0, 2) };
+  const radOnly = { ...floor, id: "balr", rows: [{ room: "Ložnice", q: 640, dp: 6.2, kv: 0.18, calc: "3", set: "3" }], loops: "ne" };
+  await ok(app("PATCH", `jobs/${jobId}`, { cookie: owner, body: { protocols: [floor, both, radOnly] } }));
+  const j = await ok(app("GET", `jobs/${jobId}`, { cookie: owner }));
+  const p = j.protocols.find((x) => x.id === "balf");
+  assert.equal(p.loops.length, 60, "at most 60 loops");
+  assert.deepEqual(p.loops[0], { room: "Okruh 1 – Obývák <i>", len: 92.4, dp: 18.6, kv: null, calc: "2,9", set: "2,9" }, "the index loop has no kv: it stays open");
+  assert.deepEqual(p.loops[1], { room: "Okruh 2 – Koupelna", len: 41.2, dp: 3.1, kv: 0.21, calc: "1,1", set: "1,4" });
+  assert.deepEqual(j.protocols.find((x) => x.id === "balr").loops, [], "not a list — no loops");
+
+  const token = (await ok(app("POST", `jobs/${jobId}/share`, { cookie: owner }))).public_token;
+  const html = (await call("GET", `/api/app/public/protokol/${token}/balf`)).text;
+  assert.match(html, /Podlahové vytápění – průtoky okruhů na rozdělovači/);
+  assert.match(html, /podle ČSN EN 1264-3/);
+  assert.match(html, /Okruh 1 – Obývák &lt;i&gt;/);
+  assert.match(html, /<td class="r wide">92,4<\/td><td class="r wide">18,6<\/td><td class="r wide">otevřen<\/td><td class="r">2,9<\/td>/, "the loop with the largest resistance is fully open");
+  assert.match(html, /<small class="nar">41,2 m · Δp 3,1 kPa · kv 0,21<\/small>/, "on a phone length, Δp and kv go under the loop");
+  assert.match(html, /<b>1,4<\/b> \*/, "set otherwise than calculated is marked");
+  assert.match(html, /Nastaveno jinak než podle výpočtu/);
+  assert.match(html, /průtoky okruhů podlahového vytápění nastaveny na průtokoměrech rozdělovače, oběhové čerpadlo nastaveno/);
+  assert.doesNotMatch(html, /Termostatické ventily|Přednastavení termostatických ventilů|ventily přednastaveny/, "a floor-only system has no radiator valves");
+  assert.equal((html.match(/<tr><td class="r">\d+<\/td><td>Okruh/g) || []).length, 60);
+
+  const mixed = (await call("GET", `/api/app/public/protokol/${token}/balb`)).text;
+  assert.match(mixed, /Přednastavení termostatických ventilů/);
+  assert.match(mixed, /<dt>Termostatické ventily<\/dt><dd>Heimeier V-exact II<\/dd>/);
+  assert.match(mixed, /Podlahové vytápění – průtoky okruhů na rozdělovači/);
+  assert.match(mixed, /ventily přednastaveny podle tabulky, průtoky okruhů podlahového vytápění nastaveny na průtokoměrech rozdělovače/);
+  assert.ok(mixed.indexOf("Přednastavení termostatických ventilů") < mixed.indexOf("Podlahové vytápění – průtoky"), "radiators first, then the floor");
+  const rad = (await call("GET", `/api/app/public/protokol/${token}/balr`)).text;
+  assert.doesNotMatch(rad, /Podlahové vytápění – průtoky|ČSN EN 1264-3/, "no loops — no floor table");
+  assert.match(rad, /Přednastavení termostatických ventilů/);
+});
+
 test("offer in variants: the client compares, picks one and signs — it becomes the job's estimate", async () => {
   const start = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10) + "T09:00";
   const id = (await ok(app("POST", "jobs", { cookie: owner, body: { client_id: clientId, title: "Nový zdroj tepla", address: "Lipová 5, Brno" } }))).id;

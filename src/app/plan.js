@@ -377,6 +377,284 @@
     return yFirst ? [a, { x: a.x, y: b.y }, b] : [a, { x: b.x, y: a.y }, b];
   }
 
+  // ---------- floor heating loops ----------
+  // Every rectangle of a room is cut into strips across the side nearest to where the pipes come in (o.at); each strip is
+  // one loop. The supply and the return run side by side as a band of two pipes T apart (counterflow), so the floor is
+  // evenly warm: a bifilar spiral («šnek», the band winds inwards and turns in the middle) or a double meander (the band
+  // goes back and forth). The band winds with a pitch of 2T, so every pipe is T from its neighbours. The pipes come in
+  // along the wall (a strip e wide is left free there) and every loop has its own pair from the entry point: on each side
+  // of the entry the nearest loop gets the lines nearest to its pipes and the farther ones pass by closer to the wall, so
+  // no pipe crosses another. Each part of an L- or U-shaped room has loops of its own, reached along the walls.
+  // o: { at: {x, y}, T: spacing (m), n: loops wanted, pat: 'spiral' | 'meander', e: distance from the walls (0,15 m) }
+  // → { loops: [{ g, pts, len, area, lab: {x, y}, box: {x0, y0, x1, y1}, w, l, ord }] }: pts — one polyline from the entry through the loop and back.
+  // Parts smaller than 1 m² or narrower than 0,6 m (niches) stay without pipes.
+  function bandLine(W, H, T, pat) {
+    var h = T / 2, c = [{ u: 0, v: h }];
+    if (W < 2 * T || H < T) return c;
+    if (pat === 'meander') {
+      var v = h, right = true;
+      for (var k = 0; k < 400; k++) {
+        c.push({ u: right ? W - h : h, v: v });
+        if (v + 2 * T > H - h + 1e-9) break;
+        v += 2 * T;
+        c.push({ u: right ? W - h : h, v: v });
+        right = !right;
+      }
+      return c;
+    }
+    var u = 0, L = h, R = W - h, Tp = h, B = H - h, dir = 0;
+    for (var g = 0; g < 400; g++) {
+      var nu = dir === 0 ? R : dir === 2 ? L : u, nv = dir === 1 ? B : dir === 3 ? Tp : c[c.length - 1].v;
+      var p = c[c.length - 1];
+      if ((dir === 0 && nu <= p.u + 1e-9) || (dir === 1 && nv <= p.v + 1e-9) || (dir === 2 && nu >= p.u - 1e-9) || (dir === 3 && nv >= p.v - 1e-9)) break;
+      if (!bandClear(c, { u: nu, v: nv }, 2 * T)) break;
+      c.push({ u: nu, v: nv }); u = nu;
+      if (dir === 0) Tp += 2 * T; else if (dir === 1) R -= 2 * T; else if (dir === 2) B -= 2 * T; else L += 2 * T;
+      dir = (dir + 1) % 4;
+    }
+    return c;
+  }
+  // the next piece of the band keeps 2T from every earlier piece running beside it and crosses none
+  function bandClear(c, q, d) {
+    var p = c[c.length - 1], hz = Math.abs(q.v - p.v) < 1e-9;
+    for (var i = 1; i < c.length - 1; i++) {
+      var a = c[i - 1], b = c[i], bh = Math.abs(b.v - a.v) < 1e-9;
+      if (hz === bh) {
+        var gap = hz ? Math.abs(a.v - p.v) : Math.abs(a.u - p.u);
+        var o = hz ? ov(Math.min(a.u, b.u), Math.max(a.u, b.u), Math.min(p.u, q.u), Math.max(p.u, q.u)) : ov(Math.min(a.v, b.v), Math.max(a.v, b.v), Math.min(p.v, q.v), Math.max(p.v, q.v));
+        if (o > 1e-9 && gap < d - 1e-6) return false;
+      } else {
+        var H1 = hz ? [p, q] : [a, b], V1 = hz ? [a, b] : [p, q];
+        var x = V1[0].u, y = H1[0].v;
+        if (x > Math.min(H1[0].u, H1[1].u) + 1e-9 && x < Math.max(H1[0].u, H1[1].u) - 1e-9 && y > Math.min(V1[0].v, V1[1].v) + 1e-9 && y < Math.max(V1[0].v, V1[1].v) - 1e-9) return false;
+      }
+    }
+    return true;
+  }
+  // a line beside an orthogonal polyline, d to the left of the way it goes (u to the right, v into the room)
+  function bandSide(c, d) {
+    function nrm(a, b) { var dx = Math.sign(b.u - a.u), dy = Math.sign(b.v - a.v); return { u: dy, v: -dx }; }
+    return c.map(function (p, i) {
+      var n1 = i > 0 ? nrm(c[i - 1], p) : null, n2 = i < c.length - 1 ? nrm(p, c[i + 1]) : null, nu = 0, nv = 0;
+      if (n1 && n2 && n1.u === n2.u && n1.v === n2.v) { nu = n1.u; nv = n1.v; }
+      else { if (n1) { nu += n1.u; nv += n1.v; } if (n2) { nu += n2.u; nv += n2.v; } }
+      return { u: p.u + d * nu, v: p.v + d * nv };
+    });
+  }
+  function plen(pts) { var s = 0; for (var i = 1; i < pts.length; i++) s += Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y); return s; }
+  // the outline of a room made of rectangles (clockwise, y down) and the same outline d inside the walls
+  function outline(room) {
+    var gs = rects(room), m3 = function (v) { return Math.round(v * 1000) / 1000; };
+    var xs = uniq([].concat.apply([], gs.map(function (g) { return [m3(g.x), m3(g.x + g.w)]; }))), ys = uniq([].concat.apply([], gs.map(function (g) { return [m3(g.y), m3(g.y + g.l)]; })));
+    function inside(i, j) {
+      if (i < 0 || j < 0 || i >= xs.length - 1 || j >= ys.length - 1) return false;
+      var cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2;
+      return gs.some(function (g) { return cx > g.x && cx < g.x + g.w && cy > g.y && cy < g.y + g.l; });
+    }
+    var next = {}, key = function (x, y) { return x + ',' + y; };
+    for (var i = 0; i < xs.length - 1; i++) for (var j = 0; j < ys.length - 1; j++) {
+      if (!inside(i, j)) continue;
+      var x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+      if (!inside(i, j - 1)) next[key(x0, y0)] = { x: x1, y: y0 };
+      if (!inside(i + 1, j)) next[key(x1, y0)] = { x: x1, y: y1 };
+      if (!inside(i, j + 1)) next[key(x1, y1)] = { x: x0, y: y1 };
+      if (!inside(i - 1, j)) next[key(x0, y1)] = { x: x0, y: y0 };
+    }
+    var ks = Object.keys(next);
+    if (!ks.length) return [];
+    var start = ks.map(function (k) { var a = k.split(','); return { x: +a[0], y: +a[1] }; }).sort(function (a, b) { return a.y - b.y || a.x - b.x; })[0];
+    var poly = [start], p = start;
+    for (var g = 0; g < 400; g++) { var q = next[key(p.x, p.y)]; if (!q || (q.x === start.x && q.y === start.y)) break; poly.push(q); p = q; }
+    // drop the points in the middle of straight runs
+    return poly.filter(function (q, i) {
+      var a = poly[(i + poly.length - 1) % poly.length], b = poly[(i + 1) % poly.length];
+      return !((Math.abs(a.x - q.x) < 1e-9 && Math.abs(b.x - q.x) < 1e-9) || (Math.abs(a.y - q.y) < 1e-9 && Math.abs(b.y - q.y) < 1e-9));
+    });
+  }
+  function ring(poly, d) {
+    var n = poly.length;
+    return poly.map(function (p, i) {
+      var a = poly[(i + n - 1) % n], b = poly[(i + 1) % n];
+      // clockwise with y down: the inside is to the right of the way → normal (−dy, dx)
+      var n1 = { x: -Math.sign(p.y - a.y), y: Math.sign(p.x - a.x) }, n2 = { x: -Math.sign(b.y - p.y), y: Math.sign(b.x - p.x) };
+      return { x: p.x + d * (n1.x + n2.x), y: p.y + d * (n1.y + n2.y) };
+    });
+  }
+  // the way along a closed ring from the point nearest to a to the point nearest to b, the shorter way round
+  function ringPath(rg, a, b) {
+    var n = rg.length;
+    function proj(p) {
+      var best = null;
+      for (var i = 0; i < n; i++) {
+        var A = rg[i], B = rg[(i + 1) % n], q = { x: clamp(p.x, Math.min(A.x, B.x), Math.max(A.x, B.x)), y: clamp(p.y, Math.min(A.y, B.y), Math.max(A.y, B.y)) }, d = Math.hypot(p.x - q.x, p.y - q.y);
+        if (!best || d < best.d) best = { i: i, q: q, d: d };
+      }
+      return best;
+    }
+    var pa = proj(a), pb = proj(b);
+    function walk(dir) {
+      var pts = [pa.q], i = pa.i;
+      if (pa.i === pb.i) {
+        var A = rg[pa.i], fw = (pb.q.x - pa.q.x) * (rg[(pa.i + 1) % n].x - A.x) + (pb.q.y - pa.q.y) * (rg[(pa.i + 1) % n].y - A.y) >= 0;
+        if (fw === (dir > 0)) return pts.concat([pb.q]);
+      }
+      for (var g = 0; g < n + 1; g++) {
+        var v = dir > 0 ? rg[(i + 1) % n] : rg[i];
+        pts.push(v);
+        i = dir > 0 ? (i + 1) % n : (i + n - 1) % n;
+        if (i === pb.i) break;
+      }
+      pts.push(pb.q);
+      return pts;
+    }
+    var f = walk(1), r = walk(-1);
+    return plen(f) <= plen(r) ? f : r;
+  }
+  function floorLoops(room, o) {
+    o = o || {};
+    var T = Math.max(0.05, num(o.T, 0.15)), e = num(o.e, 0.15), h = T / 2, rx = Math.min(T / 3, 0.04), at = o.at || center(room), all = rects(room);
+    // walls of the parts that differ by a few centimetres are one wall (as in the outline)
+    var X = uniq([].concat.apply([], all.map(function (g) { return [g.x, g.x + g.w]; }))), Y = uniq([].concat.apply([], all.map(function (g) { return [g.y, g.y + g.l]; })));
+    var snap = function (v, L) { return L.reduce(function (b, c) { return Math.abs(c - v) < Math.abs(b - v) ? c : b; }, L[0]); };
+    all = all.map(function (g) { var x0 = snap(g.x, X), y0 = snap(g.y, Y); return { x: x0, y: y0, w: snap(g.x + g.w, X) - x0, l: snap(g.y + g.l, Y) - y0 }; });
+    var gs = all.map(function (g, i) { return Object.assign({ i: i }, g); }).filter(function (g) { return g.w * g.l >= 1 && Math.min(g.w, g.l) >= 0.6; });
+    if (!gs.length) return { loops: [], at: at };
+    // loops per part: one each, the rest by area
+    var n = Math.max(gs.length, Math.round(num(o.n, 1))), tot = gs.reduce(function (s, g) { return s + g.w * g.l; }, 0);
+    var cnt = gs.map(function () { return 1; }), rest = n - gs.length;
+    var want = gs.map(function (g) { return rest * g.w * g.l / tot; });
+    gs.forEach(function (g, i) { cnt[i] += Math.floor(want[i]); });
+    var left = n - cnt.reduce(function (s, k) { return s + k; }, 0);
+    gs.map(function (g, i) { return [want[i] - Math.floor(want[i]), i]; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, left).forEach(function (x) { cnt[x[1]]++; });
+    gs.forEach(function (g, i) { g.cnt = cnt[i]; });
+    var inG = function (g) { return at.x >= g.x - 0.05 && at.x <= g.x + g.w + 0.05 && at.y >= g.y - 0.05 && at.y <= g.y + g.l + 0.05; };
+    var home = gs.filter(inG)[0] || gs[0], poly = gs.length > 1 ? outline({ g: all }) : null, rg = poly ? ring(poly, e / 2) : null;
+    gs = [home].concat(gs.filter(function (g) { return g !== home; }));
+    // how much of a side of a part another part of the same room goes on along (no wall there), and the pieces of wall left
+    function shared(g, sd) {
+      var q = side(g, sd), sh = 0, iv = [];
+      all.forEach(function (hh, j) {
+        if (j !== g.i) SIDES.forEach(function (s2) {
+          var q2 = side(hh, s2), o2 = faces(q, q2, 0.05) ? ov(q.a, q.b, q2.a, q2.b) : 0;
+          if (o2 > 0) { sh += o2; iv.push([Math.max(q.a, q2.a), Math.min(q.b, q2.b)]); }
+        });
+      });
+      var wl = [], t = q.a;
+      iv.sort(function (a, b) { return a[0] - b[0]; }).forEach(function (x) { if (x[0] - t > 0.05) wl.push([t, x[0]]); t = Math.max(t, x[1]); });
+      if (q.b - t > 0.05) wl.push([t, q.b]);
+      return { len: sh, wall: wl };
+    }
+    // 1 · every part: the wall the pipes come in along, the heated zone, the strips across that wall
+    var parts = [];
+    gs.forEach(function (g) {
+      var best = null, sh = {}, wall = {};
+      SIDES.forEach(function (sd) { var x = shared(g, sd); sh[sd] = x.len; wall[sd] = x.wall; });
+      var walls = SIDES.filter(function (sd) { return g === home ? wall[sd].length : sh[sd] < 0.05; });
+      if (!walls.length) walls = SIDES.filter(function (sd) { return wall[sd].length; });
+      if (!walls.length) walls = SIDES;
+      walls.forEach(function (sd) {
+        var q = side(g, sd), d, via = null, t = null;
+        if (g === home || !rg) {
+          // the nearest point of a wall on this side (not of a seam to another part)
+          var tA = q.o === 'h' ? at.x : at.y;
+          (wall[sd].length ? wall[sd] : [[q.a, q.b]]).forEach(function (w) {
+            var m = Math.min(0.1, (w[1] - w[0]) / 2), c = clamp(tA, w[0] + m, w[1] - m);
+            if (t === null || Math.abs(c - tA) < Math.abs(t - tA)) t = c;
+          });
+          d = Math.hypot(tA - t, (q.o === 'h' ? at.y : at.x) - q.c);
+        } else {
+          // another part: along the walls to the nearer end of that side
+          (q.o === 'h' ? [{ x: q.a, y: q.c - q.n * e / 2 }, { x: q.b, y: q.c - q.n * e / 2 }] : [{ x: q.c - q.n * e / 2, y: q.a }, { x: q.c - q.n * e / 2, y: q.b }]).forEach(function (t) {
+            var w = ringPath(rg, at, t);
+            if (!via || plen(w) < plen(via)) via = w;
+          });
+          d = plen(via);
+        }
+        if (!best || d < best.d - 1e-9) best = { s: sd, q: q, d: d, via: via, t: t };
+      });
+      // the pipes come in along the wall: an entry farther in the room, or by a seam to another part, moves to the
+      // nearest piece of wall, into the middle of the strip by it
+      if (g === home) {
+        var bq0 = best.q, vin = (bq0.c - (bq0.o === 'h' ? at.y : at.x)) * bq0.n, vv = vin > e ? bq0.c - bq0.n * e / 2 : (bq0.o === 'h' ? at.y : at.x);
+        at = bq0.o === 'h' ? { x: best.t, y: vv } : { x: vv, y: best.t };
+      }
+      // e from the walls, T/2 where another part of the same room goes on along the whole side (its pipes are T away)
+      function inset(sd) { var q = side(g, sd); return sd !== best.s && sh[sd] >= q.b - q.a - 0.05 ? h : e; }
+      var Z = { x0: g.x + inset('l'), y0: g.y + inset('t'), x1: g.x + g.w - inset('r'), y1: g.y + g.l - inset('b') };
+      if (Z.x1 - Z.x0 < 2 * T || Z.y1 - Z.y0 < 2 * T) return;
+      var hor = best.q.o === 'h', a0 = hor ? Z.x0 : Z.y0, a1 = hor ? Z.x1 : Z.y1;
+      var k = Math.max(1, Math.min(g.cnt, Math.floor((a1 - a0 + T) / (0.5 + T)))), wS = (a1 - a0 - (k - 1) * T) / k;
+      var via = best.via, ent = via ? via[via.length - 1] : at;
+      var part = { g: g, hor: hor, ent: ent, via: via, sv: -best.q.n, cv: best.q.n < 0 ? (hor ? Z.y0 : Z.x0) : (hor ? Z.y1 : Z.x1), depth: hor ? Z.y1 - Z.y0 : Z.x1 - Z.x0, strips: [] };
+      var eA = hor ? ent.x : ent.y;
+      for (var j = 0; j < k; j++) {
+        var s0 = a0 + j * (wS + T), s1 = s0 + wS, nearA = Math.abs(eA - s0) <= Math.abs(eA - s1);
+        part.strips.push({ s0: s0, s1: s1, cu: nearA ? s0 : s1, su: nearA ? 1 : -1 });
+      }
+      parts.push(part);
+    });
+    // 2 · the pairs coming in along a wall: on each side of the entry the loop nearest to it gets the lines nearest to its
+    // pipes, the farther ones pass by closer to the wall, so no pair crosses another; every pipe has a line of its own.
+    // Loops of the other parts are the farthest of all and keep their distance from the wall all the way to their part.
+    var out = [], hp = parts.filter(function (p) { return p.g === home; })[0];
+    // the lines in the strip by the wall, nearest to the pipes first; the rx next to the pipes stays free for the turns
+    function lanes(m) { var lev = []; for (var i = 0; i < 2 * m; i++) lev.push(-rx - (i + 1) * (e - rx) / (2 * m + 1)); return lev; }
+    function groups(p) {
+      var eA = p.hor ? p.ent.x : p.ent.y, gr = { '-1': [], '1': [] };
+      p.strips.forEach(function (st) { gr[st.cu - eA > 1e-9 ? '1' : '-1'].push({ st: st, far: Math.abs(st.cu - eA) }); });
+      if (p === hp) parts.forEach(function (f) {
+        if (f === hp || !f.via) return;
+        var a = f.via[0], b = f.via.filter(function (q) { return Math.hypot(q.x - a.x, q.y - a.y) > 1e-6; })[0] || a, fA = f.hor ? f.ent.x : f.ent.y;
+        var dir = (hp.hor ? b.x - a.x : b.y - a.y) > 1e-6 ? '1' : '-1';
+        f.strips.forEach(function (st) { gr[dir].push({ st: st, other: true, far: 1e3 + plen(f.via) + Math.abs(st.cu - fA) }); });
+      });
+      [gr['-1'], gr['1']].forEach(function (x) { x.sort(function (a, b) { return a.far - b.far; }); });
+      // ranks of both sides interleaved, two lines for each pair; a loop whose return turns on the other side of the entry
+      // (the entry between its edge and its return) goes first, so the lines it crosses there are its own
+      var ord = [], cross = function (x) { var uE = (eA - x.st.cu) * x.st.su; return !x.other && uE < 0 && uE > -rx - 1e-9; };
+      [gr['-1'], gr['1']].forEach(function (g) { g.filter(cross).forEach(function (x) { ord.push(x); }); });
+      var rest = { '-1': gr['-1'].filter(function (x) { return !cross(x); }), '1': gr['1'].filter(function (x) { return !cross(x); }) };
+      for (var i = 0; i < Math.max(rest['-1'].length, rest['1'].length); i++) [rest['-1'][i], rest['1'][i]].forEach(function (x) { if (x) ord.push(x); });
+      var lev = lanes(ord.length);
+      ord.forEach(function (x, i) { x.st.lane = [lev[2 * i], lev[2 * i + 1]]; });
+    }
+    function emit(p, st, vs, vr, wayS, wayR) {
+      var su = st.su, hor = p.hor;
+      function G(u, v) { var A = st.cu + su * u, B = p.cv + p.sv * v; return hor ? { x: A, y: B } : { x: B, y: A }; }
+      var W = st.s1 - st.s0, eA = hor ? p.ent.x : p.ent.y, uE = (eA - st.cu) * su;
+      var c = bandLine(W, p.depth, T, o.pat), sup = bandSide(c, h), ret = bandSide(c, -h).reverse();
+      // home part: from the entry along the wall; another part: the lines along the walls come straight to the turns
+      var lead1 = wayS ? [{ u: 0, v: vs }] : [{ u: uE, v: vs }, { u: 0, v: vs }];
+      var lead2 = [{ u: -rx, v: T }, { u: -rx, v: vr }].concat(wayR ? [] : [{ u: uE, v: vr }]);
+      var pts = [];
+      function add(P) {
+        P = { x: Math.round(P.x * 1000) / 1000, y: Math.round(P.y * 1000) / 1000 };
+        var L = pts[pts.length - 1];
+        if (!L || Math.abs(L.x - P.x) > 1e-6 || Math.abs(L.y - P.y) > 1e-6) pts.push(P);
+      }
+      if (wayS) wayS(G(0, vs)).forEach(add);
+      lead1.concat(sup, ret, lead2).forEach(function (q) { add(G(q.u, q.v)); });
+      if (wayR) wayR(G(-rx, vr)).forEach(add);
+      var lb = G(W / 2, p.depth / 2), b0 = G(0, 0), b1 = G(W, p.depth);
+      out.push({ g: p.g.i, pts: pts, len: plen(pts), area: W * p.depth, lab: { x: r2(lb.x), y: r2(lb.y) }, w: W, l: p.depth,
+        box: { x0: r2(Math.min(b0.x, b1.x)), y0: r2(Math.min(b0.y, b1.y)), x1: r2(Math.max(b0.x, b1.x)), y1: r2(Math.max(b0.y, b1.y)) } });
+    }
+    (hp ? [hp] : []).concat(parts.filter(function (p) { return p !== hp; })).forEach(function (p) {
+      if (!p.via) groups(p);
+      var eA = p.hor ? p.ent.x : p.ent.y;
+      p.strips.slice().sort(function (a, b) { return Math.abs(a.cu - eA) - Math.abs(b.cu - eA); }).forEach(function (st) {
+        var ln = st.lane || lanes(1), uE = (eA - st.cu) * st.su;
+        // the supply turns into the strip at its edge, the return a third of a spacing before it: whichever comes first
+        // on the way from the entry takes the line nearer to the wall
+        var vs = uE >= 0 ? ln[0] : ln[1], vr = uE >= 0 ? ln[1] : ln[0];
+        if (!p.via) return emit(p, st, vs, vr);
+        emit(p, st, vs, vr, function (P) { return ringPath(ring(poly, e + vs), at, P); }, function (P) { return ringPath(ring(poly, e + vr), at, P).reverse(); });
+      });
+    });
+    out.forEach(function (x, i) { x.ord = i; });
+    return { loops: out, at: { x: r2(at.x * 10) / 10, y: r2(at.y * 10) / 10 } };
+  }
+
   // ---------- editing helpers ----------
   // move a room by dx, dy and stick it to the edges of the rooms around (thr in metres)
   function snapMove(room, all, dx, dy, thr) {
@@ -661,20 +939,41 @@
     var boxes = [];
     function box(x, y, w, fs, a) { var x0 = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x; return { x0: x0 - 1, y0: y - fs, x1: x0 + w + 1, y1: y + 3 }; }
     function free(b) { return !boxes.some(function (q) { return b.x0 < q.x1 && b.x1 > q.x0 && b.y0 < q.y1 && b.y1 > q.y0; }); }
+    function cover(b) { return boxes.reduce(function (s, q) { return s + Math.max(0, Math.min(b.x1, q.x1) - Math.max(b.x0, q.x0)) * Math.max(0, Math.min(b.y1, q.y1) - Math.max(b.y0, q.y0)); }, 0); }
+    // heights to try: the wanted one, then up / down by a line; with lim [top, bottom] only inside it, its edges too
+    function spots(y, fs, lim) {
+      var step = fs + 3, t = [0, step, -step, 2 * step, -2 * step, 3 * step, -3 * step];
+      if (lim) t = t.concat([lim[0] + fs - y, lim[1] - 3 - y]).filter(function (d) { return y + d - fs >= lim[0] - 1e-6 && y + d + 3 <= lim[1] + 1e-6; });
+      return t.map(function (d) { return y + d; });
+    }
     return {
       width: function (t, fs) { return String(t).length * fs * 0.58; },
       take: function (x, y, w, fs, a) { boxes.push(box(x, y, w, fs, a)); },
+      // the y where a text w wide fits, moved up / down from the wanted one, or null; lim: [top, bottom] it must stay in
+      fit: function (x, y, w, fs, a, lim) {
+        var ys = spots(y, fs, lim);
+        for (var i = 0; i < ys.length; i++) { var b = box(x, ys[i], w, fs, a); if (free(b)) { boxes.push(b); return ys[i]; } }
+        return null;
+      },
+      // nowhere free: of the places xs × heights, the one that covers the least of the other labels
+      least: function (xs, y, w, fs, lim) {
+        var best = null;
+        xs.forEach(function (x) { spots(y, fs, lim).forEach(function (ty) { var c = cover(box(x, ty, w, fs, 'start')); if (!best || c < best.c - 1e-6) best = { x: x, y: ty, c: c }; }); });
+        if (best) boxes.push(box(best.x, best.y, w, fs, 'start'));
+        return best;
+      },
       // returns the y where the text fits (or the wanted one if the place is crowded everywhere)
       place: function (x, y, text, fs, a) {
-        var w = String(text).length * fs * 0.58, step = fs + 3, tries = [0, step, -step, 2 * step, -2 * step, 3 * step, -3 * step];
-        for (var i = 0; i < tries.length; i++) { var b = box(x, y + tries[i], w, fs, a); if (free(b)) { boxes.push(b); return y + tries[i]; } }
-        boxes.push(box(x, y, w, fs, a));
+        var t = this.fit(x, y, String(text).length * fs * 0.58, fs, a);
+        if (t != null) return t;
+        boxes.push(box(x, y, String(text).length * fs * 0.58, fs, a));
         return y;
       }
     };
   }
   // o: { level, width, cz, doc, sel, mode: 'rooms' | 'open' | 'fx', fill: {id: [bg, fg]}, sub: {id: [lines]},
-  //      lines: [{ pts, c, w, dash, label }], marks: [{ x, y, kind, label, len, o }], hatch: {id: true}, under, title, legend, foot, ctx }
+  //      lines: [{ pts, c, w, dash, label }], marks: [{ x, y, kind, label, len, o, text, c, box }] (kind 'loop': a floor loop's number and its text, kept in box),
+  //      hatch: {id: true}, halo: {id: true} (room names on a white outline: over the floor loops), under, title, legend, foot, ctx }
   function drawPlan(all, o) {
     o = o || {};
     var l = o.level || 0, list = onLevel(all, l), bb = bbox(list);
@@ -788,7 +1087,7 @@
     var LS = labelSpace(), roomSvg = [];
     list.forEach(function (r) {
       var g = biggest(r), cx = X(g.x + g.w / 2), cy = Y(g.y + g.l / 2), wpx = g.w * s, f = o.fill && o.fill[r.id];
-      var fg = f ? f[1] : C.ink, maxCh = Math.max(4, Math.floor(wpx / 6.4));
+      var fg = f ? f[1] : C.ink, maxCh = Math.max(4, Math.floor(wpx / 6.4)), halo = o.halo && o.halo[r.id] && fg !== '#fff';
       var nm = String(o.names && o.names[r.id] || r.name || ''), lines = [];
       if (doc && tg[r.id]) lines.push([tg[r.id], 10, 800, fg === '#fff' ? '#fff' : C.muted]);
       lines.push([nm.length > maxCh ? nm.slice(0, maxCh - 1) + '…' : nm, wpx < 60 ? 9.5 : fs, 700, fg]);
@@ -800,14 +1099,14 @@
       lines.forEach(function (ln, i) {
         var ty = r2(y0 + i * lh);
         LS.take(cx, ty, Math.min(wpx - 4, LS.width(ln[0], ln[1])), ln[1], 'middle');
-        roomSvg.push('<text x="' + cx + '" y="' + ty + '" text-anchor="middle" font-size="' + ln[1] + '" font-weight="' + ln[2] + '" fill="' + ln[3] + '" pointer-events="none">' + esc(ln[0]) + '</text>');
+        roomSvg.push('<text x="' + cx + '" y="' + ty + '" text-anchor="middle" font-size="' + ln[1] + '" font-weight="' + ln[2] + '" fill="' + ln[3] + '"' + (halo ? ' stroke="#fff" stroke-width="3" paint-order="stroke"' : '') + ' pointer-events="none">' + esc(ln[0]) + '</text>');
       });
       if (o.sel === r.id && o.mode === 'rooms') rects(r).forEach(function (q, i) {
         roomSvg.push('<rect x="' + X(q.x) + '" y="' + Y(q.y) + '" width="' + r2(q.w * s) + '" height="' + r2(q.l * s) + '" fill="none" stroke="' + C.orange + '" stroke-width="2.5" pointer-events="none"/>' +
           '<circle data-h="' + i + '" cx="' + X(q.x + q.w) + '" cy="' + Y(q.y + q.l) + '" r="11" fill="' + C.orange + '" stroke="#fff" stroke-width="3" style="cursor:nwse-resize"/>');
       });
     });
-    var markTxt = [];
+    var markTxt = [], devSvg = [];
     (o.marks || []).forEach(function (m) {
       var x = X(m.x), y = Y(m.y), lab = m.label ? esc(m.label) : '';
       // a device that can be moved: a group with a wide transparent target for a finger
@@ -827,17 +1126,38 @@
           }
         }
       } else if (m.kind === 'boiler') {
-        svg.push(gOpen + '<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="' + (lab.length > 2 ? 8 : 10) + '" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>' + gClose);
+        devSvg.push(gOpen + '<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="' + (lab.length > 2 ? 8 : 10) + '" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>' + gClose);
       } else if (m.kind === 'eq') {
-        svg.push(gOpen + eqSym(m.eq, x, y, m.label || '') + gClose);
+        devSvg.push(gOpen + eqSym(m.eq, x, y, m.label || '') + gClose);
       } else if (m.kind === 'meter') {
-        svg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">' + (lab || 'V') + '</text>' + gClose);
+        devSvg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">' + (lab || 'V') + '</text>' + gClose);
       } else if (m.kind === 'stack') {
-        svg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M' + (x - 5.5) + ' ' + (y - 5.5) + 'L' + (x + 5.5) + ' ' + (y + 5.5) + 'M' + (x + 5.5) + ' ' + (y - 5.5) + 'L' + (x - 5.5) + ' ' + (y + 5.5) + '" stroke="' + C.brown + '" stroke-width="1.5"/>' + gClose);
+        devSvg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M' + (x - 5.5) + ' ' + (y - 5.5) + 'L' + (x + 5.5) + ' ' + (y + 5.5) + 'M' + (x + 5.5) + ' ' + (y - 5.5) + 'L' + (x - 5.5) + ' ' + (y + 5.5) + '" stroke="' + C.brown + '" stroke-width="1.5"/>' + gClose);
       } else if (m.kind === 'fx') {
         svg.push('<circle cx="' + x + '" cy="' + y + '" r="5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.5"/>');
       } else if (m.kind === 'riser') {
         svg.push('<circle cx="' + x + '" cy="' + y + '" r="4" fill="' + (m.fc || C.orange) + '"/>');
+      } else if (m.kind === 'loop') {
+        // a floor loop: its number in a circle of its colour, the spacing and the length beside it, inside its strip (m.box,
+        // in metres) and off other labels; where a small plan has no room for the text, the number alone (the table has the rest)
+        var lt = m.text || '', lc = m.c || C.orange, bx = m.box, lim = bx ? [Y(bx.y0) + 1, Y(bx.y1) - 1] : null;
+        var xa = bx ? X(bx.x0) + 2 : x - 60, xb = bx ? X(bx.x1) - 2 : x + 60, hit = null;
+        // from the middle of the strip towards its ends
+        var spotsX = function (gw) {
+          var xs = [x - gw / 2];
+          if (bx) { for (var v = xa; v + gw <= xb + 1e-6; v += 6) xs.push(v); xs.push(xb - gw); }
+          return xs.filter(function (v) { return !bx || (v >= xa - 1e-6 && v + gw <= xb + 1e-6); }).sort(function (a, b) { return Math.abs(a + gw / 2 - x) - Math.abs(b + gw / 2 - x); });
+        };
+        [18 + LS.width(lt, 9.5), 17].some(function (gw, k) {
+          if (k === 0 && !lt) return false;
+          return spotsX(gw).some(function (lx) { var ty = LS.fit(lx, y + 4, gw, 9.5, 'start', lim); if (ty != null) hit = { x: lx, y: ty, t: k === 0 }; return ty != null; });
+        });
+        // no free place: the number where it covers the least of the room's name and the other labels
+        if (!hit) { var lb = LS.least(spotsX(17).length ? spotsX(17) : [x - 8], y + 4, 17, 9.5, lim); hit = lb ? { x: lb.x, y: lb.y, t: false } : { x: x - 8, y: y + 4, t: false }; }
+        var ly = hit.y - 3.5, cx0 = r2(hit.x + 8);
+        markTxt.push('<circle cx="' + cx0 + '" cy="' + r2(ly) + '" r="7.5" fill="#fff" stroke="' + lc + '" stroke-width="1.6"/><text x="' + cx0 + '" y="' + r2(ly + 3.4) + '" text-anchor="middle" font-size="' + (lab.length > 2 ? 7 : 9) + '" font-weight="800" fill="' + lc + '">' + lab + '</text>' +
+          (hit.t ? '<text x="' + r2(hit.x + 18) + '" y="' + r2(ly + 3.4) + '" font-size="9.5" font-weight="700" fill="' + C.ink + '" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(lt) + '</text>' : ''));
+        return;
       }
       if (m.text) {
         var tx = x + (m.dx != null ? m.dx : 12), fz = m.fs || 10, ty = LS.place(tx, y + (m.dy != null ? m.dy : 4), m.text, fz, m.a || 'start');
@@ -862,7 +1182,8 @@
       var ty = LS.place(tx, ty0, ln.label, fz, hor ? 'middle' : 'start');
       markTxt.push('<text x="' + tx + '" y="' + r2(ty) + '" font-size="' + fz + '" font-weight="700" fill="' + (ln.c || C.ink) + '" text-anchor="' + (hor ? 'middle' : 'start') + '" stroke="#fff" stroke-width="3" paint-order="stroke" pointer-events="none">' + esc(ln.label) + '</text>');
     });
-    svg.push(roomSvg.join(''), markTxt.join(''));
+    // devices over the room names (they are moved by a finger), their labels over everything
+    svg.push(roomSvg.join(''), devSvg.join(''), markTxt.join(''));
     // dimension chains: every edge of the rooms along the top and the left, plus the overall size
     if (dims && list.length) {
       var xs = [], ys = [];
@@ -1084,6 +1405,7 @@
         }
         else if (m.kind === 'fx') circle('ZARIZENI', c, 0.08);
         else if (m.kind === 'riser') circle(m.fc === '#1D5FA8' ? 'V-STUDENA' : 'T-PRIVOD', c, 0.05);
+        else if (m.kind === 'loop') { circle('T-PODLAHA', c, 0.13); text('T-PODLAHA', { x: m.x, y: m.y + 0.05 }, m.label || '', 0.12, 'middle'); if (m.text) text('POPIS', { x: m.x + 0.2, y: m.y + 0.05 }, m.text, 0.1, 'start'); return; }
         if (m.text) text('POPIS', { x: m.x + (m.dx != null ? m.dx / 50 : 0.15), y: m.y + (m.dy != null ? m.dy / 50 : 0.05) }, m.text, 0.1, m.a || 'start');
       });
       // dimension chains above and to the left: every room edge and the overall size, mm
@@ -1363,7 +1685,7 @@
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
-    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath, floorLoops: floorLoops, bandLine: bandLine,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     EQ: EQ, SRC: SRC, eqLab: eqLab, eqSym: eqSym, eqIcon: eqIcon,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,

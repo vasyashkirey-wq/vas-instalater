@@ -1035,11 +1035,12 @@
     w806: { kind: 'water', ua: 'Вода — пластик/металопластик (ČSN EN 806-4)', test: function (pw) { return 11; }, steps: [['Zkouška těsnosti', 30, 0, 1], ['Zkouška sníženým tlakem', 120, 0, 0.5]] },
     w1988: { kind: 'water', ua: 'Вода — попередня + головна (DIN 1988-2)', test: function (pw) { return pw + 5; }, steps: [['Předběžná zkouška', 60, 0.6, 1], ['Hlavní zkouška', 120, 0.2, 1]] },
     heat: { kind: 'heat', ua: 'Опалення / тепла підлога (ČSN EN 14336)', test: function (pw) { return Math.max(Math.round(pw * 1.3 * 10) / 10, pw + 1); }, steps: [['Tlaková zkouška', 120, 0.2, 1]] },
-    bal: { kind: 'balance', ua: 'Вирівнювання радіаторів (hydraulické vyvážení)' }
+    bal: { kind: 'balance', ua: 'Вирівнювання радіаторів і теплої підлоги (hydraulické vyvážení)' }
   };
   var PROTO_TITLE = { water: 'Протокол — вода', heat: 'Протокол — опалення', balance: 'Протокол вирівнювання' };
   function protoLine(x) {
-    if (x.kind === 'balance') return { t: 'Вирівнювання радіаторів', s: shortDate(x.date) + ' · ' + (x.rows || []).length + ' рад.', st: x.result === 'ok' ? ['done', 'готово'] : ['new', 'чернетка'] };
+    var nr = (x.rows || []).length, nl = (x.loops || []).length;
+    if (x.kind === 'balance') return { t: nl && !nr ? 'Вирівнювання теплої підлоги' : nl ? 'Вирівнювання радіаторів і підлоги' : 'Вирівнювання радіаторів', s: shortDate(x.date) + (nr || !nl ? ' · ' + nr + ' рад.' : '') + (nl ? ' · ' + nl + ' конт.' : ''), st: x.result === 'ok' ? ['done', 'готово'] : ['new', 'чернетка'] };
     return { t: (x.kind === 'heat' ? 'Опалення' : 'Вода') + (x.system ? ' — ' + x.system : ''), s: shortDate(x.date) + ' · ' + n1(x.p_test) + ' бар', st: x.result === 'ok' ? ['done', 'пройдено'] : x.result === 'bad' ? ['new', 'не пройшла'] : ['new', 'чернетка'] };
   }
   function numOr(v) { var n = Number(String(v == null ? '' : v).replace(',', '.')); return String(v == null ? '' : v).trim() !== '' && isFinite(n) ? n : ''; }
@@ -1052,7 +1053,7 @@
       if (!p) {
         var pk = PROTO_PRESET[q.get('preset')] ? q.get('preset') : 'w806', pre = PROTO_PRESET[pk], pw = pre.kind === 'heat' ? 1.5 : 6;
         var base = { id: Math.random().toString(36).slice(2, 10), preset: pk, kind: pre.kind, date: ymd(new Date()), tech: ME.user.name, tech_cert: s.tech_cert || '', client_name: (j.client || {}).name || '', result: '' };
-        if (pre.kind === 'balance') p = Object.assign(base, { system: 'otopná soustava, dvoutrubková', source: '', valve: '', dp_valve: 10, pump: '', t_flow: 55, t_return: 45, p_fill: 1.5, rows: [] });
+        if (pre.kind === 'balance') p = Object.assign(base, { system: 'otopná soustava, dvoutrubková', source: '', valve: '', dp_valve: 10, pump: '', t_flow: 55, t_return: 45, p_fill: 1.5, rows: [], loops: [] });
         else p = Object.assign(base, { system: pre.kind === 'heat' ? 'otopná soustava' : 'studená a teplá voda', material: pre.kind === 'heat' ? 'vícevrstvé PE-X/Al/PE' : 'PPR PN20', medium: 'voda',
           p_work: pw, p_test: pre.test(pw), t_water: 15, t_air: 18,
           steps: pre.steps.map(function (x) { var pt = Math.round(pre.test(pw) * x[3] * 10) / 10; return { name: x[0], min: x[1], max_drop: x[2], p_start: pt, p_end: '' }; }) });
@@ -1064,8 +1065,10 @@
           : ['date', 'system', 'material', 'parts', 'medium', 'p_work', 'p_test', 't_water', 't_air', 'note', 'tech', 'tech_cert', 'client_name']).forEach(function (k) { if (f[k]) o[k] = f[k].value; });
         if (bal) {
           o.rows = o.rows.map(function (x, i) { return { room: f['r' + i + 'n'].value, q: numOr(f['r' + i + 'q'].value), dp: x.dp, kv: x.kv, calc: f['r' + i + 'c'].value.trim(), set: f['r' + i + 's'].value.trim() }; });
+          o.loops = (o.loops || []).map(function (x, i) { return { room: f['l' + i + 'n'].value, len: x.len, dp: x.dp, kv: x.kv, calc: f['l' + i + 'c'].value.trim(), set: f['l' + i + 's'].value.trim() }; });
           o.vent = f.vent.checked ? '1' : '';
-          o.result = o.rows.length && o.vent && o.rows.every(function (x) { return x.set !== ''; }) ? 'ok' : '';
+          var all = o.rows.concat(o.loops);
+          o.result = all.length && o.vent && all.every(function (x) { return x.set !== ''; }) ? 'ok' : '';
         } else {
           o.steps = o.steps.map(function (x, i) { return { name: f['s' + i + 'n'].value, min: f['s' + i + 'm'].value, p_start: f['s' + i + 'a'].value, p_end: f['s' + i + 'b'].value, max_drop: f['s' + i + 'd'].value }; });
           var all = o.steps.every(function (x) { return x.p_end !== '' && x.p_start !== ''; });
@@ -1103,7 +1106,9 @@
         del: function () { confirmDlg('Видалити протокол?', 'Видалити', function () { return api('PATCH', 'jobs/' + id, { protocols: list.filter(function (x) { return x.id !== pid; }) }).then(function () { go('#/job/' + id); }); }); },
         clrT: function () { padT && padT.clear(); }, clrC: function () { padC && padC.clear(); },
         rAdd: function () { p = collect(); p.rows.push({ room: '', q: '', calc: '', set: '' }); render(); var f = $('#pf'), i = p.rows.length - 1; if (f && f['r' + i + 'n']) f['r' + i + 'n'].focus(); },
-        rDel: function (el) { p = collect(); p.rows.splice(Number(el.dataset.i), 1); render(); }
+        rDel: function (el) { p = collect(); p.rows.splice(Number(el.dataset.i), 1); render(); },
+        lAdd: function () { p = collect(); p.loops.push({ room: '', len: null, dp: null, kv: null, calc: '', set: '' }); render(); var f = $('#pf'), i = p.loops.length - 1; if (f && f['l' + i + 'n']) f['l' + i + 'n'].focus(); },
+        lDel: function (el) { p = collect(); p.loops.splice(Number(el.dataset.i), 1); render(); }
       };
       function signHtml(who) {
         return '<section class="card"><span class="label">Підписи</span><div class="grid2">' + fld(who, 'tech', p.tech) + fld('Посвідчення / č. osvědčení', 'tech_cert', p.tech_cert || '') + '</div>' +
@@ -1116,13 +1121,24 @@
           (!isNew ? '<button type="button" class="btn danger" data-act="del">Видалити протокол</button>' : '');
       }
       function balanceForm() {
-        var dec = 'inputmode="decimal"';
+        var dec = 'inputmode="decimal"', loops = p.loops || (p.loops = []), showRad = p.rows.length > 0 || !loops.length;
+        var addRad = '<button type="button" class="btn block" data-act="rAdd">' + icon('plus', 18) + 'Додати радіатор</button>', addLoop = '<button type="button" class="btn block" data-act="lAdd">' + icon('plus', 18) + 'Додати контур теплої підлоги</button>';
+        // the floor loops: the flow each outlet of the floor manifold gets, read on its flow meter
+        var loopSec = loops.length ? '<section class="section"><span class="label">Тепла підлога — витрата на витратомірі, л/хв</span><div class="list">' + loops.map(function (x, i) {
+          var off = x.set && x.calc && String(x.set).replace(',', '.') !== String(x.calc).replace(',', '.'), info = [x.len != null ? n1(x.len) + ' м' : '', x.dp != null ? 'опір ' + n1(x.dp) + ' кПа' : '', x.kv != null ? 'kv ' + n1(x.kv) : x.dp != null ? 'відкритий повністю' : ''].filter(Boolean).join(' · ');
+          return '<div class="li bal-row"><div class="bal-head"><b>' + (i + 1) + '</b>' + fld('Контур / кімната (чеською)', 'l' + i + 'n', x.room) +
+            '<button type="button" class="icon-btn" data-act="lDel" data-i="' + i + '" aria-label="Прибрати контур ' + (i + 1) + '">' + icon('trash', 18) + '</button></div>' +
+            (info ? '<span class="small muted">' + esc(info) + '</span>' : '') +
+            '<div class="grid2">' + fld('Розрахунок, л/хв', 'l' + i + 'c', x.calc || '', 'text', dec) +
+            '<label class="f' + (off ? ' bal-off' : '') + '">Виставили<input type="text" name="l' + i + 's" value="' + esc(x.set || '') + '" ' + dec + ' placeholder="?"></label></div></div>';
+        }).join('') + '</div>' + addLoop + (showRad ? '' : addRad) +
+          '<span class="hint">«Виставили» — скільки л/хв показує поплавок витратоміра на виході колектора. Контур, де опір найбільший, відкритий повністю; решту прикручуйте, поки не покаже розрахунок.</span></section>' : '';
         return '<section class="card"><span class="label">Система</span><div class="grid2">' + fld('Дата', 'date', p.date, 'date') + fld('Тиск у системі, бар', 'p_fill', p.p_fill, 'text', dec) + '</div>' +
           fld('Система (чеською)', 'system', p.system) + fld('Джерело тепла (чеською)', 'source', p.source || '', 'text', 'placeholder="Напр.: kondenzační kotel Vaillant ecoTEC 26 kW"') +
           '<div class="grid2">' + fld('Подача, °C', 't_flow', p.t_flow, 'text', dec) + fld('Зворот, °C', 't_return', p.t_return, 'text', dec) + '</div></section>' +
           '<section class="card"><span class="label">Клапани й насос</span>' + fld('Термостатичні клапани', 'valve', p.valve || '', 'text', 'placeholder="Напр.: Danfoss RA-N 15"') +
           '<div class="grid2">' + fld('Перепад на найдальшому, кПа', 'dp_valve', p.dp_valve, 'text', dec) + fld('Насос — налаштування', 'pump', p.pump || '', 'text', 'placeholder="Δp-c, 3,0 m"') + '</div></section>' +
-          '<section class="section"><span class="label">Радіатори — позиція вставки клапана</span>' +
+          (showRad ? '<section class="section"><span class="label">Радіатори — позиція вставки клапана</span>' +
           (p.rows.length ? '<div class="list">' + p.rows.map(function (x, i) {
             var off = x.set && x.calc && String(x.set).replace(',', '.') !== String(x.calc).replace(',', '.');
             return '<div class="li bal-row"><div class="bal-head"><b>' + (i + 1) + '</b>' + fld('Кімната / радіатор (чеською)', 'r' + i + 'n', x.room) +
@@ -1130,8 +1146,8 @@
               '<div class="grid3">' + fld('л/год', 'r' + i + 'q', x.q == null ? '' : x.q, 'text', 'inputmode="numeric"') + fld('Розрахунок', 'r' + i + 'c', x.calc || '', 'text', dec) +
               '<label class="f' + (off ? ' bal-off' : '') + '">Виставили<input type="text" name="r' + i + 's" value="' + esc(x.set || '') + '" ' + dec + ' placeholder="?"></label></div></div>';
           }).join('') + '</div>' : '<div class="empty">Радіаторів ще немає. Найточніше — з розрахунку: <a href="#/vypocet?job=' + id + '&mode=heat">Розрахунок → Опалення</a> → «Протокол вирівнювання». Або додайте вручну.</div>') +
-          '<button type="button" class="btn block" data-act="rAdd">' + icon('plus', 18) + 'Додати радіатор</button>' +
-          '<span class="hint">«Виставили» — позиція, на яку реально повернули вставку клапана. Якщо інакше, ніж за розрахунком, поле підсвічується, а в протоколі для клієнта біля цього радіатора буде зірочка.</span></section>' +
+          addRad + (loops.length ? '' : addLoop) +
+          '<span class="hint">«Виставили» — позиція, на яку реально повернули вставку клапана. Якщо інакше, ніж за розрахунком, поле підсвічується, а в протоколі для клієнта біля цього радіатора буде зірочка.</span></section>' : '') + loopSec +
           '<label class="check"><input type="checkbox" name="vent"' + (p.vent === '1' ? ' checked' : '') + '> Систему заповнено, повітря випущено, клапани й насос налаштовано</label>' +
           fld('Примітка (чеською)', 'note', p.note || '', 'textarea') + signHtml('Вирівнювання виконав') +
           (p.result === 'ok' ? '<div class="empty" style="background:#F2FAF5;border-color:#2F7D4F"><b>✓ Вирівнювання виконано</b></div>' : '') + buttonsHtml() +
