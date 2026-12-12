@@ -342,29 +342,88 @@
   }
   function center(room) { var g = biggest(room); return g ? { x: g.x + g.w / 2, y: g.y + g.l / 2 } : { x: 0, y: 0 }; }
   function inRoom(room, p) { return rects(room).some(function (g) { return p.x >= g.x - EPS && p.x <= g.x + g.w + EPS && p.y >= g.y - EPS && p.y <= g.y + g.l + EPS; }); }
-  // heaters stand under the widest windows; without windows — at the longest outer wall, else in the middle
-  function radPoints(room, all, n, ctx) {
+  // ---------- heaters ----------
+  // the walls a heater can stand at: every wall of the room (also one to a neighbour), not a seam between its own parts
+  function radWalls(room, all) { return pieces(room, all).filter(function (p) { return p.kind !== 'self' && p.len >= 0.4; }); }
+  function isWin(x) { return (x.op.t || 'win') === 'win'; }
+  // a heater of length L wanted at t along wall piece p: moved along the wall off the doors and 5 cm off the corners
+  // → { t, fits, free } — fits: false where no free part of the wall is that long (free: the longest free part, m)
+  function radAlong(room, p, t, L) {
+    var m = 0.05, free = [], cur = p.a + m;
+    opsOn(room, p).filter(function (x) { return !isWin(x); }).sort(function (u, v) { return u.a - v.a; }).forEach(function (d) {
+      if (d.a - m > cur + EPS) free.push([cur, d.a - m]);
+      cur = Math.max(cur, d.b + m);
+    });
+    if (p.b - m > cur + EPS) free.push([cur, p.b - m]);
+    var best = null, most = 0;
+    free.forEach(function (f) {
+      var w = f[1] - f[0], fits = w >= L - 1e-6, c = fits ? clamp(t, f[0] + L / 2, f[1] - L / 2) : (f[0] + f[1]) / 2;
+      var d = Math.abs(c - t) + (fits ? 0 : 1e3 - w);
+      most = Math.max(most, w);
+      if (!best || d < best.d) best = { t: c, fits: fits, d: d };
+    });
+    return best ? { t: best.t, fits: best.fits, free: most } : { t: (p.a + p.b) / 2, fits: false, free: 0 };
+  }
+  // where a heater dragged to point P goes: the nearest wall of its own room; near a window — in the middle under it,
+  // elsewhere moved along the wall out of a door and off the corners
+  function radSnap(room, all, P) {
+    var best = null;
+    radWalls(room, all).forEach(function (p) {
+      var along = p.o === 'h' ? P.x : P.y, across = p.o === 'h' ? P.y : P.x, t = clamp(along, p.a, p.b);
+      var d = Math.hypot(across - p.c, along - t);
+      if (!best || d < best.d - 1e-9) best = { p: p, t: t, d: d };
+    });
+    if (!best) return null;
+    var p = best.p, win = opsOn(room, p).filter(function (x) { return isWin(x) && best.t >= x.a - 0.15 && best.t <= x.b + 0.15; })[0];
+    var len = win ? win.len : Math.min(1.2, p.len * 0.6), t = win ? (win.a + win.b) / 2 : best.t;
+    if (!win) { var a = radAlong(room, p, t, len); if (a.fits) t = a.t; }   // not in a door, not in a corner
+    var q = pt(p, t, 0.12);
+    return { p: p, t: t, x: r2(q.x), y: r2(q.y), o: p.o, len: len, win: !!win, wall: r2(p.len) };
+  }
+  // heaters stand under the widest windows; without windows — at the longest outer wall, else along a wall without a door.
+  // A heater the worker dragged (room.radAt[i] = {x, y}) keeps its place at the nearest wall; the others take the best
+  // places left. → [{ x, y (12 cm off the wall), o, n, len (the window or the wall it is meant for), key, t, win, own }]
+  function radPoints(room, all, n) {
     n = Math.max(1, Math.round(n || 1));
-    var ps = pieces(room, all), cands = [];
+    var ps = pieces(room, all), cands = [], out = [], used = [], man = Array.isArray(room.radAt) ? room.radAt : [];
+    function put(i, p, t, len, win, own) {
+      var q = pt(p, t, 0.12);
+      out[i] = { x: r2(q.x), y: r2(q.y), o: p.o, n: p.n, len: len, key: p.key, t: r2(t), win: !!win, own: !!own };
+      used.push({ key: p.key, t: t, len: len });
+    }
+    for (var i = 0; i < n; i++) {
+      var M = man[i];
+      if (M && isFinite(M.x) && isFinite(M.y)) { var sn = radSnap(room, all, M); if (sn) put(i, sn.p, sn.t, sn.len, sn.win, true); }
+    }
     ps.forEach(function (p) {
       if (p.kind !== 'free' || ((room.ext && room.ext[p.key]) || 'out') !== 'out') return;
-      opsOn(room, p).forEach(function (x) { if ((x.op.t || 'win') === 'win') cands.push({ p: p, m: (x.a + x.b) / 2, len: x.len, w: x.len }); });
+      opsOn(room, p).forEach(function (x) { if (isWin(x)) cands.push({ p: p, m: (x.a + x.b) / 2, len: x.len, w: x.len }); });
     });
     cands.sort(function (a, b) { return b.w - a.w; });
-    if (cands.length < n) {
-      ps.filter(function (p) { return p.kind === 'free' && ((room.ext && room.ext[p.key]) || 'out') === 'out'; })
-        .sort(function (a, b) { return b.len - a.len; })
-        .forEach(function (p) { if (cands.length < n) cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.2, p.len * 0.6), w: 0 }); });
+    // then the longest outer walls; with no outer wall (a flat's hall, an inner bathroom) the longest wall without a door
+    ps.filter(function (p) { return p.kind === 'free' && ((room.ext && room.ext[p.key]) || 'out') === 'out'; })
+      .sort(function (a, b) { return b.len - a.len; })
+      .forEach(function (p) { cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.2, p.len * 0.6), w: 0 }); });
+    var doorOn = function (p) { return opsOn(room, p).some(function (x) { return !isWin(x); }); };
+    ps.filter(function (p) { return p.kind !== 'self' && p.len >= 0.8; }).sort(function (a, b) { return (doorOn(a) - doorOn(b)) || (b.len - a.len); })
+      .forEach(function (p) { cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.0, p.len * 0.5), w: 0 }); });
+    // a place another heater already stands at is taken
+    var taken = function (c) { return used.some(function (u) { return u.key === c.p.key && Math.abs(u.t - c.m) < (u.len + c.len) / 2; }); };
+    for (var j = 0, k = 0; j < n; j++) {
+      if (out[j]) continue;
+      while (k < cands.length && taken(cands[k])) k++;
+      if (k < cands.length) { var c = cands[k++]; put(j, c.p, c.m, c.len, c.w > 0, false); }
     }
-    if (cands.length < n) {
-      // no outer wall (a flat's hall, an inner bathroom): along the longest wall without a door
-      var doorOn = function (p) { return opsOn(room, p).some(function (x) { return (x.op.t || 'win') !== 'win'; }); };
-      ps.filter(function (p) { return p.len >= 0.8; }).sort(function (a, b) { return (doorOn(a) - doorOn(b)) || (b.len - a.len); })
-        .forEach(function (p) { if (cands.length < n) cands.push({ p: p, m: (p.a + p.b) / 2, len: Math.min(1.0, p.len * 0.5), w: 0 }); });
-    }
-    var out = cands.slice(0, n).map(function (c) { var q = pt(c.p, c.m, 0.12); return { x: r2(q.x), y: r2(q.y), o: c.p.o, n: c.p.n, len: c.len }; });
-    while (out.length < n) { var cc = center(room); out.push({ x: r2(cc.x), y: r2(cc.y), o: 'h', n: 1, len: 1 }); }
+    for (var z = 0; z < n; z++) if (!out[z]) { var cc = center(room); out[z] = { x: r2(cc.x), y: r2(cc.y), o: 'h', n: 1, len: 1, key: null, t: 0, win: false, own: false }; }
     return out;
+  }
+  // a heater of its real length L (m) at its place q: moved along the wall off the doors and corners, as long as fits
+  // → { x, y, len, fits, free, wall } — wall: the length of that wall piece
+  function radFit(room, all, q, L) {
+    var p = q.key ? pieces(room, all).filter(function (w) { return w.key === q.key && q.t >= w.a - EPS && q.t <= w.b + EPS; })[0] : null;
+    if (!p) return { x: q.x, y: q.y, len: L, fits: true, free: L, wall: L };
+    var a = radAlong(room, p, q.t, L), len = a.fits ? L : Math.min(L, Math.max(0.2, a.free)), c = pt(p, a.t, 0.12);
+    return { x: r2(c.x), y: r2(c.y), len: len, fits: a.fits, free: r2(a.free), wall: r2(p.len) };
   }
   // where the fixtures of a room are: set by hand (room.wet) or the corner nearest the stack
   function wetPoint(room, stack) {
@@ -862,7 +921,7 @@
   ];
 
   // ---------- drawing: the plan from above ----------
-  var C = { ink: '#15202B', muted: '#5B6470', line: '#C9CDC5', soft: '#E2E4E0', orange: '#C2410C', blue: '#1D5FA8', brown: '#7A5B3A', green: '#2F7D4F' };
+  var C = { ink: '#15202B', muted: '#5B6470', line: '#C9CDC5', soft: '#E2E4E0', orange: '#C2410C', blue: '#1D5FA8', brown: '#7A5B3A', green: '#2F7D4F', red: '#B91C1C' };
   var MAP = [[50, '#FDEBDD', C.ink], [65, '#F9C9A3', C.ink], [80, '#F2A066', C.ink], [95, '#E07A3A', '#fff'], [1e9, '#C2410C', '#fff']];
 
   // ---------- equipment placed on the plan ----------
@@ -1114,6 +1173,9 @@
       if (m.kind === 'rad') {
         var len = Math.max(10, (m.len || 1) * s), th = m.v === 'ladder' ? 8 : 6;
         var rw = m.o === 'v' ? th : len, rh = m.o === 'v' ? len : th, rx0 = r2(x - rw / 2), ry0 = r2(y - rh / 2);
+        // while editing a heater is dragged along the walls: a target at least 36 px for a finger; one too long for its wall is red
+        if (gOpen) { var tw = Math.max(36, rw + 12), th2 = Math.max(36, rh + 12); svg.push('<g data-eq="' + esc(m.id) + '" style="cursor:grab"><rect x="' + r2(x - tw / 2) + '" y="' + r2(y - th2 / 2) + '" width="' + r2(tw) + '" height="' + r2(th2) + '" fill="transparent"/>'); }
+        if (m.bad) svg.push('<rect x="' + r2(rx0 - 3) + '" y="' + r2(ry0 - 3) + '" width="' + r2(rw + 6) + '" height="' + r2(rh + 6) + '" fill="none" stroke="' + C.red + '" stroke-width="1.5" stroke-dasharray="3 2"/>');
         if (m.v === 'el') svg.push('<rect x="' + rx0 + '" y="' + ry0 + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#EEF0EC" stroke="' + C.muted + '" stroke-width="1.5"/>');
         else if (m.v === 'conv') svg.push('<rect x="' + rx0 + '" y="' + ry0 + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#FFF4EC" stroke="' + C.orange + '" stroke-width="1.5" stroke-dasharray="3 2"/>');
         else {
@@ -1125,6 +1187,7 @@
             svg.push('<path d="' + rg + '" stroke="' + C.orange + '" stroke-width="1"/>');
           }
         }
+        if (gOpen) svg.push('</g>');
       } else if (m.kind === 'boiler') {
         devSvg.push(gOpen + '<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="' + (lab.length > 2 ? 8 : 10) + '" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>' + gClose);
       } else if (m.kind === 'eq') {
@@ -1391,7 +1454,19 @@
       });
       (sh.marks || []).forEach(function (m) {
         var c = { x: m.x, y: m.y };
-        if (m.kind === 'rad') { var len = Math.max(0.3, m.len || 1) / 2, th = 0.05; if (m.o === 'v') rect('T-TELESA', m.x - th, m.y - len, m.x + th, m.y + len); else rect('T-TELESA', m.x - len, m.y - th, m.x + len, m.y + th); }
+        if (m.kind === 'rad') {
+          var len = Math.max(0.2, m.len || 1) / 2, th = 0.05;
+          if (m.n == null) { if (m.o === 'v') rect('T-TELESA', m.x - th, m.y - len, m.x + th, m.y + len); else rect('T-TELESA', m.x - len, m.y - th, m.x + len, m.y + th); }
+          else {
+            // the heater's point stands 12 cm inside the wall face; the heater itself 4 cm off the wall (brackets), its real
+            // depth (m.dp) and length; its type and size along it, on the room side
+            var nn = m.n > 0 ? 1 : -1, dp = num(m.dp, 0.1), wc = (m.o === 'v' ? m.x : m.y) + nn * 0.12, a1 = wc - nn * 0.04, a2 = wc - nn * (0.04 + dp);
+            var tb = wc - nn * (0.04 + dp + (nn < 0 ? 0.16 : 0.06));
+            if (m.o === 'v') rect('T-TELESA', Math.min(a1, a2), m.y - len, Math.max(a1, a2), m.y + len); else rect('T-TELESA', m.x - len, Math.min(a1, a2), m.x + len, Math.max(a1, a2));
+            if (m.dxf) text('T-TELESA', m.o === 'v' ? { x: tb, y: m.y } : { x: m.x, y: tb }, m.dxf, 0.1, 'middle', m.o === 'v' ? 90 : 0);
+            return;
+          }
+        }
         else if (m.kind === 'boiler') { rect('ZARIZENI', m.x - 0.25, m.y - 0.2, m.x + 0.25, m.y + 0.2); text('ZARIZENI', { x: m.x, y: m.y + 0.06 }, m.label || 'K', 0.15, 'middle'); }
         else if (m.kind === 'meter') { circle('ZARIZENI', c, 0.12); text('ZARIZENI', { x: m.x, y: m.y + 0.05 }, m.label || 'V', 0.12, 'middle'); }
         else if (m.kind === 'stack') { circle('K-KANALIZACE', c, 0.11); line('K-KANALIZACE', { x: m.x - 0.08, y: m.y - 0.08 }, { x: m.x + 0.08, y: m.y + 0.08 }); line('K-KANALIZACE', { x: m.x + 0.08, y: m.y - 0.08 }, { x: m.x - 0.08, y: m.y + 0.08 }); }
@@ -1685,7 +1760,7 @@
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
-    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath, floorLoops: floorLoops, bandLine: bandLine,
+    thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath, floorLoops: floorLoops, bandLine: bandLine, radSnap: radSnap, radFit: radFit,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     EQ: EQ, SRC: SRC, eqLab: eqLab, eqSym: eqSym, eqIcon: eqIcon,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,
