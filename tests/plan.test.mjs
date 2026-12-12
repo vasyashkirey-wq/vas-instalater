@@ -395,3 +395,84 @@ test("floor heating (ČSN EN 1264-4, table 1): what is under the floor and the l
   assert.equal(VP.belowFloor(f, flat("cellar")).k, "unh");
   assert.equal(VP.belowFloor(f, flat("out")).k, "out");
 });
+
+// two pieces of pipe of different loops (or far apart in one loop) must neither cross nor run on top of each other
+function pipeClash(a, b, c, d) {
+  const E = 1e-6, o = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  if (((d1 > E && d2 < -E) || (d1 < -E && d2 > E)) && ((d3 > E && d4 < -E) || (d3 < -E && d4 > E))) return "cross";
+  if (Math.abs(d1) < E && Math.abs(d2) < E) {
+    const ax = Math.abs(b.x - a.x) > Math.abs(b.y - a.y) ? "x" : "y";
+    const lo = Math.max(Math.min(a[ax], b[ax]), Math.min(c[ax], d[ax])), hi = Math.min(Math.max(a[ax], b[ax]), Math.max(c[ax], d[ax]));
+    if (hi - lo > 1e-4) return "overlap";
+  }
+  return null;
+}
+function loopClashes(loops) {
+  const S = loops.map((l) => l.pts.slice(1).map((p, i) => [l.pts[i], p, i])), bad = [];
+  for (let i = 0; i < S.length; i++) for (let j = i; j < S.length; j++) for (const s of S[i]) for (const t of S[j]) {
+    if (i === j && t[2] - s[2] <= 1) continue;
+    const r = pipeClash(s[0], s[1], t[0], t[1]);
+    if (r) bad.push(`${r}: loop ${i} piece ${s[2]} × loop ${j} piece ${t[2]}`);
+  }
+  return bad;
+}
+const insideRoom = (r, p, tol = 0.012) => r.g.some((g) => p.x >= g.x - tol && p.x <= g.x + g.w + tol && p.y >= g.y - tol && p.y <= g.y + g.l + tol);
+
+test("floor loops (ČSN EN 1264): spiral and meander strips inside the room, no pipe crosses another, each loop in its own box", () => {
+  const cases = [
+    { r: room("Obývák", 0, 0, 5, 4), o: { at: { x: 0.06, y: 1 }, T: 0.15, n: 3, pat: "spiral" } },
+    { r: room("Pokoj", 0, 0, 4.2, 3.6), o: { at: { x: 2, y: 3.54 }, T: 0.1, n: 2, pat: "meander" } },
+    { r: room("L", 0, 0, 6, 3, { g: [{ x: 0, y: 0, w: 6, l: 3 }, { x: 0, y: 3, w: 3, l: 3 }] }), o: { at: { x: 5.94, y: 1 }, T: 0.2, n: 3, pat: "meander" } },
+    { r: room("U", 0, 0, 7, 3, { g: [{ x: 0, y: 0, w: 7, l: 3 }, { x: 0, y: 3, w: 2, l: 2.5 }, { x: 5, y: 3, w: 2, l: 2.5 }] }), o: { at: { x: 3.5, y: 0.06 }, T: 0.15, n: 4, pat: "spiral" } }
+  ];
+  for (const { r, o } of cases) {
+    const lay = VP.floorLoops(r, o), name = r.name + " " + o.pat;
+    assert.equal(lay.loops.length, o.n, name);
+    assert.deepEqual(loopClashes(lay.loops), [], name);
+    for (const l of lay.loops) {
+      assert.ok(l.pts.every((p) => insideRoom(r, p)), `${name}: a pipe outside the room`);
+      const b = l.box;
+      assert.ok(b.x1 - b.x0 >= 2 * o.T && b.y1 - b.y0 >= 2 * o.T && insideRoom(r, { x: b.x0, y: b.y0 }) && insideRoom(r, { x: b.x1, y: b.y1 }), `${name}: the box of a loop`);
+      assert.ok(l.lab.x >= b.x0 && l.lab.x <= b.x1 && l.lab.y >= b.y0 && l.lab.y <= b.y1, `${name}: the label point in its box`);
+      near(l.area, (b.x1 - b.x0) * (b.y1 - b.y0), 0.05);
+      // the pipe of a strip ≈ its area / spacing (EN 1264-3: L = A/T), plus the way to the manifold and back
+      assert.ok(l.len >= 0.85 * l.area / o.T && l.len <= l.area / o.T + 2 * (r.g.reduce((s, g) => s + g.w + g.l, 0)) + 1, `${name}: ${l.len} m for ${l.area} m²`);
+    }
+    // the strips do not overlap and cover most of the room (an edge zone stays free by the walls)
+    const A = r.g.reduce((s, g) => s + g.w * g.l, 0), sum = lay.loops.reduce((s, l) => s + l.area, 0);
+    assert.ok(sum > 0.6 * A && sum < A, `${name}: ${sum} of ${A} m²`);
+    lay.loops.forEach((a, i) => lay.loops.slice(i + 1).forEach((b) => {
+      const ox = Math.min(a.box.x1, b.box.x1) - Math.max(a.box.x0, b.box.x0), oy = Math.min(a.box.y1, b.box.y1) - Math.max(a.box.y0, b.box.y0);
+      assert.ok(ox <= 1e-6 || oy <= 1e-6, `${name}: two strips on top of each other`);
+    }));
+  }
+  // a room too small for a strip gets no loop
+  assert.equal(VP.floorLoops(room("WC", 0, 0, 0.5, 0.9), { T: 0.15 }).loops.length, 0);
+});
+
+test("floor loops on the plan: the number and «spacing · length» inside the loop's strip, off the room name and each other", () => {
+  const r = room("Obývák", 0, 0, 5, 4), lay = VP.floorLoops(r, { at: { x: 0.06, y: 1 }, T: 0.15, n: 3, pat: "spiral" });
+  const marks = lay.loops.map((l, i) => ({ x: l.lab.x, y: l.lab.y, box: l.box, kind: "loop", label: String(i + 1), c: "#C2410C", text: "150 mm · " + Math.round(l.len) + " m" }));
+  const svg = VP.drawPlan([r], { level: 0, width: 400, mode: "heat", marks, lines: lay.loops.map((l) => ({ pts: l.pts, c: "#C2410C", w: 1 })) });
+  const [k, ox, oy] = svg.match(/data-k="([^"]+)"/)[1].split(",").map(Number);
+  const circles = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="7.5"/g)].map((m) => ({ x: (+m[1] - ox) / k, y: (+m[2] - oy) / k }));
+  assert.equal(circles.length, 3);
+  circles.forEach((c, i) => {
+    const b = lay.loops[i].box;
+    assert.ok(c.x >= b.x0 && c.x <= b.x1 && c.y >= b.y0 && c.y <= b.y1, `loop ${i + 1}: its number in its own strip`);
+  });
+  for (const l of lay.loops) assert.match(svg, new RegExp(`>150 mm · ${Math.round(l.len)} m<`));
+  // the middle loop's label does not sit on the room's name (in the middle of the room)
+  const name = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>Obývák</g)][0];
+  assert.ok(name && Math.abs((+name[2] - oy) / k - circles[1].y) > 0.15, "the name and the loop number apart");
+  // a small plan with no room for the text: the number alone
+  const tiny = VP.drawPlan([r], { level: 0, width: 120, mode: "heat", marks });
+  assert.equal((tiny.match(/r="7.5"/g) || []).length, 3);
+  assert.doesNotMatch(tiny, />150 mm ·/);
+  // DXF: the loop's number on T-PODLAHA, its text on POPIS
+  const { ents } = readDxf(VP.toDxf([r], [{ level: 0, title: "T", lines: [], marks }], { ctx: { wt: 0.3 } }));
+  const on = (ly) => ents.filter((e) => (e.g.find((x) => x[0] === 8) || [])[1] === ly);
+  assert.equal(on("T-PODLAHA").filter((e) => e.type === "CIRCLE").length, 3);
+  assert.ok(on("POPIS").some((e) => e.type === "TEXT" && e.g.some((x) => x[0] === 1 && /^150 mm \\U\+00B7 \d+ m$/.test(x[1]))), "the loop's text");
+});

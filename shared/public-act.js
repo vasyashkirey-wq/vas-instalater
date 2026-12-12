@@ -383,9 +383,12 @@ dt{color:#5B6470}dd{margin:0;font-weight:600}
 const signBlock = (h, img, name, sub) => `<div class="sign"><h2>${h}</h2>${img ? `<img src="${img}" alt="Podpis">` : "<div style='height:60px;border-bottom:1px solid #15202B'></div>"}<div>${esc(name)}</div>${sub ? `<div class="muted">${esc(sub)}</div>` : ""}</div>`;
 function renderBalance({ job, client, p, settings: s }) {
   const title = "Protokol o hydraulickém vyvážení otopné soustavy";
-  const rows = p.rows || [];
+  const rows = p.rows || [], loops = p.loops || [];
   const same = (a, b) => String(a ?? "").replace(",", ".").trim() === String(b ?? "").replace(",", ".").trim();
-  const diff = rows.some((r) => r.set && r.calc && !same(r.set, r.calc));
+  const diff = rows.concat(loops).some((r) => r.set && r.calc && !same(r.set, r.calc));
+  // the radiators' table when there are radiators (or nothing yet); the floor loops' table when there are loops
+  const showRad = rows.length > 0 || !loops.length;
+  const loopBody = loops.map((r, i) => `<tr><td class="r">${i + 1}</td><td>${esc(r.room)}<small class="nar">${r.len != null ? `${n1(r.len)}\u00a0m · ` : ""}Δp\u00a0${n1(r.dp)}\u00a0kPa${r.kv != null ? ` · kv\u00a0${n1(r.kv)}` : ""}</small></td><td class="r wide">${n1(r.len)}</td><td class="r wide">${n1(r.dp)}</td><td class="r wide">${r.kv == null ? "otevřen" : n1(r.kv)}</td><td class="r">${esc(r.calc || "—")}</td><td class="r"><b>${esc(r.set || "—")}</b>${r.set && r.calc && !same(r.set, r.calc) ? " *" : ""}</td></tr>`).join("");
   const sumQ = rows.reduce((a, r) => a + (Number(r.q) || 0), 0);
   const body = rows.map((r, i) => `<tr><td class="r">${i + 1}</td><td>${esc(r.room)}${r.dp != null || r.kv != null ? `<small class="nar">Δp\u00a0${n1(r.dp)}\u00a0kPa · kv\u00a0${n1(r.kv)}</small>` : ""}</td><td class="r">${r.q == null ? "—" : Math.round(r.q).toLocaleString("cs-CZ")}</td><td class="r wide">${n1(r.dp)}</td><td class="r wide">${n1(r.kv)}</td><td class="r">${esc(r.calc || "—")}</td><td class="r"><b>${esc(r.set || "—")}</b>${r.set && r.calc && !same(r.set, r.calc) ? " *" : ""}</td></tr>`).join("");
   const ok = p.result === "ok";
@@ -421,15 +424,19 @@ tfoot td{font-weight:800;border-top:2px solid #15202B;border-bottom:0}
     <dt>Plnicí tlak</dt><dd>${n1(p.p_fill)} bar</dd></dl></div>
 </section>
 <section class="card"><h2>Nastavení</h2><dl>
-  <dt>Termostatické ventily</dt><dd>${esc(p.valve || "—")}</dd>
-  <dt>Tlaková diference na nejvzdálenějším ventilu</dt><dd>${n1(p.dp_valve)} kPa</dd>
+  ${showRad ? `<dt>Termostatické ventily</dt><dd>${esc(p.valve || "—")}</dd>
+  <dt>Tlaková diference na nejvzdálenějším ventilu</dt><dd>${n1(p.dp_valve)} kPa</dd>` : ""}
   <dt>Oběhové čerpadlo</dt><dd>${esc(p.pump || "—")}</dd></dl>
-  <p class="muted" style="margin:10px 0 0">Přednastavení ventilů je určeno výpočtem z průtoků otopných těles a tlakových ztrát jednotlivých okruhů (kv při xp = 2 K podle technických listů výrobce): nejvzdálenější těleso má největší otevření, bližší menší, aby všechna tělesa dostala svůj průtok.</p>
+  ${showRad ? `<p class="muted" style="margin:10px 0 0">Přednastavení ventilů je určeno výpočtem z průtoků otopných těles a tlakových ztrát jednotlivých okruhů (kv při xp = 2 K podle technických listů výrobce): nejvzdálenější těleso má největší otevření, bližší menší, aby všechna tělesa dostala svůj průtok.</p>` : ""}
+  ${loops.length ? `<p class="muted" style="margin:10px 0 0">Průtoky okruhů podlahového vytápění jsou určeny výpočtem podle ČSN EN 1264-3 z tepelného toku okruhu do místnosti a dolů a z ochlazení vody; okruh s největší tlakovou ztrátou je zcela otevřen, ostatní jsou přiškrceny na průtokoměrech rozdělovače na vypočtený průtok (kv pro ventily s přednastavením).</p>` : ""}
 </section>
-<section class="card"><h2>Přednastavení termostatických ventilů</h2><div class="tw"><table class="bt"><thead><tr><th class="r">č.</th><th>Místnost / těleso</th><th class="r">Průtok [l/h]</th><th class="r wide">Δp ventilu [kPa]</th><th class="r wide">kv [m³/h]</th><th class="r">Vypočteno</th><th class="r">Nastaveno</th></tr></thead>
+${showRad ? `<section class="card"><h2>Přednastavení termostatických ventilů</h2><div class="tw"><table class="bt"><thead><tr><th class="r">č.</th><th>Místnost / těleso</th><th class="r">Průtok [l/h]</th><th class="r wide">Δp ventilu [kPa]</th><th class="r wide">kv [m³/h]</th><th class="r">Vypočteno</th><th class="r">Nastaveno</th></tr></thead>
   <tbody>${body}</tbody>${rows.length ? `<tfoot><tr><td></td><td>Celkem</td><td class="r">${Math.round(sumQ).toLocaleString("cs-CZ")}</td><td class="wide"></td><td class="wide"></td><td></td><td></td></tr></tfoot>` : ""}</table></div>
+${loops.length ? `</section>` : ""}` : ""}
+${loops.length ? `<section class="card"><h2>Podlahové vytápění – průtoky okruhů na rozdělovači</h2><div class="tw"><table class="bt"><thead><tr><th class="r">č.</th><th>Okruh / místnost</th><th class="r wide">Délka [m]</th><th class="r wide">Δp okruhu [kPa]</th><th class="r wide">kv [m³/h]</th><th class="r">Vypočteno [l/min]</th><th class="r">Nastaveno [l/min]</th></tr></thead>
+  <tbody>${loopBody}</tbody></table></div>` : ""}
   ${diff ? `<p class="muted" style="margin:10px 0 0">* Nastaveno jinak než podle výpočtu (upřesněno na místě).</p>` : ""}
-  <p style="margin:14px 0 0">${p.vent === "1" ? "Soustava napuštěna a odvzdušněna, ventily přednastaveny podle tabulky, oběhové čerpadlo nastaveno, funkce ověřena." : "Kontrola po napuštění a odvzdušnění zatím nebyla potvrzena."}${p.note ? " " + esc(p.note) : ""}</p>
+  <p style="margin:14px 0 0">${p.vent === "1" ? `Soustava napuštěna a odvzdušněna, ${[showRad && rows.length ? "ventily přednastaveny podle tabulky" : "", loops.length ? "průtoky okruhů podlahového vytápění nastaveny na průtokoměrech rozdělovače" : ""].filter(Boolean).join(", ") || "ventily přednastaveny podle tabulky"}, oběhové čerpadlo nastaveno, funkce ověřena.` : "Kontrola po napuštění a odvzdušnění zatím nebyla potvrzena."}${p.note ? " " + esc(p.note) : ""}</p>
   <p style="margin:10px 0 0"><span class="res ${ok ? "ok" : "wait"}">${ok ? "Hydraulické vyvážení PROVEDENO" : "Rozpracováno"}</span></p>
 </section>
 <section class="card grid">
