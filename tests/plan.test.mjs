@@ -328,6 +328,33 @@ test("DXF: walls, openings, rooms, dimensions, pipes and devices on named layers
   for (const e of ents) for (const [k, v] of e.g) if (k === 10 && e.type !== "POLYLINE") assert.ok(Number(v) >= x0 - 1 && Number(v) <= x1 + 1, `${e.type} x ${v} in ${x0}…${x1}`);
 });
 
+test("devices on the plan: a symbol for every kind, draggable only while editing, on the ZARIZENI layer in DXF; floor-heating feeds on T-PODLAHA", () => {
+  const rooms = VP.TEMPLATES.find((t) => t.k === "f2kk").rooms();
+  const lvl = rooms[0].level || 0;
+  for (const k of Object.keys(VP.EQ)) {
+    assert.match(VP.eqSym(k, 50, 50, VP.eqLab(k, true)), /<(rect|circle|path)/, k);
+    assert.match(VP.eqIcon(k, 34, VP.eqLab(k)), /^<svg viewBox="0 0 40 30"/, k);
+    assert.ok(VP.EQ[k].ua && VP.EQ[k].cz && VP.eqLab(k) && !/[А-Яа-яІіЇїЄє]/.test(VP.eqLab(k, true) + VP.EQ[k].cz), k);
+    assert.match(VP.legendIcon("eq:" + k, 1, 9), /scale\(/, k);
+  }
+  for (const k of Object.keys(VP.SRC)) assert.ok(VP.SRC[k].lab[1] && !/[А-Яа-яІіЇїЄє]/.test(VP.SRC[k].lab[1] + VP.SRC[k].cz), k);
+  for (const k of ["src", "wat", "stack"]) assert.match(VP.eqIcon(k, 34, "K"), /<svg/, k);
+  const marks = [{ id: "e1", x: 1, y: 1, kind: "eq", eq: "mfh", label: "RÚT", text: "6 vývodů" }, { id: "src", x: 0.5, y: 0.5, kind: "boiler", label: "TČ" },
+    { x: 2, y: 1, kind: "rad", v: "ladder", o: "h", len: 0.6 }, { x: 2.5, y: 1, kind: "rad", v: "el", o: "h", len: 0.6 }, { x: 3, y: 1, kind: "riser", fc: "#1D5FA8" }];
+  const edit = VP.drawPlan(rooms, { level: lvl, width: 400, mode: "heat", marks });
+  assert.match(edit, /data-eq="e1"/);
+  assert.match(edit, /data-eq="src"/);
+  assert.match(edit, /fill="#1D5FA8"/, "a water riser is blue");
+  const doc = VP.drawPlan(rooms, { level: lvl, width: 400, doc: true, cz: true, marks, legend: [["eq:mfh", "rozdělovač"], ["ladder", "žebřík"]] });
+  assert.doesNotMatch(doc, /data-eq=/, "a document has nothing to drag");
+  assert.match(doc, />RÚT</);
+  const { ents } = readDxf(VP.toDxf(rooms, [{ level: lvl, title: "T", lines: [{ pts: [{ x: 0, y: 0 }, { x: 1, y: 0 }], ly: "fsup" }, { pts: [{ x: 0, y: 0.1 }, { x: 1, y: 0.1 }], ly: "fret" }], marks }], { ctx: { wt: 0.3 } }));
+  const on = (ly) => ents.filter((e) => (e.g.find((x) => x[0] === 8) || [])[1] === ly);
+  assert.ok(on("T-PODLAHA").length >= 2, "floor heating feed and return on their layer");
+  assert.ok(on("ZARIZENI").some((e) => e.type === "TEXT" && e.g.some((x) => x[0] === 1 && x[1] === "R\\U+00DAT")), "the manifold's letters");
+  assert.ok(on("V-STUDENA").some((e) => e.type === "CIRCLE"), "a water riser on the water layer");
+});
+
 test("DXF: a door swing is a quarter circle at the hinge; an L-shaped room has no notch in the outer wall", () => {
   const r = room("L", 0, 0, 4, 4, { g: [{ x: 0, y: 0, w: 4, l: 4 }, { x: 4, y: 0, w: 3, l: 2 }], op: [{ id: "d", k: "0b", pos: 1, w: 0.9, h: 2, t: "door" }] });
   const { ents } = readDxf(VP.toDxf([r], [{ level: 0, title: "L", lines: [], marks: [] }], { ctx: { wt: 0.4 } }));

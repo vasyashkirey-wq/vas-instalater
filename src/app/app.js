@@ -176,7 +176,7 @@
   // ---------- dialogs ----------
   function openDlg(html, onSubmit) {
     dlg.innerHTML = html;
-    if (!dlg.open) dlg.showModal();
+    if (!dlg.open) { dlg.showModal(); dlgAt = Date.now(); }
     var f = dlg.querySelector('form');
     if (f && onSubmit) {
       f.onsubmit = function (e) {
@@ -259,7 +259,10 @@
       p.catch(function (err) { toast(err.message); });
     }
   });
-  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+  // a tap on the backdrop closes the dialog — but not the click of the very tap that opened it: on a touch screen the
+  // browser sends that click after the dialog is already open, at the same place (a tap on the plan opens a dialog)
+  var dlgAt = 0;
+  dlg.addEventListener('click', function (e) { if (e.target === dlg && Date.now() - dlgAt > 450) dlg.close(); });
 
   var GLOBAL_ACT = {
     copyText: function (el) {
