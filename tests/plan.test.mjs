@@ -139,6 +139,79 @@ test("radiators stand under windows; without an outer wall — along a wall, not
   assert.ok(!(h.y > 1.8), "not on the wall with the door");
 });
 
+test("a heater dragged on the plan: the nearest wall of its room, in the middle under a window, out of a door; the others take the places left", () => {
+  const P = room("P", 0, 0, 5, 4, { op: [{ id: "w", k: "0t", pos: 1.5, w: 2, h: 1.5, t: "win" }, { id: "d", k: "0b", pos: 1, w: 0.9, h: 2, t: "door" }] });
+  const all = [P];
+  // near the window (within 15 cm of it) — in its middle, 12 cm inside the wall face
+  const w = VP.radSnap(P, all, { x: 2.2, y: 0.4 });
+  assert.equal(w.p.key, "0t"); assert.ok(w.win);
+  near(w.x, 2.5, 0.001); near(w.y, 0.12, 0.001); near(w.len, 2, 0.001); near(w.wall, 5, 0.001);
+  // by the right wall — stays where it was let go, on the wall
+  const r = VP.radSnap(P, all, { x: 4.7, y: 2 });
+  assert.equal(r.o, "v"); near(r.x, 4.88, 0.001); near(r.y, 2, 0.001); assert.ok(!r.win);
+  // let go in the door (1,0–1,9 m of the bottom wall) — moved along the wall off it, 5 cm from its edge
+  const d = VP.radSnap(P, all, { x: 1.4, y: 3.9 });
+  assert.equal(d.p.key, "0b"); near(d.y, 3.88, 0.001);
+  near(d.x - d.len / 2, 1.9 + 0.05, 0.001);
+  // the real length: 1 m fits on the 3 m free part; 3,5 m does not — the longest free part is drawn and reported
+  const q = VP.radPoints({ ...P, radAt: [{ x: 1.4, y: 3.9 }] }, all, 1)[0];
+  assert.ok(q.own); assert.equal(q.key, "0b"); assert.equal(q.n, 1);
+  const f1 = VP.radFit(P, all, q, 1);
+  assert.ok(f1.fits); near(f1.len, 1, 0.001); near(f1.free, 3, 0.001); assert.ok(f1.x - 0.5 >= 1.95 - 1e-6 && f1.x + 0.5 <= 4.95 + 1e-6, `off the door and the corner: ${f1.x}`);
+  const f2 = VP.radFit(P, all, q, 3.5);
+  assert.ok(!f2.fits); near(f2.len, 3, 0.001); near(f2.free, 3, 0.001); near(f2.wall, 5, 0.001);
+  // a heater set by hand keeps its place; the one the program places takes the window
+  const two = VP.radPoints({ ...P, radAt: [null, { x: 4.7, y: 2 }] }, all, 2);
+  assert.ok(!two[0].own && two[0].win && two[0].key === "0t");
+  assert.ok(two[1].own && two[1].key === "0r");
+  // the window taken by hand — the other goes to the next wall, never on top of it and never into the middle of the room
+  const taken = VP.radPoints({ ...P, radAt: [{ x: 2.2, y: 0.4 }] }, all, 2);
+  assert.ok(taken[0].own && taken[0].win);
+  assert.ok(!taken[1].own && taken[1].key && taken[1].key !== "0t", JSON.stringify(taken[1]));
+  // three heaters, none by hand: the window, then the longest walls, each at its own place
+  const three = VP.radPoints(P, all, 3);
+  assert.equal(new Set(three.map((x) => x.key + ":" + x.t)).size, 3);
+  assert.ok(three.every((x) => x.key), "all at walls");
+});
+
+test("heaters on the drawing: draggable with a finger-size target while editing, red when too long for the wall; in DXF at their real size", () => {
+  const P = room("P", 0, 0, 5, 4, { op: [{ id: "w", k: "0t", pos: 1.5, w: 2, h: 1.5, t: "win" }] });
+  const marks = [
+    { id: "rad:P:0", x: 2.5, y: 0.12, kind: "rad", o: "h", n: -1, len: 1, dp: 0.1, text: "22-600×1000", dxf: "22-600×1000 · 1 234 W" },
+    { id: "rad:P:1", x: 4.88, y: 2, kind: "rad", o: "v", n: 1, len: 3, dp: 0.047, bad: true, text: "10-300×3000", dxf: "10-300×3000" },
+  ];
+  const edit = VP.drawPlan([P], { level: 0, width: 400, mode: "heat", marks });
+  for (const id of ["rad:P:0", "rad:P:1"]) {
+    const g = edit.match(new RegExp(`<g data-eq="${id}"[^>]*><rect [^>]*width="([\\d.]+)" height="([\\d.]+)" fill="transparent"`));
+    assert.ok(g, id);
+    assert.ok(Number(g[1]) >= 36 && Number(g[2]) >= 36, `a finger-size target: ${g[1]}×${g[2]}`);
+  }
+  assert.equal((edit.match(/stroke="#B91C1C"/g) || []).length, 1, "only the heater too long for its wall is red");
+  const doc = VP.drawPlan([P], { level: 0, width: 400, doc: true, cz: true, marks });
+  assert.doesNotMatch(doc, /data-eq=/, "nothing to drag in a document");
+
+  const { ents } = readDxf(VP.toDxf([P], [{ level: 0, title: "T", lines: [], marks }], { ctx: { wt: 0.3 } }));
+  const on = ents.filter((e) => (e.g.find((x) => x[0] === 8) || [])[1] === "T-TELESA");
+  const boxes = [];
+  for (let i = 0; i < on.length; i++) if (on[i].type === "POLYLINE") {
+    const v = [];
+    for (let j = i + 1; j < on.length && on[j].type === "VERTEX"; j++) v.push({ x: Number(on[j].g.find((x) => x[0] === 10)[1]), y: Number(on[j].g.find((x) => x[0] === 20)[1]) });
+    const xs = v.map((p) => p.x), ys = v.map((p) => p.y);
+    boxes.push({ w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+  }
+  assert.equal(boxes.length, 2, "one outline per heater");
+  // in mm: the length along the wall and the real depth of the type (22 — 100 mm, 10 — 47 mm)
+  near(boxes[0].w, 1000, 0.6); near(boxes[0].h, 100, 0.6);
+  near(boxes[1].h, 3000, 0.6); near(boxes[1].w, 47, 0.6);
+  // 4 cm off the wall face (brackets): measured against each other — the top heater spans x 2,0–3,0 m and y 0,04–0,14 m,
+  // the right one x 4,913–4,96 m (the face at 5 m) and y 0,5–3,5 m; DXF is in mm with y upwards
+  near(boxes[1].x1 - boxes[0].x0, 4960 - 2000, 0.6);
+  near(boxes[0].y1 - boxes[1].y1, 500 - 40, 0.6);
+  const texts = on.filter((e) => e.type === "TEXT").map((e) => ({ t: e.g.find((x) => x[0] === 1)[1], rot: Number((e.g.find((x) => x[0] === 50) || [0, 0])[1]) }));
+  assert.deepEqual(texts.map((x) => x.t), ["22-600\\U+00D71000 \\U+00B7 1 234 W", "10-300\\U+00D73000"]);
+  assert.equal(texts[1].rot, 90, "along a vertical wall");
+});
+
 test("drawings: dimensions in mm in the document, labels never on top of each other", () => {
   const rooms = VP.TEMPLATES.find((t) => t.k === "f2kk").rooms();
   const svg = VP.drawPlan(rooms, { level: 0, width: 760, doc: true, cz: true, names: {}, marks: [

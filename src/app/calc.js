@@ -461,9 +461,35 @@
     [1500, 450, 581, 1.2521], [1500, 500, 638, 1.2483], [1500, 600, 750, 1.2408], [1500, 750, 913, 1.2294],
     [1820, 450, 725, 1.2421], [1820, 500, 795, 1.2393], [1820, 600, 934, 1.2337], [1820, 750, 1138, 1.2252]];
   var EL_W = [300, 400, 500, 600, 750, 1000, 1250, 1500, 2000, 2500];
+  // for the drawing only: the depth of a panel radiator by its type (usual catalogue depths, ± 5 mm), a section 80 mm wide,
+  // a floor convector (trench) about 26 cm wide — the real ones by the data sheet of the model
+  var PANEL_DP = { '10': 0.047, '11': 0.063, '20': 0.064, '21': 0.08, '22': 0.1, '33': 0.155 }, SECT_W = 0.08, CONV_W = 0.26;
   var CONV_L = [600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3000];
   var RTYPES = [['panel', 'Панельний радіатор (deskový)'], ['ladder', 'Рушникосушка (koupelnový žebřík)'], ['sect', 'Секційний (článkový)'], ['conv', 'Конвектор (podlahový / nástěnný)'], ['el', 'Електричний (рушникосушка / обігрівач)']];
   function rtype(r) { return r.rt || (num(r.t, 20) >= 23 ? 'ladder' : 'panel'); }
+  // the size of a heater by its type: panel height, type, longest length and connection; ladder width; a section's or a
+  // convector's output (the room form and the heater dialog on the plan)
+  function radTypeStyle() {
+    return '<style>.rt-o{display:none}' + RTYPES.map(function (x) { return 'form:has(select[name=rt] option[value=' + x[0] + ']:checked) .rt-' + x[0]; }).join(',') + '{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rt-o .f{margin:0}</style>';
+  }
+  function radTypeFields(r) {
+    return '<div class="rt-o rt-panel">' +
+      '<label class="f">Висота, мм<select name="ph">' + [300, 400, 500, 600, 700, 900].map(function (v) { return '<option' + (num(r.ph, 600) === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Тип<select name="ptype">' + [['auto', 'авто'], ['10', '10'], ['11', '11'], ['20', '20'], ['21', '21'], ['22', '22'], ['33', '33']].map(function (v) { return '<option value="' + v[0] + '"' + ((r.ptype || 'auto') === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
+      fld('Макс. довжина, мм', 'pmax', r.pmax || 1600, 'number', 'inputmode="numeric" step="100"') +
+      '<label class="f">Підключення<select name="conn"><option value="vk"' + (r.conn !== 'k' ? ' selected' : '') + '>VK — знизу</option><option value="k"' + (r.conn === 'k' ? ' selected' : '') + '>K — збоку</option></select></label></div>' +
+      '<div class="rt-o rt-ladder">' +
+      '<label class="f">Ширина, мм<select name="lw">' + [[0, 'авто'], [450, '450'], [500, '500'], [600, '600'], [750, '750']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.lw, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">ТЕН (влітку — від розетки)<select name="ten">' + [[0, 'без ТЕНа'], [300, '300 Вт'], [400, '400 Вт'], [600, '600 Вт'], [800, '800 Вт']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.ten, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="rt-o rt-sect" style="grid-template-columns:1fr">' + fld('Потужність 1 секції при 75/65/20, Вт', 'sw', r.sw || 128, 'number', 'inputmode="numeric"') + '</div>' +
+      '<div class="rt-o rt-conv" style="grid-template-columns:1fr">' + fld('Конвектор: Вт на 1 м при 75/65/20 (з каталогу)', 'cw', r.cw || '', 'number', 'inputmode="numeric" placeholder="напр. 650"') + '</div>' +
+      '<span class="rt-o rt-el hint" style="grid-template-columns:1fr">Електричний обігрівач не підключається до котла — його потужність не входить у котел і труби.</span>';
+  }
+  function readRadType(fd, r) {
+    if (fd.get('rt')) r.rt = fd.get('rt');
+    r.ph = num(fd.get('ph'), 600); r.ptype = fd.get('ptype'); r.pmax = num(fd.get('pmax'), 1600); r.conn = fd.get('conn');
+    r.lw = num(fd.get('lw'), 0); r.ten = num(fd.get('ten'), 0); r.sw = num(fd.get('sw'), 128); r.cw = num(fd.get('cw'), 0);
+  }
   function dtm(r) { var H = S.heat; return lmtd(num(H.tf, 70), num(H.tr, 55), num(r.t, 20)); }
   function at(q75, r, n) { var d = dtm(r); return d > 0 ? q75 * Math.pow(d / DT_N, n) : 0; }      // output at real temperatures
   function need75(q, r, n) { var d = dtm(r); return d > 5 ? q / Math.pow(d / DT_N, n) : null; }
@@ -483,14 +509,14 @@
       list = list.slice().sort(function (a, b) { return a[2] - b[2]; });
       var hit = list.find(function (x) { return x[2] >= need75(q, r, x[3]); }) || list[list.length - 1];
       o.size = hit; o.q75 = hit[2]; o.give = at(hit[2], r, hit[3]); o.ok = o.give >= q * 0.97;
-      o.short = 'рушн. ' + hit[0] + '×' + hit[1];
+      o.short = 'рушн. ' + hit[0] + '×' + hit[1]; o.lenM = hit[1] / 1000; o.dp = 0.035;
       o.ua = 'Рушникосушка ' + hit[0] + '×' + hit[1] + ' мм (' + hit[2] + ' Вт 75/65/20)'; o.cz = 'Koupelnové otopné těleso ' + hit[0] + '×' + hit[1] + ' mm (' + hit[2] + ' W 75/65/20)';
       if (!o.ok) o.note = 'Рушникосушка дає лише ' + Math.round(o.give) + ' Вт з потрібних ' + Math.round(q) + ' — додайте теплу підлогу, другий радіатор або ТЕН.';
       return o;
     }
     if (k === 'sect') {
       var ws = num(r.sw, 128) || 128, n75 = need75(q, r, 1.3), c = Math.max(3, Math.ceil(n75 / ws));
-      o.q75 = c * ws; o.give = at(o.q75, r, 1.3); o.cnt = c;
+      o.q75 = c * ws; o.give = at(o.q75, r, 1.3); o.cnt = c; o.lenM = c * SECT_W; o.dp = 0.08;
       o.short = c + ' секц.'; o.ua = 'Секційний радіатор ' + c + ' секц. × ' + ws + ' Вт'; o.cz = 'Článkový radiátor ' + c + ' článků (' + ws + ' W/čl. 75/65/20)';
       if (c > 25) o.note = c + ' секцій — довгий; краще два радіатори.';
       return o;
@@ -499,7 +525,7 @@
       var cw = num(r.cw, 0), c75 = need75(q, r, 1.3);
       if (cw > 0) {
         var L = CONV_L.find(function (x) { return x / 1000 * cw >= c75; }) || CONV_L[CONV_L.length - 1];
-        o.q75 = L / 1000 * cw; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97; o.short = 'конв. ' + L;
+        o.q75 = L / 1000 * cw; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97; o.short = 'конв. ' + L; o.lenM = L / 1000; o.dp = CONV_W;
         o.ua = 'Конвектор ' + L + ' мм (' + Math.round(o.q75) + ' Вт 75/65/20)'; o.cz = 'Konvektor délky ' + L + ' mm (' + Math.round(o.q75) + ' W 75/65/20)';
       } else {
         o.q75 = c75; o.give = q; o.short = 'конв. ≥' + Math.ceil(c75 / 10) * 10;
@@ -519,12 +545,13 @@
     });
     if (!best) {
       var ty2 = types[types.length - 1], wm2 = PANEL_WM[ty2][h] || PANEL_WM[ty2][600];
-      var L2 = PANEL_L.find(function (l) { return l * wm2 / 1000 >= p75; }) || PANEL_L[PANEL_L.length - 1];
+      var Lx = PANEL_L.find(function (l) { return l * wm2 / 1000 >= p75; }), L2 = Lx || PANEL_L[PANEL_L.length - 1];
       best = { ty: ty2, L: L2, wm: wm2 };
-      o.note = 'Не вміщається в ' + maxL + ' мм — потрібно ' + L2 + ' мм, або поставте два радіатори.';
+      o.note = Lx ? 'Не вміщається в ' + maxL + ' мм — потрібно ' + L2 + ' мм, або поставте два радіатори.'
+        : 'Навіть найдовший ' + ty2 + '-' + h + '×' + L2 + ' не дасть потрібного — вищий або глибший радіатор чи два радіатори.';
     }
     var conn = r.conn === 'k' ? 'K' : 'VK';
-    o.size = best; o.q75 = best.L * best.wm / 1000; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97;
+    o.size = best; o.q75 = best.L * best.wm / 1000; o.give = at(o.q75, r, 1.3); o.ok = o.give >= q * 0.97; o.lenM = best.L / 1000; o.dp = PANEL_DP[best.ty] || 0.1;
     o.short = best.ty + '-' + h + '×' + best.L;
     o.ua = 'Панельний радіатор ' + best.ty + '-' + h + '×' + best.L + ' ' + conn + ' (' + Math.round(o.q75) + ' Вт 75/65/20)';
     o.cz = 'Deskové otopné těleso ' + best.ty + '-' + h + '×' + best.L + ' ' + conn + ' (' + Math.round(o.q75) + ' W 75/65/20)';
@@ -1080,20 +1107,9 @@
       '<span class="hint">Ванна — 24 °C, кімнати — 20 °C, коридор — 15–18 °C.</span>' +
       '<div class="grid2"><label class="f">Поверх<select name="level">' + levels().map(function (l) { return '<option value="' + l + '"' + (rLevel(r) === l ? ' selected' : '') + '>' + esc(levelShort(l)) + '</option>'; }).join('') + '</select></label>' +
       fld('Від котла / колектора, м', 'dist', r.dist == null ? '' : r.dist, 'number', 'step="0.5" inputmode="decimal" placeholder="авто"') + '</div>') +
-      '<style>.rt-o{display:none}' + RTYPES.map(function (x) { return 'form:has(select[name=rt] option[value=' + x[0] + ']:checked) .rt-' + x[0]; }).join(',') + '{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rt-o .f{margin:0}</style>' +
-      '<div class="grid2"><label class="f">Тип нагрівача<select name="rt">' + RTYPES.map(function (x) { return '<option value="' + x[0] + '"' + (rtype(r) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
+      radTypeStyle() + '<div class="grid2"><label class="f">Тип нагрівача<select name="rt">' + RTYPES.map(function (x) { return '<option value="' + x[0] + '"' + (rtype(r) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
       fld('Скільки штук у кімнаті', 'rads', r.rads, 'number', 'min="1" inputmode="numeric"') + '</div>' +
-      '<div class="rt-o rt-panel">' +
-      '<label class="f">Висота, мм<select name="ph">' + [300, 400, 500, 600, 700, 900].map(function (v) { return '<option' + (num(r.ph, 600) === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select></label>' +
-      '<label class="f">Тип<select name="ptype">' + [['auto', 'авто'], ['10', '10'], ['11', '11'], ['20', '20'], ['21', '21'], ['22', '22'], ['33', '33']].map(function (v) { return '<option value="' + v[0] + '"' + ((r.ptype || 'auto') === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
-      fld('Макс. довжина, мм', 'pmax', r.pmax || 1600, 'number', 'inputmode="numeric" step="100"') +
-      '<label class="f">Підключення<select name="conn"><option value="vk"' + (r.conn !== 'k' ? ' selected' : '') + '>VK — знизу</option><option value="k"' + (r.conn === 'k' ? ' selected' : '') + '>K — збоку</option></select></label></div>' +
-      '<div class="rt-o rt-ladder">' +
-      '<label class="f">Ширина, мм<select name="lw">' + [[0, 'авто'], [450, '450'], [500, '500'], [600, '600'], [750, '750']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.lw, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label>' +
-      '<label class="f">ТЕН (влітку — від розетки)<select name="ten">' + [[0, 'без ТЕНа'], [300, '300 Вт'], [400, '400 Вт'], [600, '600 Вт'], [800, '800 Вт']].map(function (v) { return '<option value="' + v[0] + '"' + (num(r.ten, 0) === v[0] ? ' selected' : '') + '>' + v[1] + '</option>'; }).join('') + '</select></label></div>' +
-      '<div class="rt-o rt-sect" style="grid-template-columns:1fr">' + fld('Потужність 1 секції при 75/65/20, Вт', 'sw', r.sw || 128, 'number', 'inputmode="numeric"') + '</div>' +
-      '<div class="rt-o rt-conv" style="grid-template-columns:1fr">' + fld('Конвектор: Вт на 1 м при 75/65/20 (з каталогу)', 'cw', r.cw || '', 'number', 'inputmode="numeric" placeholder="напр. 650"') + '</div>' +
-      '<span class="rt-o rt-el hint" style="grid-template-columns:1fr">Електричний обігрівач не підключається до котла — його потужність не входить у котел і труби.</span>' +
+      radTypeFields(r) +
       '<details class="card" style="padding:12px"' + (Object.keys(roomFx(r)).length ? ' open' : '') + '><summary style="font-weight:800;cursor:pointer">Сантехніка в кімнаті (для води й каналізації)</summary><div class="list">' +
       FX.map(function (f) { return '<label class="li"><span class="grow">' + esc(f.ua) + '</span><input type="number" min="0" step="1" name="rfx_' + f.k + '" value="' + (num((r.fx || {})[f.k], 0) || '') + '" placeholder="0" style="width:76px;min-height:40px"></label>'; }).join('') + '</div></details>' +
       '<label class="f">Тепла підлога в кімнаті<select name="floor">' + [['none', 'Ні — лише нагрівач'], ['only', 'Лише тепла підлога'], ['both', 'Тепла підлога + нагрівач догріває']].map(function (o) { return '<option value="' + o[0] + '"' + (fmode(r) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
@@ -1115,10 +1131,9 @@
       fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
       '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0. Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>') +
       VI.dlgButtons('Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="roomDel" data-id="' + r.id + '">Видалити</button>') + '</form>', function (fd) {
-      r.name = fd.get('name'); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1)));
+      r.name = fd.get('name'); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1))); trimRadAt(r);
       if (!geo) { r.area = num(fd.get('area'), 0); r.build = fd.get('build'); }
-      r.rt = fd.get('rt'); r.ph = num(fd.get('ph'), 600); r.ptype = fd.get('ptype'); r.pmax = num(fd.get('pmax'), 1600); r.conn = fd.get('conn');
-      r.lw = num(fd.get('lw'), 0); r.ten = num(fd.get('ten'), 0); r.sw = num(fd.get('sw'), 128); r.cw = num(fd.get('cw'), 0);
+      readRadType(fd, r);
       r.floor = fd.get('floor') === 'none' ? false : fd.get('floor');
       r.fx = {}; FX.forEach(function (f) { var n = num(fd.get('rfx_' + f.k), 0); if (n > 0) r.fx[f.k] = Math.round(n); });
       VAR_RES = null;
@@ -3137,6 +3152,63 @@
     else { var e = eqAll().find(function (x) { return x.id === id; }); if (e) { e.x = q.x; e.y = q.y; e.l = q.l; } }
   }
 
+  // the heaters of a room as they stand: their places on the walls (dragged by the worker or chosen by the program), each
+  // of its real length (the picked size) moved along the wall off the doors and corners; fit: false — too long for the wall
+  function roomHeater(r) {
+    var sp = split(r), n = Math.max(1, num(r.rads, 1));
+    return sp.rad > 0 ? pickHeater(r, sp.rad / n) : sp.el > 0 ? pickHeater(r, sp.el / n) : null;
+  }
+  function radPlaces(r, ht) {
+    if (ht === undefined) ht = roomHeater(r);
+    var Lm = ht && ht.lenM > 0 ? ht.lenM : 0;
+    return VP.radPoints(r, S.heat.rooms, num(r.rads, 1)).map(function (q) {
+      if (!Lm || !q.key) return Object.assign({}, q, { real: false, fits: true });
+      var f = VP.radFit(r, S.heat.rooms, q, Lm);
+      return Object.assign({}, q, { x: f.x, y: f.y, len: f.len, slot: q.len, real: true, fits: f.fits, free: f.free, wall: f.wall, want: Lm });
+    });
+  }
+  // a heater on the plan by its mark id «rad:<room>:<i>»
+  function radById(id) {
+    if (!id || String(id).indexOf('rad:') !== 0) return null;
+    var t = String(id).slice(4), k = t.lastIndexOf(':'), rid = t.slice(0, k), i = Number(t.slice(k + 1));
+    var r = S.heat.rooms.find(function (x) { return x.id === rid; });
+    if (!r || !(i >= 0)) return null;
+    var q = radPlaces(r)[i];
+    return q ? { r: r, i: i, x: q.x, y: q.y, q: q } : null;
+  }
+  // fewer heaters: the places of those gone are forgotten
+  function trimRadAt(r) {
+    if (!Array.isArray(r.radAt)) return;
+    r.radAt = r.radAt.slice(0, Math.max(1, num(r.rads, 1)));
+    if (!r.radAt.some(Boolean)) delete r.radAt;
+  }
+  // a room moved: the points set by hand inside it go with it (the fixtures, the heaters dragged to their walls)
+  function shiftPts(r, dx, dy) {
+    if (r.wet) { r.wet.x = r2(r.wet.x + dx); r.wet.y = r2(r.wet.y + dy); }
+    if (Array.isArray(r.radAt)) r.radAt.forEach(function (q) { if (q) { q.x = r2(q.x + dx); q.y = r2(q.y + dy); } });
+  }
+  // a tap on a heater: what it must give, what was picked and what it gives, where it stands; its type and size
+  function radDlg(r, i) {
+    var ht = roomHeater(r), qs = radPlaces(r, ht), q = qs[i] || qs[0], n = Math.max(1, num(r.rads, 1)), sp = split(r), need = (sp.rad > 0 ? sp.rad : sp.el) / n, H = S.heat;
+    var own = Array.isArray(r.radAt) && r.radAt[i], el = rtype(r) === 'el', ok = ht && ht.ok !== false && ht.give >= need * 0.97;
+    var where = q.win ? 'під вікном ' + d2(q.slot) + ' м' : q.key ? 'біля стіни ' + d2(q.wall || q.slot) + ' м' : 'посеред кімнати';
+    var rows = [[n > 1 ? 'Потрібно від одного радіатора' : 'Потрібно від радіатора', czInt(need) + ' Вт']];
+    if (ht) {
+      rows.push(['Підібрано', esc(ht.short)]);
+      if (ht.give > 0) rows.push([el ? 'Потужність' : 'Дасть при ' + d1(num(H.tf, 70)) + '/' + d1(num(H.tr, 55)) + ' °C', '<span class="' + (ok ? 'ok-t' : 'bad-t') + '">' + czInt(ht.give) + ' Вт ' + (ok ? '✓' : '✗') + '</span>']);
+      if (q.real) rows.push(['Довжина · вільно на стіні', Math.round(q.want * 1000) + ' мм · ' + d2(q.free) + ' м']);
+    }
+    VI.openDlg('<form><h2>' + (n > 1 ? 'Радіатор ' + (i + 1) + ' з ' + n : 'Радіатор') + ' · ' + esc(r.name) + '</h2><span class="small muted">' + esc(where) + ' · ' + (own ? 'поставлено вручну' : 'місце вибрала програма') + '</span>' +
+      '<section class="card' + (ok && q.fits !== false ? '' : ' warn') + '" style="gap:6px">' + rows.map(function (x) { return '<div class="row-between"><span class="muted">' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') +
+      (q.fits === false ? '<span class="warn-t">Не вміщається на цій стіні — поставте вищий радіатор, два менші (кімната → «Скільки нагрівачів») або іншу стіну.</span>' : '') +
+      (ht && ht.note ? '<span class="hint">' + esc(ht.note) + '</span>' : '') + '</section>' +
+      radTypeStyle() + '<label class="f">Тип нагрівача<select name="rt">' + RTYPES.map(function (x) { return '<option value="' + x[0] + '"' + (rtype(r) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
+      radTypeFields(r) +
+      '<span class="hint">' + (n > 1 ? 'Усі радіатори кімнати однакові. ' : '') + 'Розмір програма підбирає за тепловтратами. Тягніть радіатор по плану — він стає до найближчої стіни своєї кімнати, біля вікна — посередині під ним, двері оминає.</span>' +
+      (own ? '<button type="button" class="btn sm block" data-act="radAuto" data-id="' + r.id + '" data-i="' + i + '">Повернути на місце, яке вибере програма</button>' : '') +
+      '<button type="button" class="btn sm block" data-act="pHeatRoom" data-id="' + r.id + '">Кімната: чим гріти, скільки радіаторів</button>' +
+      VI.dlgButtons('Зберегти') + '</form>', function (fd) { readRadType(fd, r); VAR_RES = null; save(); draw(); });
+  }
   // pipes measured on the plan: horizontal along the walls (L-shaped) + vertical between storeys + 1 m of connections
   // heatStyle / waterStyle: as in the plan, unless a variant asks for another (radiators on tees ignore the manifolds)
   function planRoutes(heatStyle, waterStyle) {
@@ -3152,7 +3224,7 @@
       var L = rLevel(r), sp = split(r);
       if (sp.rad > 0) {
         var mf = useMf ? mfFor('mfh', L) : null, o = mf || src;
-        VP.radPoints(r, all, num(r.rads, 1)).forEach(function (q, i) {
+        radPlaces(r).forEach(function (q, i) {
           var g = cen ? { hor: 1.5, vert: 0, len: 2.5, path: null } : leg(o, Object.assign({ l: L }, q));
           out.heat.push({ r: r, i: i, q: q, L: L, hor: g.hor, vert: g.vert, len: g.len, path: g.path, mf: mf ? mf.id : null, mfl: mf ? eqLvl(mf) : null });
         });
@@ -3252,6 +3324,13 @@
       var fm = eqOf('mff');
       fm.forEach(function (e) { if (!RT.floor.some(function (x) { return x.mf === e.id; })) out.push(['warn', 'Колектор теплої підлоги (' + levelShort(eqLvl(e)) + ') без контурів — приберіть його або оберіть теплу підлогу в кімнатах.']); });
     }
+    // a heater of the picked size longer than the free part of its wall
+    var radBad = {};
+    RT.heat.forEach(function (x) {
+      if (!x.q || !x.q.real || x.q.fits !== false || radBad[x.r.id]) return;
+      radBad[x.r.id] = 1;
+      out.push(['warn', '«' + x.r.name + '»: радіатор ' + Math.round(x.q.want * 1000) + ' мм не вміщається на стіні (вільно ' + d2(x.q.free) + ' м) — вищий радіатор, два менші або інша стіна (тягніть по плану).', x.r.id]);
+    });
     RT.sewer.forEach(function (x) {
       if (x.len > 4) out.push(['warn', '«' + x.r.name + '»: до стояка ' + d1(x.len) + ' м. Без провітрювання гілка — до 4 м (ČSN EN 12056-2): поставте přivzdušňovací ventil або ближче стояк.', x.r.id]);
       var cm = Math.round(x.len * (x.wc ? 2 : 3) + (x.dn >= 100 ? 11 : 5) + 2);
@@ -3299,7 +3378,8 @@
     }
     return out;
   }
-  function overlay(level, layer, RT, cz) {
+  // doc — for the client's document and the DXF: heaters labelled with their output too
+  function overlay(level, layer, RT, cz, doc) {
     var lines = [], marks = [], hatch = {}, halo = {}, src = RT.src, wa = RT.wa, st = RT.st, L = function (u, c) { return cz ? c : u; }, cen = central();
     var heat = layer === 'heat' || layer === 'all', water = layer === 'water' || layer === 'all';
     var hr = heat ? calcHeat() : null, tags = layer === 'all' ? { heat: {}, water: {} } : pipeTags(), seen = {}, riserAt = {};
@@ -3316,6 +3396,15 @@
       if (riserAt[k]) return;
       riserAt[k] = 1;
       marks.push({ x: q.x, y: q.y, kind: 'riser', fc: c, text: '↕', dy: -9, a: 'middle', fs: 10, c: c });
+    }
+    // a heater: its real length along the wall (its size written at every one), draggable while editing; red when it is
+    // longer than the free wall; in the document and the DXF its output too
+    function radMark(r, i, q, v, ht, c) {
+      var size = ht && ht.short && ht.short !== '?' ? (cz ? czHeater(ht) : ht.short) : '';
+      var give = ht && ht.give > 0 && v !== 'el' ? Math.round(ht.give) : 0, len = q.real ? q.len : v === 'el' ? Math.min(1.2, Math.max(0.5, q.len * 0.6)) : Math.min(1.6, Math.max(0.6, q.len * 0.8));
+      var txt = size + (doc && give ? ' · ' + czInt(give) + ' W' : '');
+      return { id: 'rad:' + r.id + ':' + i, x: q.x, y: q.y, kind: 'rad', v: v, o: q.o, n: q.key ? q.n : null, len: len, dp: ht && ht.dp ? ht.dp : 0.08, bad: q.real && !q.fits,
+        text: txt, dxf: txt, dx: q.o === 'v' ? (q.n > 0 ? -10 : 10) : 0, dy: q.o === 'h' ? (q.n > 0 ? -10 : 16) : 4, a: q.o === 'v' ? (q.n > 0 ? 'end' : 'start') : 'middle', fs: 9.5, c: c };
     }
     function eqMark(e, text, c) {
       if (seen[e.id] || eqLvl(e) !== level) return;
@@ -3339,16 +3428,13 @@
         if (x.path) pair(x.path, k, 2, x.i === 0 ? tags.heat[x.r.id] : '', 'supply', 'ret');
         if (!cen && o && num(o.l, 0) !== level) riser(o, RED);
         var hz = byId[x.r.id], v = rtype(x.r);
-        var lab = hz && hz.ht && x.i === 0 ? (hz.n > 1 ? hz.n + '× ' : '') + (cz ? czHeater(hz.ht) : hz.ht.short) : '';
-        marks.push({ x: x.q.x, y: x.q.y, kind: 'rad', v: v === 'ladder' || v === 'conv' ? v : '', o: x.q.o, len: Math.min(1.6, Math.max(0.6, x.q.len * 0.8)), text: lab, dx: x.q.o === 'v' ? (x.q.n > 0 ? -10 : 10) : 0, dy: x.q.o === 'h' ? (x.q.n > 0 ? -10 : 16) : 4, a: x.q.o === 'v' ? (x.q.n > 0 ? 'end' : 'start') : 'middle', fs: 9.5, c: '#9A3412' });
+        marks.push(radMark(x.r, x.i, x.q, v === 'ladder' || v === 'conv' ? v : '', hz && hz.ht, '#9A3412'));
         if (cen) marks.push({ x: x.q.x, y: x.q.y, kind: 'riser' });
       });
       // electric heaters: on the wall, no pipes
       hr.rooms.forEach(function (x) {
         if (!(x.el > 0) || !isGeo(x.r) || rLevel(x.r) !== level) return;
-        VP.radPoints(x.r, S.heat.rooms, x.n).forEach(function (q, i) {
-          marks.push({ x: q.x, y: q.y, kind: 'rad', v: 'el', o: q.o, len: Math.min(1.2, Math.max(0.5, q.len * 0.6)), text: i === 0 && x.ht ? (x.n > 1 ? x.n + '× ' : '') + (cz ? czHeater(x.ht) : x.ht.short) : '', dx: q.o === 'v' ? (q.n > 0 ? -10 : 10) : 0, dy: q.o === 'h' ? (q.n > 0 ? -10 : 16) : 4, a: q.o === 'v' ? (q.n > 0 ? 'end' : 'start') : 'middle', fs: 9.5, c: '#5F6B66' });
-        });
+        radPlaces(x.r, x.ht).forEach(function (q, i) { marks.push(radMark(x.r, i, q, 'el', x.ht, '#5F6B66')); });
       });
       // floor heating: from its manifold (or the source) to where the loops enter the room
       if (!cen) RT.floor.filter(function (x) { return x.L === level; }).forEach(function (x, k) {
@@ -3634,7 +3720,7 @@
     var html = levelSeg() + (cen ? '' : VI.seg([['room', 'Кімнати'], ['eq', 'Обладнання']], tool, 'pHTool'));
     if (tool === 'eq') html += eqPalette(EQ_HEAT, eqKey(EQ_HEAT, p.eqk, 'mfh'), 'pEqK');
     html += planCanvas('heat', Object.assign(ov, { sub: sub }));
-    html += '<p class="hint" style="margin:0">' + (tool === 'eq' ? 'Виберіть, що ставити, і торкніться місця на плані. Поставлене тягніть пальцем; торкніться — властивості й видалення. Колектор на кожен поверх — свій.' : 'Торкніться кімнати й виберіть, чим гріти: радіатор, рушникосушка, тепла підлога, електричний або без опалення.' + (cen ? '' : ' Котел і колектори — у «Обладнання».')) + '</p>';
+    html += '<p class="hint" style="margin:0">' + (tool === 'eq' ? 'Виберіть, що ставити, і торкніться місця на плані. Поставлене тягніть пальцем; торкніться — властивості й видалення. Колектор на кожен поверх — свій.' : 'Торкніться кімнати й виберіть, чим гріти: радіатор, рушникосушка, тепла підлога, електричний або без опалення. Радіатор тягніть пальцем до іншої стіни; торкніться — розмір і тип.' + (cen ? '' : ' Котел і колектори — у «Обладнання».')) + '</p>';
     var kinds = {}, used = {};
     geoRooms().forEach(function (r) { kinds[heatKind(r)] = 1; });
     eqAll().forEach(function (e) { if (VP.EQ[e.k].lay !== 'water') used[e.k] = 1; });
@@ -3693,7 +3779,7 @@
         r.floor = v === 'floor' ? 'only' : v === 'both' ? 'both' : false;
         if (r.floor && fd.get('fcov') != null) readFloorFields(fd, r);
         if (['panel', 'ladder', 'conv', 'sect', 'el'].indexOf(v) >= 0) r.rt = v;
-        if (v !== 'floor') r.rads = Math.max(1, Math.min(6, Math.round(num(fd.get('rads'), 1))));
+        if (v !== 'floor') { r.rads = Math.max(1, Math.min(6, Math.round(num(fd.get('rads'), 1)))); trimRadAt(r); }
       }
       r.t = t; VAR_RES = null; save(); draw();
     });
@@ -4334,7 +4420,7 @@
     var hEl = e.target.closest('[data-h]'), rEl = e.target.closest('[data-room]'), qEl = (mode === 'heat' || mode === 'fx') && e.target.closest('[data-eq]');
     DRAG = { svg: svg, mode: mode, m0: m, cx: e.clientX, cy: e.clientY, moved: false, h: hEl ? Number(hEl.dataset.h) : null, room: rEl ? rEl.dataset.room : null, id: e.pointerId };
     // a device on the plan: dragged to its new place, a tap opens it
-    if (qEl) { DRAG.eq = qEl.dataset.eq; var q0 = eqById(DRAG.eq); DRAG.e0 = q0 ? { x: num(q0.x, 0), y: num(q0.y, 0) } : { x: m.x, y: m.y }; }
+    if (qEl) { DRAG.eq = qEl.dataset.eq; var q0 = radById(DRAG.eq) || eqById(DRAG.eq); DRAG.e0 = q0 ? { x: num(q0.x, 0), y: num(q0.y, 0) } : { x: m.x, y: m.y }; }
     if (mode === 'rooms' || DRAG.eq) {
       if (DRAG.h != null) DRAG.room = SEL;
       try { svg.setPointerCapture(e.pointerId); } catch (x) {}
@@ -4351,6 +4437,17 @@
       var to = { x: Math.round((DRAG.e0.x + mq.x - DRAG.m0.x) * 20) / 20, y: Math.round((DRAG.e0.y + mq.y - DRAG.m0.y) * 20) / 20 };
       if (gq) gq.setAttribute('transform', 'translate(' + r2((to.x - DRAG.e0.x) * sq) + ' ' + r2((to.y - DRAG.e0.y) * sq) + ')');
       DRAG.to = to;
+      var rd = radById(DRAG.eq);
+      if (rd) {
+        // a heater goes to the nearest wall of its room: a dot shows where
+        var sn = VP.radSnap(rd.r, S.heat.rooms, to), k = (DRAG.svg.getAttribute('data-k') || '1,0,0').split(',').map(Number), dot = DRAG.svg.querySelector('#pvSnap');
+        if (sn) {
+          if (!dot) { dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); dot.id = 'pvSnap'; dot.setAttribute('r', '6'); dot.setAttribute('fill', '#C2410C'); dot.setAttribute('stroke', '#fff'); dot.setAttribute('stroke-width', '2'); DRAG.svg.appendChild(dot); }
+          dot.setAttribute('cx', k[1] + sn.x * k[0]); dot.setAttribute('cy', k[2] + sn.y * k[0]);
+          tip(DRAG.svg, sn.win ? 'під вікном' : 'біля стіни ' + d2(sn.wall) + ' м', mq);
+        }
+        return;
+      }
       tip(DRAG.svg, roomAt({ x: to.x, y: to.y, l: curLvl() }), mq);
       return;
     }
@@ -4398,12 +4495,29 @@
       var r = D.room && S.heat.rooms.find(function (x) { return x.id === D.room; });
       if (!D.moved) { SEL = D.room || null; draw(); return; }
       if (D.h != null && r && D.size) { var g = r.g[D.h]; g.w = D.size.w; g.l = D.size.l; fitOps(r); syncArea(r); }
-      else if (r && D.mv) { r.g.forEach(function (q) { q.x = r2(q.x + D.mv.dx); q.y = r2(q.y + D.mv.dy); }); if (r.wet) { r.wet.x = r2(r.wet.x + D.mv.dx); r.wet.y = r2(r.wet.y + D.mv.dy); } SEL = r.id; }
+      else if (r && D.mv) { r.g.forEach(function (q) { q.x = r2(q.x + D.mv.dx); q.y = r2(q.y + D.mv.dy); }); shiftPts(r, D.mv.dx, D.mv.dy); SEL = r.id; }
       else if (!r && D.rect && D.rect.w >= 0.8 && D.rect.l >= 0.8) {
         var nr = { id: uid(), name: RN('Кімната ' + (VP.onLevel(S.heat.rooms, l).length + 1)), h: 2.6, t: 20, rads: 1, level: l, fx: {}, floor: false, ext: {}, op: [], g: [{ x: r2(D.rect.x), y: r2(D.rect.y), w: r2(D.rect.w), l: r2(D.rect.l) }] };
         syncArea(nr); S.heat.rooms.push(nr); SEL = nr.id; VAR_RES = null; save(); draw(); geoDlg(nr); return;
       }
       VAR_RES = null; save(); draw();
+      return;
+    }
+    var rd = D.eq ? radById(D.eq) : null;
+    if (rd) {
+      if (!D.moved) return radDlg(rd.r, rd.i);
+      if (D.to) {
+        var sn = VP.radSnap(rd.r, S.heat.rooms, D.to), n = Math.max(1, num(rd.r.rads, 1));
+        if (sn) {
+          var at0 = (Array.isArray(rd.r.radAt) ? rd.r.radAt : []).slice(0, n);
+          while (at0.length <= rd.i) at0.push(null);
+          at0[rd.i] = { x: sn.x, y: sn.y };
+          rd.r.radAt = at0; VAR_RES = null; save();
+          var pl = radPlaces(rd.r)[rd.i], other = geoRooms().find(function (x) { return x !== rd.r && rLevel(x) === l && VP.inRoom(x, D.to); });
+          VI.toast(other ? 'Радіатор належить кімнаті «' + rd.r.name + '» — поставлено біля її найближчої стіни' : pl && !pl.fits ? 'Радіатор ' + Math.round(pl.want * 1000) + ' мм тут не вміщається: вільно ' + d2(pl.free) + ' м стіни' : 'Радіатор ' + (sn.win ? 'під вікном' : 'біля стіни') + ' · торкніться — розмір і тип');
+        }
+      }
+      draw();
       return;
     }
     if (D.eq) {
@@ -4488,6 +4602,13 @@
       pHTool: function (el) { P().htool = el.dataset.v; save(); draw(); },
       pEqK: function (el) { P().eqk = el.dataset.v; save(); draw(); },
       pWEqK: function (el) { var p = P(); p.weqk = el.dataset.v; p.layer = p.weqk === 'stack' ? 'sewer' : 'water'; save(); draw(); },
+      radAuto: function (el) {
+        var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }), i = Number(el.dataset.i);
+        if (!r || !Array.isArray(r.radAt)) return;
+        r.radAt[i] = null;
+        if (!r.radAt.some(Boolean)) delete r.radAt;
+        VI.dlg.close(); VAR_RES = null; save(); draw();
+      },
       pHeatRoom: function (el) { var r = S.heat.rooms.find(function (x) { return x.id === el.dataset.id; }); if (r) heatDlg(r); },
       pEqDlg: function (el) { eqDlg(el.dataset.id); },
       pEqDel: function (el) { delEq(el.dataset.id); VI.dlg.close(); VAR_RES = null; save(); draw(); },
@@ -4514,7 +4635,7 @@
         if (!r) return;
         var c = JSON.parse(JSON.stringify(r)), g = VP.rects(r)[0], pos = VP.placeNext(S.heat.rooms, rLevel(r), g.w, g.l, r, null), dx = pos.x - g.x, dy = pos.y - g.y;
         c.id = uid(); c.name = r.name.replace(/\s\d+$/, '') + ' ' + (S.heat.rooms.filter(function (x) { return x.name.indexOf(r.name.replace(/\s\d+$/, '')) === 0; }).length + 1);
-        c.g.forEach(function (q) { q.x = r2(q.x + dx); q.y = r2(q.y + dy); }); c.wet = null; c.ext = {};
+        c.g.forEach(function (q) { q.x = r2(q.x + dx); q.y = r2(q.y + dy); }); c.wet = null; c.ext = {}; shiftPts(c, dx, dy);
         (c.op || []).forEach(function (o) { o.id = uid(); });
         S.heat.rooms.push(c); SEL = c.id; VAR_RES = null; save(); draw();
       },
@@ -4522,7 +4643,7 @@
         var r = selRoom(); if (!r) return;
         var v = el.dataset.v.split(',').map(Number);
         r.g.forEach(function (q) { q.x = r2(q.x + v[0] * 0.05); q.y = r2(q.y + v[1] * 0.05); });
-        if (r.wet) { r.wet.x = r2(r.wet.x + v[0] * 0.05); r.wet.y = r2(r.wet.y + v[1] * 0.05); }
+        shiftPts(r, v[0] * 0.05, v[1] * 0.05);
         save(); draw();
       },
       pCopyLvl: function (el) { copyLevel(Number(el.dataset.v), curLvl()); save(); draw(); VI.toast('Кімнати скопійовано — змініть назви й розміри'); },
@@ -5259,7 +5380,7 @@
       var where = one ? 'bytu' : l === -1 ? 'suterénu' : (l + 1) + '. NP';
       if (sel.indexOf('plan_heat') >= 0) {
         var th = 'Půdorys ' + where + ' – vytápění';
-        out.push({ svg: svgUrl(VP.drawPlan(S.heat.rooms, Object.assign({ level: l, width: 760, doc: true, cz: true, ctx: planCtx(), names: names, legend: LEG.heat, foot: foot }, overlay(l, 'heat', RT, true)))), title: th });
+        out.push({ svg: svgUrl(VP.drawPlan(S.heat.rooms, Object.assign({ level: l, width: 760, doc: true, cz: true, ctx: planCtx(), names: names, legend: LEG.heat, foot: foot }, overlay(l, 'heat', RT, true, true)))), title: th });
       }
       if (sel.indexOf('plan_water') >= 0) {
         var w = overlay(l, 'water', RT, true), k = overlay(l, 'sewer', RT, true);
@@ -5277,7 +5398,7 @@
     levels().forEach(function (l) {
       if (!VP.onLevel(S.heat.rooms, l).length) return;
       var where = one ? 'bytu' : l === -1 ? 'suterénu' : (l + 1) + '. NP', n = out.length;
-      if (heat) { var h = overlay(l, 'heat', RT, true); out.push({ level: l, title: 'Půdorys ' + where + ' – vytápění', lines: h.lines, marks: h.marks, hatch: h.hatch }); }
+      if (heat) { var h = overlay(l, 'heat', RT, true, true); out.push({ level: l, title: 'Půdorys ' + where + ' – vytápění', lines: h.lines, marks: h.marks, hatch: h.hatch }); }
       var w = overlay(l, 'water', RT, true), k = overlay(l, 'sewer', RT, true);
       if (w.lines.length || k.lines.length) out.push({ level: l, title: 'Půdorys ' + where + ' – vodovod a kanalizace', lines: k.lines.concat(w.lines), marks: k.marks.concat(w.marks) });
       if (out.length === n) out.push({ level: l, title: 'Půdorys ' + where, lines: [], marks: [] });
@@ -5823,5 +5944,7 @@
   window.VI_CALC_TEST = { qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, lmtd: lmtd, calcCost: calcCost, roomCz: roomCz, opsFor: opsFor,
     buildReport: buildReport, state: function () { return S; }, proj: function () { return PROJ; }, calcHeat: calcHeat, refCalc: refCalc, FUEL: FUEL,
     heatRooms: function () { return calcHeat().rooms.map(function (x) { return { id: x.r.id, name: x.r.name, q: x.q }; }); },
-    en1264: { KH: enKH, limit: enLimit, dh: enDh, sig: enSig, dv: enDv, fcov: fcov }, calcFloor: calcFloor };
+    en1264: { KH: enKH, limit: enLimit, dh: enDh, sig: enSig, dv: enDv, fcov: fcov }, calcFloor: calcFloor,
+    heaters: { pick: pickHeater, room: roomHeater, places: radPlaces, checks: function () { return planChecks(planRoutes()); },
+      docPlans: function () { return planDocImages(['plan_heat']).map(function (x) { return x.svg; }); }, dxfSheets: function () { return dxfSheets(); } } };
 })();
