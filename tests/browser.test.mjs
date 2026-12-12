@@ -558,6 +558,94 @@ test("plan from sizes on a phone: template, a room drawn with a finger, a window
   await ctx.close();
 }));
 
+test("heating on the plan: a heater per room by a tap, devices from the palette dragged by a finger, manifolds per storey feed the calculations", { skip }, (t) => screenshotOnFailure(t, async () => {
+  const { ctx, page, errors, failed } = await open(PHONE);
+  await logIn(ctx);
+  await page.goto(srv.base + "/app/#/vypocet");
+  await page.locator('.chips [data-act="mode"][data-v="plan"]').click();
+  await page.locator('[data-act="pKind"][data-v="house"]').click();
+  await page.locator('[data-act="pTpl"]').nth(1).click();
+  await page.locator(".psteps li.on", { hasText: "Кімнати" }).waitFor();
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("vi-calc-v1")));
+  const geo = async () => {
+    const svg = page.locator("#planCv svg");
+    await svg.scrollIntoViewIfNeeded();
+    const box = await svg.boundingBox(), k = (await svg.getAttribute("data-k")).split(",").map(Number), ratio = box.width / (await svg.evaluate((s) => s.viewBox.baseVal.width));
+    return (x, y) => [box.x + (k[1] + x * k[0]) * ratio, box.y + (k[2] + y * k[0]) * ratio];
+  };
+
+  // 4 · Опалення: a tap on the living room → floor heating
+  await page.locator('[data-act="pStep"][data-v="heat"]').first().click();
+  await page.locator(".psteps li.on", { hasText: "Опалення" }).waitFor();
+  const living = (await state()).heat.rooms.find((r) => /вітальня/.test(r.name));
+  let at = await geo();
+  await page.touchscreen.tap(...at(living.g[0].x + 0.6, living.g[0].y + 0.6));
+  await page.locator("#dlg[open] form.hdlg").waitFor();
+  await page.locator("#dlg .hopt", { hasText: "Тепла підлога" }).click();
+  await page.locator('#dlg button[type="submit"]').click();
+  await page.locator('[data-act="pHeatRoom"]', { hasText: "Тепла підлога" }).waitFor();
+  assert.equal((await state()).heat.rooms.find((r) => r.id === living.id).floor, "only");
+
+  // devices: placed automatically — a heating manifold on each storey, the floor manifold, the expansion vessel by the boiler
+  await page.locator('[data-act="pHTool"][data-v="eq"]').click();
+  await page.locator('[data-act="pAutoEq"]').click();
+  let eq = (await state()).plan.eq;
+  assert.deepEqual(eq.filter((e) => e.k === "mfh").map((e) => e.l).sort(), [0, 1]);
+  assert.ok(eq.some((e) => e.k === "mff") && eq.some((e) => e.k === "exp"), JSON.stringify(eq));
+  await noHorizontalScroll(page, "plan: heating");
+  // the manifold of the ground floor dragged 1 m to the left; a tap opens it with its pipes
+  const mf = eq.find((e) => e.k === "mfh" && e.l === 0);
+  at = await geo();
+  const [ax, ay] = at(mf.x, mf.y), [bx, by] = at(mf.x - 1, mf.y);
+  await page.mouse.move(ax, ay); await page.mouse.down(); await page.mouse.move((ax + bx) / 2, ay, { steps: 4 }); await page.mouse.move(bx, by, { steps: 4 }); await page.mouse.up();
+  await page.getByText(/Колектор опалення — /).first().waitFor();
+  const moved = (await state()).plan.eq.find((e) => e.id === mf.id);
+  assert.ok(Math.abs(moved.x - (mf.x - 1)) < 0.06 && moved.y === mf.y, `dragged to ${moved.x}`);
+  at = await geo();
+  await page.touchscreen.tap(...at(moved.x, moved.y));
+  await page.locator("#dlg[open]", { hasText: "Від джерела тепла" }).waitFor();
+  await page.locator("#dlg [data-close]").click();
+  // a buffer tank from the palette, then removed again
+  await page.locator('[data-act="pEqK"][data-v="buf"]').click();
+  const tech = (await state()).heat.rooms.find((r) => /Технічна/.test(r.name));
+  at = await geo();
+  await page.mouse.click(...at(tech.g[0].x + 0.4, tech.g[0].y + tech.g[0].l - 0.4));
+  await page.getByText(/Буферна ємність — Технічна/).first().waitFor();
+  const buf = (await state()).plan.eq.find((e) => e.k === "buf");
+  await page.locator(`[data-act="pEqDlg"][data-id="${buf.id}"]`).click();
+  await page.locator(`#dlg [data-act="pEqDel"][data-id="${buf.id}"]`).click();
+  assert.ok(!(await state()).plan.eq.some((e) => e.k === "buf"));
+
+  // 5 · Вода й стоки: a water manifold in the bathroom of the ground floor
+  await page.locator('[data-act="pStep"][data-v="fx"]').first().click();
+  await page.locator('[data-act="pTool"][data-v="eq"]').click();
+  await page.locator('[data-act="pWEqK"][data-v="mfw"]').click();
+  const bath = (await state()).heat.rooms.find((r) => /Ванна/.test(r.name) && (r.level || 0) === 0);
+  at = await geo();
+  await page.mouse.click(...at(bath.g[0].x + 0.4, bath.g[0].y + 0.4));
+  await page.locator('[data-act="pEqDlg"]', { hasText: "Колектор води" }).waitFor();
+  await noHorizontalScroll(page, "plan: water");
+
+  // 6 · Перевірка: «Застосувати» — every storey has its manifold with the feed measured from the boiler
+  await page.locator('[data-act="pStep"][data-v="check"]').first().click();
+  await page.locator('[data-act="pApply"]').click();
+  const st = await state();
+  assert.equal(st.heat.input, "manifold");
+  assert.equal(st.heat.mfPer, true);
+  assert.deepEqual(Object.keys(st.heat.mfFeed).sort(), ["0", "1"]);
+  assert.ok(st.heat.mfFeed["0"] > 1 && st.heat.mfFeed["1"] >= (st.plan.h || 2.9) + 1, `the upper storey's feed has the riser: ${JSON.stringify(st.heat.mfFeed)}`);
+  assert.ok(st.heat.rooms.filter((r) => r.mfl != null).every((r) => r.mfl === String(r.level || 0)), "radiators of a storey hang on its manifold");
+  assert.equal(st.water.input, "manifold");
+  assert.ok(st.water.mfFeed["0"] > 0, "the water manifold's feed is measured");
+  assert.ok(st.floor.feed > 0, "the floor manifold's feed is measured");
+  await page.locator('.chips [data-act="mode"][data-v="heat"]').click();
+  await page.getByText(/Розширювальний бак опалення \d+ л/).first().waitFor();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await ctx.close();
+}));
+
 test("plan accuracy on a phone: wall thickness, U from layers, mansard, hot water at every tap, pipe sizes and section tables in the document", { skip }, (t) => screenshotOnFailure(t, async () => {
   const job = await appSend("POST", "jobs", { title: "Bungalov", address: "Polní 3, Beroun" });
   const { ctx, page, errors, failed } = await open(PHONE);

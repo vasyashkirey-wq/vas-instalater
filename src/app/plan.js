@@ -586,6 +586,62 @@
   // ---------- drawing: the plan from above ----------
   var C = { ink: '#15202B', muted: '#5B6470', line: '#C9CDC5', soft: '#E2E4E0', orange: '#C2410C', blue: '#1D5FA8', brown: '#7A5B3A', green: '#2F7D4F' };
   var MAP = [[50, '#FDEBDD', C.ink], [65, '#F9C9A3', C.ink], [80, '#F2A066', C.ink], [95, '#E07A3A', '#fff'], [1e9, '#C2410C', '#fff']];
+
+  // ---------- equipment placed on the plan ----------
+  // k: ua / cz name, lab: [ua, cz] letters in the symbol, lay: heat | water | both, one: one in the whole house
+  // (a second tap moves it), lvl: one per storey; heat sources (src) share the symbol of the boiler.
+  var EQ = {
+    mfh: { ua: 'Колектор опалення', cz: 'Rozdělovač a sběrač ÚT', lab: ['КО', 'RÚT'], lay: 'heat', lvl: true },
+    mff: { ua: 'Колектор теплої підлоги', cz: 'Rozdělovač podlahového vytápění', lab: ['КП', 'RPT'], lay: 'heat', lvl: true },
+    tank: { ua: 'Бойлер (гаряча вода)', cz: 'Zásobník teplé vody', lab: ['ГВ', 'ZTV'], lay: 'both', one: true },
+    buf: { ua: 'Буферна ємність', cz: 'Akumulační nádrž', lab: ['БЄ', 'AN'], lay: 'heat', one: true },
+    exp: { ua: 'Розширювальний бак', cz: 'Expanzní nádoba ÚT', lab: ['РБ', 'EN'], lay: 'heat', one: true },
+    hs: { ua: 'Гідрострілка', cz: 'Hydraulický vyrovnávač', lab: ['ГС', 'HV'], lay: 'heat', one: true },
+    hpo: { ua: 'Зовнішній блок теплового насоса', cz: 'Venkovní jednotka TČ', lab: ['ТН', 'TČ'], lay: 'heat', one: true },
+    mfw: { ua: 'Колектор води', cz: 'Rozdělovač vody', lab: ['КВ', 'RVD'], lay: 'water', lvl: true },
+    flt: { ua: 'Фільтр води', cz: 'Filtr vody', lab: ['ФЛ', 'F'], lay: 'water', one: true },
+    prv: { ua: 'Редуктор тиску', cz: 'Redukční ventil', lab: ['РТ', 'RV'], lay: 'water', one: true }
+  };
+  // heat sources: the letters in the square symbol
+  var SRC = {
+    gas: { ua: 'Газовий котел', cz: 'Plynový kotel', lab: ['К', 'K'] },
+    el: { ua: 'Електрокотел', cz: 'Elektrokotel', lab: ['ЕК', 'EK'] },
+    solid: { ua: 'Котел на тверде паливо', cz: 'Kotel na tuhá paliva', lab: ['КТ', 'KTP'] },
+    hp: { ua: 'Тепловий насос (внутрішній блок)', cz: 'Tepelné čerpadlo (vnitřní jednotka)', lab: ['ТН', 'TČ'] }
+  };
+  function eqLab(k, cz) { var e = EQ[k]; return e ? e.lab[cz ? 1 : 0] : ''; }
+  // the symbol of a device at (x, y) px; text — the letters in it
+  function eqSym(k, x, y, lab) {
+    var t = function (tx, ty, fz, col) { return lab ? '<text x="' + r2(tx) + '" y="' + r2(ty) + '" text-anchor="middle" font-size="' + fz + '" font-weight="800" fill="' + col + '" pointer-events="none">' + esc(lab) + '</text>' : ''; };
+    var o = C.orange, b = C.blue, ft = lab && lab.length > 2 ? 6.5 : 7.5;
+    if (k === 'mfh' || k === 'mff' || k === 'mfw') {
+      // a manifold: a bar with its outlets
+      var col = k === 'mfw' ? b : o, ticks = '';
+      for (var i = 0; i < 5; i++) ticks += 'M' + r2(x - 12 + i * 6) + ' ' + r2(y + 6) + 'V' + r2(y + 10);
+      return '<rect x="' + r2(x - 15) + '" y="' + r2(y - 6) + '" width="30" height="12" rx="2" fill="' + (k === 'mff' ? '#FFF4EC' : '#fff') + '" stroke="' + col + '" stroke-width="2"/>' +
+        '<path d="' + ticks + '" stroke="' + col + '" stroke-width="1.6"/>' + t(x, y + 2.6, ft, k === 'mfw' ? b : '#9A3412');
+    }
+    if (k === 'tank') return '<circle cx="' + x + '" cy="' + y + '" r="11" fill="#fff" stroke="' + o + '" stroke-width="2"/><path d="M' + r2(x - 11) + ' ' + r2(y + 3) + 'H' + r2(x + 11) + '" stroke="' + b + '" stroke-width="1.2"/>' + t(x, y + 0.5, ft, '#9A3412');
+    if (k === 'buf') return '<rect x="' + r2(x - 8) + '" y="' + r2(y - 13) + '" width="16" height="26" rx="7" fill="#fff" stroke="' + o + '" stroke-width="2"/>' + t(x, y + 2.6, ft, '#9A3412');
+    if (k === 'exp') return '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + o + '" stroke-width="2"/><path d="M' + r2(x - 8) + ' ' + y + 'H' + r2(x + 8) + '" stroke="' + o + '" stroke-width="1.4"/>' +
+      (lab ? '<text x="' + r2(x + 11) + '" y="' + r2(y + 3) + '" font-size="7.5" font-weight="800" fill="#9A3412" pointer-events="none">' + esc(lab) + '</text>' : '');
+    if (k === 'hs') return '<rect x="' + r2(x - 4) + '" y="' + r2(y - 11) + '" width="8" height="22" rx="2" fill="#fff" stroke="' + o + '" stroke-width="2"/><path d="M' + r2(x - 4) + ' ' + r2(y - 3) + 'H' + r2(x + 4) + 'M' + r2(x - 4) + ' ' + r2(y + 3) + 'H' + r2(x + 4) + '" stroke="' + b + '" stroke-width="1"/>' +
+      (lab ? '<text x="' + r2(x + 7) + '" y="' + r2(y + 3) + '" font-size="7.5" font-weight="800" fill="#9A3412" pointer-events="none">' + esc(lab) + '</text>' : '');
+    if (k === 'hpo') return '<rect x="' + r2(x - 15) + '" y="' + r2(y - 10) + '" width="30" height="20" rx="2" fill="#fff" stroke="' + o + '" stroke-width="2"/><circle cx="' + r2(x - 5) + '" cy="' + y + '" r="6.5" fill="none" stroke="' + o + '" stroke-width="1.4"/>' +
+      '<path d="M' + r2(x - 9.5) + ' ' + r2(y - 4.5) + 'L' + r2(x - 0.5) + ' ' + r2(y + 4.5) + 'M' + r2(x - 0.5) + ' ' + r2(y - 4.5) + 'L' + r2(x - 9.5) + ' ' + r2(y + 4.5) + '" stroke="' + o + '" stroke-width="1"/>' + t(x + 8, y + 2.6, 6.5, '#9A3412');
+    if (k === 'flt') return '<path d="M' + x + ' ' + r2(y - 9) + 'L' + r2(x + 9) + ' ' + y + 'L' + x + ' ' + r2(y + 9) + 'L' + r2(x - 9) + ' ' + y + 'Z" fill="#fff" stroke="' + b + '" stroke-width="2"/>' + t(x, y + 2.6, 6.5, b);
+    if (k === 'prv') return '<path d="M' + r2(x - 10) + ' ' + r2(y - 6) + 'L' + r2(x + 10) + ' ' + r2(y + 6) + 'V' + r2(y - 6) + 'L' + r2(x - 10) + ' ' + r2(y + 6) + 'Z" fill="#fff" stroke="' + b + '" stroke-width="1.8"/><path d="M' + x + ' ' + y + 'V' + r2(y - 11) + 'M' + r2(x - 4) + ' ' + r2(y - 11) + 'H' + r2(x + 4) + '" stroke="' + b + '" stroke-width="1.6"/>' +
+      (lab ? '<text x="' + r2(x + 13) + '" y="' + r2(y + 3) + '" font-size="7.5" font-weight="800" fill="' + b + '" pointer-events="none">' + esc(lab) + '</text>' : '');
+    return '';
+  }
+  // a small picture of a device for buttons and lists
+  function eqIcon(k, size, lab) {
+    var s = size || 34;
+    return '<svg viewBox="0 0 40 30" width="' + s + '" height="' + Math.round(s * 0.75) + '" aria-hidden="true" style="flex:none">' + (k === 'src' ? '<rect x="10" y="5" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="20" y="19" text-anchor="middle" font-size="9" font-weight="800" fill="#9A3412">' + esc(lab || 'K') + '</text>'
+      : k === 'wat' ? '<circle cx="20" cy="15" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="20" y="18.5" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">V</text>'
+      : k === 'stack' ? '<circle cx="20" cy="15" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M14.5 9.5L25.5 20.5M25.5 9.5L14.5 20.5" stroke="' + C.brown + '" stroke-width="1.5"/>'
+      : eqSym(k, 20, 15, lab)) + '</svg>';
+  }
   function mapColor(wm2) { for (var i = 0; i < MAP.length; i++) if (wm2 < MAP[i][0]) return MAP[i]; return MAP[MAP.length - 1]; }
   function fmt(x, d) { return String(Math.round(x * Math.pow(10, d || 0)) / Math.pow(10, d || 0)).replace('.', ','); }
   // room tags as on Czech drawings: 1.01, 1.02 … (suterén: 0.01)
@@ -754,20 +810,34 @@
     var markTxt = [];
     (o.marks || []).forEach(function (m) {
       var x = X(m.x), y = Y(m.y), lab = m.label ? esc(m.label) : '';
+      // a device that can be moved: a group with a wide transparent target for a finger
+      var gOpen = m.id && o.mode ? '<g data-eq="' + esc(m.id) + '" style="cursor:grab"><circle cx="' + x + '" cy="' + y + '" r="18" fill="transparent"/>' : '', gClose = gOpen ? '</g>' : '';
       if (m.kind === 'rad') {
-        var len = Math.max(10, (m.len || 1) * s), th = 6;
-        var rw = m.o === 'v' ? th : len, rh = m.o === 'v' ? len : th;
-        svg.push('<rect x="' + r2(x - rw / 2) + '" y="' + r2(y - rh / 2) + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#FDEBDD" stroke="' + C.orange + '" stroke-width="1.5"/>');
+        var len = Math.max(10, (m.len || 1) * s), th = m.v === 'ladder' ? 8 : 6;
+        var rw = m.o === 'v' ? th : len, rh = m.o === 'v' ? len : th, rx0 = r2(x - rw / 2), ry0 = r2(y - rh / 2);
+        if (m.v === 'el') svg.push('<rect x="' + rx0 + '" y="' + ry0 + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#EEF0EC" stroke="' + C.muted + '" stroke-width="1.5"/>');
+        else if (m.v === 'conv') svg.push('<rect x="' + rx0 + '" y="' + ry0 + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#FFF4EC" stroke="' + C.orange + '" stroke-width="1.5" stroke-dasharray="3 2"/>');
+        else {
+          svg.push('<rect x="' + rx0 + '" y="' + ry0 + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#FDEBDD" stroke="' + C.orange + '" stroke-width="1.5"/>');
+          if (m.v === 'ladder') {
+            // a towel ladder: rungs across the heater
+            var rg = '', nR = Math.max(2, Math.floor(len / 6));
+            for (var ri = 1; ri < nR; ri++) rg += m.o === 'v' ? 'M' + rx0 + ' ' + r2(ry0 + ri * rh / nR) + 'h' + r2(rw) : 'M' + r2(rx0 + ri * rw / nR) + ' ' + ry0 + 'v' + r2(rh);
+            svg.push('<path d="' + rg + '" stroke="' + C.orange + '" stroke-width="1"/>');
+          }
+        }
       } else if (m.kind === 'boiler') {
-        svg.push('<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="10" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>');
+        svg.push(gOpen + '<rect x="' + (x - 10) + '" y="' + (y - 10) + '" width="20" height="20" rx="3" fill="#fff" stroke="' + C.orange + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" font-size="' + (lab.length > 2 ? 8 : 10) + '" font-weight="800" fill="#9A3412">' + (lab || 'K') + '</text>' + gClose);
+      } else if (m.kind === 'eq') {
+        svg.push(gOpen + eqSym(m.eq, x, y, m.label || '') + gClose);
       } else if (m.kind === 'meter') {
-        svg.push('<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">' + (lab || 'V') + '</text>');
+        svg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.blue + '" stroke-width="2"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" font-size="9" font-weight="800" fill="' + C.blue + '">' + (lab || 'V') + '</text>' + gClose);
       } else if (m.kind === 'stack') {
-        svg.push('<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M' + (x - 5.5) + ' ' + (y - 5.5) + 'L' + (x + 5.5) + ' ' + (y + 5.5) + 'M' + (x + 5.5) + ' ' + (y - 5.5) + 'L' + (x - 5.5) + ' ' + (y + 5.5) + '" stroke="' + C.brown + '" stroke-width="1.5"/>');
+        svg.push(gOpen + '<circle cx="' + x + '" cy="' + y + '" r="8" fill="#fff" stroke="' + C.brown + '" stroke-width="2.5"/><path d="M' + (x - 5.5) + ' ' + (y - 5.5) + 'L' + (x + 5.5) + ' ' + (y + 5.5) + 'M' + (x + 5.5) + ' ' + (y - 5.5) + 'L' + (x - 5.5) + ' ' + (y + 5.5) + '" stroke="' + C.brown + '" stroke-width="1.5"/>' + gClose);
       } else if (m.kind === 'fx') {
         svg.push('<circle cx="' + x + '" cy="' + y + '" r="5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.5"/>');
       } else if (m.kind === 'riser') {
-        svg.push('<circle cx="' + x + '" cy="' + y + '" r="4" fill="' + C.orange + '"/>');
+        svg.push('<circle cx="' + x + '" cy="' + y + '" r="4" fill="' + (m.fc || C.orange) + '"/>');
       }
       if (m.text) {
         var tx = x + (m.dx != null ? m.dx : 12), fz = m.fs || 10, ty = LS.place(tx, y + (m.dy != null ? m.dy : 4), m.text, fz, m.a || 'start');
@@ -856,6 +926,12 @@
     if (kind === 'meter') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="6" fill="#fff" stroke="' + C.blue + '" stroke-width="1.5"/>';
     if (kind === 'stack') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="6" fill="#fff" stroke="' + C.brown + '" stroke-width="2"/>';
     if (kind === 'fx') return '<circle cx="' + (x + 12) + '" cy="' + y + '" r="4.5" fill="#fff" stroke="' + C.ink + '" stroke-width="1.5"/>';
+    if (kind === 'el') return '<rect x="' + (x + 2) + '" y="' + (y - 3) + '" width="20" height="6" fill="#EEF0EC" stroke="' + C.muted + '" stroke-width="1.5"/>';
+    if (kind === 'ladder') return '<rect x="' + (x + 2) + '" y="' + (y - 4) + '" width="20" height="8" fill="#FDEBDD" stroke="' + C.orange + '" stroke-width="1.5"/><path d="M' + (x + 7) + ' ' + (y - 4) + 'v8M' + (x + 12) + ' ' + (y - 4) + 'v8M' + (x + 17) + ' ' + (y - 4) + 'v8" stroke="' + C.orange + '" stroke-width="1"/>';
+    if (kind === 'conv') return '<rect x="' + (x + 2) + '" y="' + (y - 3) + '" width="20" height="6" fill="#FFF4EC" stroke="' + C.orange + '" stroke-width="1.5" stroke-dasharray="3 2"/>';
+    if (kind === 'feed') return '<path d="' + p + '" stroke="' + C.orange + '" stroke-width="3.4"/>';
+    // a device: 'eq:mfh' … drawn a little smaller than on the plan
+    if (/^eq:/.test(kind)) { var k = kind.slice(3); return '<g transform="translate(' + (x + 12) + ' ' + y + ') scale(.62)">' + eqSym(k, 0, 0, '') + '</g>'; }
     return '';
   }
 
@@ -870,7 +946,7 @@
     ['V-STUDENA', 5, 'CONTINUOUS'], ['V-TEPLA', 1, 'DASHED'], ['K-KANALIZACE', 32, 'CONTINUOUS'], ['ZARIZENI', 3, 'CONTINUOUS'],
     ['POPIS', 7, 'CONTINUOUS'], ['RAZITKO', 7, 'CONTINUOUS']
   ];
-  var DXF_LINE = { supply: 'T-PRIVOD', ret: 'T-ZPATECKA', cold: 'V-STUDENA', hot: 'V-TEPLA', sewer: 'K-KANALIZACE' };
+  var DXF_LINE = { supply: 'T-PRIVOD', ret: 'T-ZPATECKA', fsup: 'T-PODLAHA', fret: 'T-PODLAHA', cold: 'V-STUDENA', hot: 'V-TEPLA', sewer: 'K-KANALIZACE' };
   function dxfText(t) {
     return String(t == null ? '' : t).replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7E]/g, function (c) { return '\\U+' + ('000' + c.charCodeAt(0).toString(16).toUpperCase()).slice(-4); });
   }
@@ -998,8 +1074,16 @@
         else if (m.kind === 'boiler') { rect('ZARIZENI', m.x - 0.25, m.y - 0.2, m.x + 0.25, m.y + 0.2); text('ZARIZENI', { x: m.x, y: m.y + 0.06 }, m.label || 'K', 0.15, 'middle'); }
         else if (m.kind === 'meter') { circle('ZARIZENI', c, 0.12); text('ZARIZENI', { x: m.x, y: m.y + 0.05 }, m.label || 'V', 0.12, 'middle'); }
         else if (m.kind === 'stack') { circle('K-KANALIZACE', c, 0.11); line('K-KANALIZACE', { x: m.x - 0.08, y: m.y - 0.08 }, { x: m.x + 0.08, y: m.y + 0.08 }); line('K-KANALIZACE', { x: m.x + 0.08, y: m.y - 0.08 }, { x: m.x - 0.08, y: m.y + 0.08 }); }
+        else if (m.kind === 'eq') {
+          // devices: a manifold as a bar, vessels as circles, the rest as small rectangles; the letters inside
+          if (m.eq === 'mfh' || m.eq === 'mff' || m.eq === 'mfw') rect('ZARIZENI', m.x - 0.35, m.y - 0.1, m.x + 0.35, m.y + 0.1);
+          else if (m.eq === 'tank' || m.eq === 'exp') circle('ZARIZENI', c, m.eq === 'tank' ? 0.25 : 0.15);
+          else if (m.eq === 'hpo') { rect('ZARIZENI', m.x - 0.45, m.y - 0.3, m.x + 0.45, m.y + 0.3); circle('ZARIZENI', { x: m.x - 0.15, y: m.y }, 0.2); }
+          else rect('ZARIZENI', m.x - 0.15, m.y - 0.2, m.x + 0.15, m.y + 0.2);
+          if (m.label) text('ZARIZENI', { x: m.x, y: m.y + 0.05 }, m.label, 0.1, 'middle');
+        }
         else if (m.kind === 'fx') circle('ZARIZENI', c, 0.08);
-        else if (m.kind === 'riser') circle('T-PRIVOD', c, 0.05);
+        else if (m.kind === 'riser') circle(m.fc === '#1D5FA8' ? 'V-STUDENA' : 'T-PRIVOD', c, 0.05);
         if (m.text) text('POPIS', { x: m.x + (m.dx != null ? m.dx / 50 : 0.15), y: m.y + (m.dy != null ? m.dy / 50 : 0.05) }, m.text, 0.1, m.a || 'start');
       });
       // dimension chains above and to the left: every room edge and the overall size, mm
@@ -1281,6 +1365,7 @@
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
     thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
+    EQ: EQ, SRC: SRC, eqLab: eqLab, eqSym: eqSym, eqIcon: eqIcon,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,
     homography: homography, applyH: applyH, warp: warp, LASER: LASER, parseLeica: parseLeica, parseBosch: parseBosch, laserConnect: laserConnect
   };
