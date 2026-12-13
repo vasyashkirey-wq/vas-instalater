@@ -81,6 +81,28 @@ test("floor materials: the edge strip from the plan, joint profiles, sleeves; a 
   near(bagItem(g.bag, /Демпферна стрічка/).qty, 16 * 1.1, 0.05);
 });
 
+test("door joints from the plan: each drawn door between rooms with a heated floor, as wide as the door; a room with no door drawn — one of 0,9 m", () => {
+  S.plan = { kind: "house", h: 2.8, levels: [0] };
+  S.floor = { pipe: "pexa17", manifold: 3, tf: 40, tr: 35, feed: 5 };
+  const rm = (id, name, x, y, w, l, more = {}) => ({ id, name, g: [{ x, y, w, l }], h: 2.6, t: 20, level: 0, ext: {}, op: [], floor: "only", ...more });
+  const d = (k, pos, w) => ({ id: "d" + k + pos, k, pos, w, h: 1.97, t: "door" });
+  // walls of 15 cm between the rooms (inside sizes); the doors open into the rooms
+  const liv = rm("L", "Obývací pokoj", 0, 0, 5, 6, { op: [d("0r", 1, 0.8)] });
+  const cor = rm("C", "Chodba", 5.15, 0, 1.5, 6, { t: 15 });
+  const bath = rm("B", "Koupelna", 6.8, 0, 2.5, 3, { t: 24, op: [d("0l", 0.5, 0.7)] });
+  const bed = rm("P", "Ložnice", 6.8, 3, 2.5, 3, { floor: false, op: [d("0l", 1, 0.8)] });   // radiators — its door still crosses the corridor's floor
+  const kid = rm("K", "Dětský pokoj", 0, 6.15, 5, 3);                                        // no door drawn yet
+  S.heat.rooms = [liv, cor, bath, bed, kid];
+  const f = T.calcFloor();
+  assert.deepEqual([f.screed.drawn, f.screed.doors], [3, 4]);
+  near(f.screed.joint, 0.8 + 0.7 + 0.8 + 0.9, 1e-9, "door joints");
+  near(bagItem(f.bag, /Дилатаційний профіль/).qty, 3.2 * 1.05, 0.05);
+  // the bedroom on radiators with its door drawn into a room on radiators too: no joint at all
+  cor.floor = false;
+  const g = T.calcFloor();
+  near(g.screed.joint, 0.8 + 0.7 + 0.9, 1e-9, "the corridor's floor is gone: only the doors of the heated floors");
+});
+
 test("a manifold with more than 12 loops is flagged", () => {
   S.plan = null;
   S.floor = { pipe: "pexa17", manifold: 3, tf: 35, tr: 30, feed: 5 };

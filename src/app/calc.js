@@ -1705,16 +1705,20 @@
       if (ins.mm) bag.add('Додаткове утеплення під теплу підлогу: EPS 150 S, ' + ins.mm + ' мм', 'Doplňková izolace pod podlahové vytápění: EPS 150 S, ' + ins.mm + ' mm', 'м²', area * 1.05, 'other');
       stripM += scr.perim * (scr.geo ? 1.05 : 1.1); jointM += scr.joint; sleeves += 2 * Math.max(0, scr.fields - 1);
     });
-    // the edge strip along every wall (from the plan — its real perimeter), a joint at the door of each room (the plan has no
-    // doors between rooms: one door per room, the corridor's doors are those of its rooms) and where the fields meet;
+    // the edge strip along every wall (from the plan — its real perimeter), a joint in each door between rooms where one of
+    // them has a heated floor (the doors drawn on the plan, the joint as wide as the door; a room with no door drawn —
+    // one door of 0,9 m, the corridor's doors are those of its rooms) and where the fields meet;
     // each loop crosses the door joint with two pipes in sleeves
-    var doors = rooms.filter(function (r) { return VP.ventRole(r.name) !== 'aux'; }).length || rooms.length;
-    jointM += doors * 0.9;
+    var inner = VP.innerDoors(geoRooms()).filter(function (d) { return rooms.indexOf(d.room) >= 0 || rooms.indexOf(d.other) >= 0; });
+    var guess = rooms.filter(function (r) { return VP.ventRole(r.name) !== 'aux' && !inner.some(function (d) { return d.room === r || d.other === r; }); });
+    if (!inner.length && !guess.length) guess = rooms;
+    var doors = inner.length + guess.length;
+    jointM += inner.reduce(function (sm, d) { return sm + d.w; }, 0) + guess.length * 0.9;
     sleeves += 2 * res.rows.reduce(function (s, x) { return s + x.loops; }, 0);
     if (stripM > 0) bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', stripM, 'other');
     if (jointM > 0) bag.add('Дилатаційний профіль у стяжку (шви в дверях і між полями)', 'Dilatační profil do potěru (spáry ve dveřích a mezi poli)', 'м', jointM * 1.05, 'other');
     if (sleeves > 0) bag.add('Захисна трубка для труби крізь шов, 0,5 м', 'Ochranná trubka pro průchod potrubí dilatační spárou, 0,5 m', 'шт', sleeves, 'other');
-    res.screed = { strip: stripM, joint: jointM, sleeves: sleeves, doors: doors };
+    res.screed = { strip: stripM, joint: jointM, sleeves: sleeves, doors: doors, drawn: inner.length };
     res.totalPipe = totalPipe; res.totalQ = totalQ; res.totalQd = totalQd;
     res.loops = res.rows.reduce(function (s, x) { return s + x.loops; }, 0);
     if (!rooms.length) return res;
@@ -3443,7 +3447,7 @@
     geoRooms().forEach(function (r) {
       if (p.kind === 'flat' && !r.nh) {
         var outs = VP.pieces(r, all).filter(function (q) { return q.kind === 'free' && ((r.ext && r.ext[q.key]) || 'out') === 'out' && q.len > 1.5; });
-        if (outs.length && !VP.opsOf(r).length) out.push(['warn', '«' + r.name + '»: зовнішня стіна без вікон. Якщо там сусіди чи під’їзд — позначте це (крок «Вікна й двері» → «Тип стіни»).', r.id]);
+        if (outs.length && !VP.opsOf(r).some(function (o) { return !VP.opOther(r, o, all); })) out.push(['warn', '«' + r.name + '»: зовнішня стіна без вікон. Якщо там сусіди чи під’їзд — позначте це (крок «Вікна й двері» → «Тип стіни»).', r.id]);
       }
       if (r.nh && Object.keys(roomFx(r)).length) out.push(['warn', '«' + r.name + '» без опалення, а там вода — утепліть труби й прилади, щоб узимку не замерзли.', r.id]);
     });
@@ -3813,13 +3817,16 @@
   function stepOpen() {
     var p = P(), tool = ['win', 'bdoor', 'door', 'wall'].indexOf(p.tool) >= 0 ? p.tool : 'win', l = curLvl();
     var html = levelSeg() + VI.seg([['win', 'Вікно'], ['bdoor', 'Балк. двері'], ['door', 'Двері'], ['wall', 'Тип стіни']], tool, 'pTool') + planCanvas('open');
-    html += '<p class="hint" style="margin:0">' + (tool === 'wall' ? 'Торкніться стіни й виберіть, що за нею: вулиця, сусіди, під’їзд, гараж, земля. Від цього залежать втрати.' : 'Торкніться стіни там, де ' + (tool === 'door' ? 'двері' : tool === 'bdoor' ? 'балконні двері' : 'вікно') + ' — додасться за типовим розміром. Торкніться ще раз — змінити розмір чи видалити.') + '</p>';
+    html += '<p class="hint" style="margin:0">' + (tool === 'wall' ? 'Торкніться стіни й виберіть, що за нею: вулиця, сусіди, під’їзд, гараж, земля. Від цього залежать втрати.'
+      : tool === 'door' ? 'Торкніться стіни там, де двері: на зовнішній — вхідні 90 × 200 см, на стіні між кімнатами — міжкімнатні 80 × 197 см (у ванну 70, у туалет 60). Двері відчиняються в кімнату, у якій ви торкнулися. Торкніться дверей — змінити розмір, бік відчинення чи видалити.'
+      : 'Торкніться стіни там, де ' + (tool === 'bdoor' ? 'балконні двері' : 'вікно') + ' — додасться за типовим розміром. Торкніться ще раз — змінити розмір чи видалити.') + '</p>';
     html += '<div class="plegend">' + [['out', 'вулиця'], ['nb', 'сусіди'], ['unh', 'неопалюване'], ['win', 'вікно']].map(function (x) { return '<span><svg width="26" height="10" aria-hidden="true">' + VP.legendIcon(x[0], 1, 5) + '</svg>' + x[1] + '</span>'; }).join('') + '</div>';
     var rows = VP.onLevel(S.heat.rooms, l).filter(function (r) { return !r.nh; }).map(function (r) {
-      var ops = VP.opsOf(r), wa = 0, outL = 0;
+      var ops = VP.opsOf(r).filter(function (o) { return !VP.opOther(r, o, S.heat.rooms); }), wa = 0, outL = 0;
+      var nd = VP.innerDoors(S.heat.rooms).filter(function (d) { return d.room === r || d.other === r; }).length;
       ops.forEach(function (o) { if ((o.t || 'win') !== 'door') wa += num(o.w, 0) * num(o.h, 0); });
       VP.pieces(r, S.heat.rooms).forEach(function (q) { if (q.kind === 'free' && ((r.ext && r.ext[q.key]) || 'out') === 'out') outL += q.len; });
-      return '<div class="li"><span class="grow"><span class="t">' + esc(r.name) + '</span><span class="s">зовнішні стіни ' + d1(outL) + ' м · ' + (ops.length ? ops.length + ' ' + plUa(ops.length, 'отвір', 'отвори', 'отворів') + ', вікна ' + d1(wa) + ' м²' : 'без вікон') + '</span></span></div>';
+      return '<div class="li"><span class="grow"><span class="t">' + esc(r.name) + '</span><span class="s">зовнішні стіни ' + d1(outL) + ' м · ' + (ops.length ? ops.length + ' ' + plUa(ops.length, 'отвір', 'отвори', 'отворів') + ', вікна ' + d1(wa) + ' м²' : 'без вікон') + (nd ? ' · двері між кімнатами: ' + nd : '') + '</span></span></div>';
     }).join('');
     if (rows) html += '<section class="section"><span class="label">' + esc(levelLabel(l)) + '</span><div class="list">' + rows + '</div></section>';
     html += '<button type="button" class="btn block" data-act="pAutoWin">Додати типове вікно там, де його немає</button>';
@@ -4445,17 +4452,31 @@
   var SIDE_UA = { t: 'верхня', r: 'права', b: 'нижня', l: 'ліва' };
   function opDlg(r, op) {
     var g = VP.rects(r)[Number(String(op.k).charAt(0))], sd = VP.side(g, String(op.k).charAt(1)), len = r2(sd.b - sd.a);
-    var cls = (r.ext && r.ext[op.k]) || 'out';
-    VI.openDlg('<form><h2>' + esc(OPT[op.t || 'win']) + ' · ' + esc(r.name) + '</h2>' +
-      '<span class="small muted">Стіна ' + SIDE_UA[String(op.k).charAt(1)] + ', ' + d2(len) + ' м · за нею: ' + esc((VP.EXT[cls] || VP.EXT.out).ua.toLowerCase()) + '</span>' +
-      '<label class="f">Що це<select name="t">' + Object.keys(OPT).map(function (k) { return '<option value="' + k + '"' + ((op.t || 'win') === k ? ' selected' : '') + '>' + OPT[k] + '</option>'; }).join('') + '</select></label>' +
+    var cls = (r.ext && r.ext[op.k]) || 'out', oth = VP.opOther(r, op, S.heat.rooms), t0 = op.t || 'win';
+    var inner = !!oth && t0 === 'door';   // a door between rooms: stored in the room it opens into
+    VI.openDlg('<form><h2>' + (inner ? 'Двері між кімнатами' : esc(OPT[t0]) + ' · ' + esc(r.name)) + '</h2>' +
+      '<span class="small muted">' + (inner ? '«' + esc(r.name) + '» ↔ «' + esc(oth.room.name) + '» · стіна ' + d2(len) + ' м'
+        : 'Стіна ' + SIDE_UA[String(op.k).charAt(1)] + ', ' + d2(len) + ' м · за нею: ' + (oth ? 'кімната «' + esc(oth.room.name) + '»' : esc((VP.EXT[cls] || VP.EXT.out).ua.toLowerCase()))) + '</span>' +
+      (inner ? '<input type="hidden" name="t" value="door"><label class="f">Відчиняються в<select name="into"><option value="">«' + esc(r.name) + '»</option><option value="1">«' + esc(oth.room.name) + '»</option></select></label>'
+        : '<label class="f">Що це<select name="t">' + Object.keys(OPT).map(function (k) { return '<option value="' + k + '"' + (t0 === k ? ' selected' : '') + '>' + OPT[k] + '</option>'; }).join('') + '</select></label>') +
       '<div class="grid3">' + fld('Ширина, м', 'w', String(op.w).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1" required') + fld('Висота, м', 'h', String(op.h).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1" required') + fld('Від кута, м', 'pos', String(op.pos).replace('.', ','), 'text', 'inputmode="decimal" data-laser="1"') + '</div>' +
       laserBtn() +
-      '<span class="hint">«Від кута» — від ' + (sd.o === 'h' ? 'лівого' : 'верхнього') + ' кута кімнати до краю отвору. Розмір — світлий отвір у стіні (як вікно в каталозі).</span>' +
+      (t0 === 'door' || t0 === 'bdoor' ? '<label class="li"><input type="checkbox" name="hr"' + (op.hr ? ' checked' : '') + ' style="width:22px;height:22px"><span class="grow">Петлі з другого боку</span></label>' : '') +
+      '<span class="hint">«Від кута» — від ' + (sd.o === 'h' ? 'лівого' : 'верхнього') + ' кута кімнати до краю отвору. ' +
+        (inner ? 'Ширина — як у дверей: 60, 70, 80 чи 90 см. Двері між кімнатами йдуть у тепловтрати обох кімнат, у розстановку радіаторів і в шви стяжки теплої підлоги.' : 'Розмір — світлий отвір у стіні (як вікно в каталозі).') + '</span>' +
       VI.dlgButtons('Зберегти', '<button type="button" class="btn danger" data-act="pOpDel" data-id="' + r.id + '" data-op="' + op.id + '">Видалити</button>') + '</form>', function (fd) {
       var w = num(fd.get('w'), op.w), h = num(fd.get('h'), op.h), pos = num(fd.get('pos'), op.pos);
       if (!(w >= 0.3 && w <= len + 0.01 && h >= 0.3 && h <= 4)) throw new Error('Ширина — від 0,3 до ' + d2(len) + ' м, висота — від 0,3 до 4 м');
-      op.t = fd.get('t'); op.w = r2(w); op.h = r2(h); op.pos = r2(Math.max(0, Math.min(pos, len - w)));
+      op.t = fd.get('t') || t0; op.w = r2(w); op.h = r2(h); op.pos = r2(Math.max(0, Math.min(pos, len - w)));
+      if ((op.t === 'door' || op.t === 'bdoor') && fd.get('hr')) op.hr = true; else delete op.hr;
+      if (inner && fd.get('into')) {
+        // opens into the other room: the door moves there, on the same place of the wall (the hinge stays on its jamb)
+        var len2 = oth.sd.b - oth.sd.a;
+        op.k = oth.key; op.w = r2(Math.min(op.w, len2)); op.pos = r2(Math.max(0, Math.min(oth.side.a + op.pos - oth.sd.a, len2 - op.w)));
+        r.op = (r.op || []).filter(function (o) { return o !== op; });
+        oth.room.op = oth.room.op || [];
+        oth.room.op.push(op);
+      }
       save(); draw();
     });
   }
@@ -4506,7 +4527,8 @@
     VP.onLevel(S.heat.rooms, from).forEach(function (r) {
       var c = JSON.parse(JSON.stringify(r));
       c.id = uid(); c.level = to; c.fx = {}; c.wet = null;
-      (c.op || []).forEach(function (o) { o.id = uid(); if (o.t === 'door' || o.t === 'bdoor') o.t = 'win'; });
+      // a door between rooms stays a door; an entrance or balcony door upstairs is a window
+      (c.op || []).forEach(function (o, i) { var src = r.op[i]; o.id = uid(); if ((o.t === 'door' || o.t === 'bdoor') && !(o.t === 'door' && src && VP.opOther(r, src, S.heat.rooms))) o.t = 'win'; });
       S.heat.rooms.push(c);
     });
   }
@@ -4523,11 +4545,12 @@
     });
     return n;
   }
+  // the wall nearest to a tap, outer or between rooms (the walls of the room the finger is in first)
   function nearestWall(m, l) {
     var best = null;
     VP.onLevel(S.heat.rooms, l).forEach(function (r) {
       VP.pieces(r, S.heat.rooms).forEach(function (q) {
-        if (q.kind !== 'free') return;
+        if (q.kind === 'self') return;
         var t = Math.max(q.a, Math.min(q.b, q.o === 'h' ? m.x : m.y)), d = q.o === 'h' ? Math.hypot(m.x - t, m.y - q.c) : Math.hypot(m.x - q.c, m.y - t);
         var inside = VP.inRoom(r, m);
         if (d < (inside ? 0.8 : 0.5) && (!best || d < best.d - 0.01 || (inside && !best.inside && d < best.d + 0.3))) best = { r: r, q: q, t: t, d: d, inside: inside };
@@ -4677,16 +4700,20 @@
     if (D.mode === 'open') {
       var hit = opAt(m, l);
       if (hit) return opDlg(hit.r, hit.o);
-      var wl = nearestWall(m, l);
+      // the nearest wall of any kind: a wall between rooms takes only a door
+      var t = ['win', 'bdoor', 'door'].indexOf(p.tool) >= 0 ? p.tool : 'win', wl = nearestWall(m, l);
       if (!wl) return VI.toast('Торкніться ближче до стіни');
+      if (wl.q.kind === 'room' && t !== 'door') return VI.toast(p.tool === 'wall' ? 'Це стіна між «' + wl.r.name + '» і «' + wl.q.room.name + '» — її враховано за температурами кімнат' : 'Вікно й балконні двері — лише на зовнішній стіні. Між кімнатами — інструмент «Двері»');
       if (p.tool === 'wall') return wallDlg(wl.r, wl.q.key);
-      var t = ['win', 'bdoor', 'door'].indexOf(p.tool) >= 0 ? p.tool : 'win', sz = OPS[t].slice();
+      var sz = OPS[t].slice(), other = wl.q.kind === 'room' ? wl.q.room : null;
       if (t === 'win' && /ванн|туалет|комор|технічн|koupel|wc|záchod|komor|technick/i.test(wl.r.name)) sz = [0.6, 0.9];
+      // a door between rooms: 80 × 197 cm, into a bathroom 70, into a toilet or a pantry 60 (the usual Czech door sizes)
+      if (other) { var nm = wl.r.name + ' ' + other.name; sz = [/ванн|koupel|душ|sprch/i.test(nm) ? 0.7 : /туалет|\bwc\b|záchod|комор|spíž|гардероб|šatn/i.test(nm) ? 0.6 : 0.8, 1.97]; }
       var w = Math.min(sz[0], wl.q.len), pos = Math.max(wl.q.a, Math.min(wl.q.b - w, wl.t - w / 2)) - wl.q.sa;
       wl.r.op = wl.r.op || [];
       wl.r.op.push({ id: uid(), k: wl.q.key, pos: r2(pos), w: r2(w), h: sz[1], t: t });
       save(); draw();
-      VI.toast(OPT[t] + ' ' + d2(w) + ' × ' + d2(sz[1]) + ' м · торкніться, щоб змінити');
+      VI.toast(other ? 'Двері ' + d2(w) + ' × ' + d2(sz[1]) + ' м між «' + wl.r.name + '» і «' + other.name + '», відчиняються в «' + wl.r.name + '» · торкніться, щоб змінити' : OPT[t] + ' ' + d2(w) + ' × ' + d2(sz[1]) + ' м · торкніться, щоб змінити');
       return;
     }
     var pt = { x: r2(m.x), y: r2(m.y), l: l }, room = geoRooms().find(function (x) { return rLevel(x) === l && VP.inRoom(x, pt); });

@@ -2437,7 +2437,8 @@ window.VI_I18N && window.VI_I18N.load({
   "«Від кута» — від": "«Od rohu» — od",
   "лівого": "levého",
   "верхнього": "horního",
-  "кута кімнати до краю отвору. Розмір — світлий отвір у стіні (як вікно в каталозі).": "rohu místnosti k okraji otvoru. Rozměr — světlý otvor ve stěně (jako okno v katalogu).",
+  "кута кімнати до краю отвору.": "rohu místnosti k okraji otvoru.",
+  "Розмір — світлий отвір у стіні (як вікно в каталозі).": "Rozměr — světlý otvor ve stěně (jako okno v katalogu).",
   "Ширина — від 0,3 до": "Šířka — od 0,3 do",
   "м, висота — від 0,3 до 4 м": "m, výška — od 0,3 do 4 m",
   "Що за стіною": "Co je za stěnou",
@@ -3634,5 +3635,17 @@ window.VI_I18N && window.VI_I18N.load({
   "Відведення конденсату зовнішнього блока ТН (дренаж або гравійне ложе)": "Odvod kondenzátu venkovní jednotky TČ (drenáž nebo štěrkové lože)",
   "Радіаторів у кімнатах немає — труби радіаторів не рахуються. Тепла підлога: труби, колектор і контури — на вкладці «Тепла підлога».": "V místnostech nejsou otopná tělesa — potrubí k tělesům se nepočítá. Podlahové vytápění: potrubí, rozdělovač a okruhy — na kartě «Podlahové topení».",
   "Ця вкладка не відкрилась": "Tuto kartu se nepodařilo otevřít",
-  "Дані розрахунку збережені — відкрийте іншу вкладку вище.": "Data výpočtu zůstala uložena — otevřete jinou kartu nahoře."
+  "Дані розрахунку збережені — відкрийте іншу вкладку вище.": "Data výpočtu zůstala uložena — otevřete jinou kartu nahoře.",
+  "Торкніться стіни там, де двері: на зовнішній — вхідні 90 × 200 см, на стіні між кімнатами — міжкімнатні 80 × 197 см (у ванну 70, у туалет 60). Двері відчиняються в кімнату, у якій ви торкнулися. Торкніться дверей — змінити розмір, бік відчинення чи видалити.": "Klepněte na stěnu v místě dveří: na obvodové stěně — vchodové 90 × 200 cm, na stěně mezi místnostmi — vnitřní 80 × 197 cm (do koupelny 70, na WC 60). Dveře se otevírají do místnosti, ve které jste klepli. Klepnutím na dveře změníte rozměr, stranu otevírání nebo je smažete.",
+  "· двері між кімнатами:": "· dveře mezi místnostmi:",
+  "Двері між кімнатами": "Dveře mezi místnostmi",
+  "Відчиняються в": "Otevírají se do",
+  "Петлі з другого боку": "Závěsy na opačné straně",
+  "Ширина — як у дверей: 60, 70, 80 чи 90 см. Двері між кімнатами йдуть у тепловтрати обох кімнат, у розстановку радіаторів і в шви стяжки теплої підлоги.": "Šířka — jako u dveří: 60, 70, 80 nebo 90 cm. Dveře mezi místnostmi se započítají do tepelných ztrát obou místností, do rozmístění otopných těles a do dilatačních spár potěru podlahového topení.",
+  "Це стіна між «": "Toto je stěna mezi «",
+  "» — її враховано за температурами кімнат": "» — započtena podle teplot místností",
+  "Вікно й балконні двері — лише на зовнішній стіні. Між кімнатами — інструмент «Двері»": "Okno a balkonové dveře — jen na obvodové stěně. Mezi místnostmi — nástroj «Dveře»",
+  "м між «": "m mezi «",
+  "», відчиняються в «": "», otevírají se do «",
+  "» · торкніться, щоб змінити": "» · klepnutím změníte"
 });
