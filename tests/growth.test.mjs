@@ -43,6 +43,21 @@ test("lead source: ad click ids, utm tags and the site the visitor came from", (
   assert.ok(!/[<>]/.test(classifyLead({ source: "x", campaign: "<script>" }).info.campaign));
 });
 
+test("lead source: the QR code on a flyer, the car or a sign counts as offline", () => {
+  const flyer = classifyLead({ source: "letak", medium: "print", campaign: "baterie-wc-koupelna", content: "a4" });
+  assert.equal(flyer.src, "offline");
+  assert.deepEqual(flyer.info, { source: "letak", medium: "print", campaign: "baterie-wc-koupelna", content: "a4" });
+  assert.equal(classifyLead({ source: "Leták" }).src, "offline", "case and the Czech spelling do not matter");
+  assert.equal(classifyLead({ source: "auto", medium: "qr" }).src, "offline");
+  assert.equal(classifyLead({ source: "cedule" }).src, "offline");
+  assert.equal(classifyLead({ source: "vizitka" }).src, "offline");
+  assert.equal(classifyLead({ medium: "print" }).src, "offline");
+  assert.equal(classifyLead({ source: "letak", medium: "print", ref: "l.facebook.com" }).src, "offline", "the print tags win over the referrer");
+  assert.equal(classifyLead({ source: "letak", click: "gclid" }).src, "google_ads", "a Google ad click id still wins");
+  assert.equal(classifyLead({ source: "autoservis" }).src, "other", "only whole words count");
+  assert.equal(classifyLead({ source: "facebook", medium: "paid_social" }).src, "meta");
+});
+
 test("a photo for the website loses the address and camera data, keeps its orientation", () => {
   assert.ok(PHOTO.includes("Prikope"), "the test photo carries an address");
   assert.equal(exifOrientation(app1Of(PHOTO)), 6);

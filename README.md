@@ -306,11 +306,12 @@ Umami не використовує cookies, тому банер про cookies 
 - **Відгуки.** Після оплати майстер бачить «Попросити відгук» — у Google (Налаштування → посилання на відгуки) або на нашому сайті — з готовим повідомленням і позначає «Я попросив». Ще → Сервіс і відгуки — кого ще не попросили.
 
 **Звідки клієнти**
-- **Заявка з сайту сама отримує джерело:** реклама Google, Facebook / Instagram, Seznam / Firmy.cz, Google (пошук і Мапи), інший сайт або «напряму». Для реклами додайте до посилання мітки, наприклад:
+- **Заявка з сайту сама отримує джерело:** реклама Google, Facebook / Instagram, Seznam / Firmy.cz, Google (пошук і Мапи), листівка чи авто (QR-код), інший сайт або «напряму». Для реклами додайте до посилання мітки, наприклад:
   - Google Ads: `https://vasinstalater.online/?utm_source=google&utm_medium=cpc&utm_campaign=bojlery` (якщо в Google Ads увімкнено автоматичне позначення, `gclid` додається сам);
   - Facebook / Instagram: `?utm_source=facebook&utm_medium=paid_social&utm_campaign=…`;
   - Sklik (Seznam): `?utm_source=seznam&utm_medium=cpc&utm_campaign=…`;
-  - посилання на сайт у профілі Google (Google Business Profile): `?utm_source=gbp`.
+  - посилання на сайт у профілі Google (Google Business Profile): `?utm_source=gbp`;
+  - QR-код або посилання на листівці, авто, вивісці чи візитці: `?utm_source=letak&utm_medium=print&utm_campaign=…` (або `utm_source=auto`, `cedule`, `vizitka`; чи `utm_medium=qr`) — заявка піде в «Авто, листівка, вивіска».
 
   Мітки йдуть лише разом із заявкою: сайт нічого не зберігає в браузері й не ставить cookies. З `gclid`/`fbclid` береться тільки назва, не значення.
 - **Дзвінок чи повідомлення** — у новій заявці поле «Звідки клієнт» (змінити — олівець у заявці). Для клієнта з бази одразу стоїть «Постійний клієнт».
