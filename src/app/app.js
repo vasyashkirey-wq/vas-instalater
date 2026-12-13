@@ -893,6 +893,27 @@
           });
         },
         tDel: function (el) { var tl = (j.time_log || []).filter(function (x, i) { return i !== Number(el.dataset.i); }); return api('PATCH', 'jobs/' + id, { time_log: tl }).then(function () { viewJob(q, id); }); },
+        // the hours on the job into the estimate at the hourly rate (rounded up to a quarter of an hour); pressed again, the same line is updated
+        tBill: function () {
+          var CZ = 'Práce instalatéra – hodinová sazba';
+          var items = (j.items || []).slice(), ex = items.find(function (i) { return i.kind === 'work' && i.name_cz === CZ; });
+          var hrs = Math.ceil(Math.round(minutesOf(j.time_log)) / 15) / 4, rate = ex ? ex.price : window.VI_NORMS.rate();
+          var other = items.reduce(function (s, i) { return s + (i.kind === 'work' && i !== ex ? Math.round(i.price * i.qty) : 0); }, 0);
+          openDlg('<form><h2>Час у кошторис</h2><div class="grid2">' + fld('Годин', 'h', String(hrs), 'number', 'step="0.25" min="0.25" required inputmode="decimal"') +
+            fld('Ставка за годину, Kč', 'rate', String(rate), 'number', 'min="1" required inputmode="numeric"') + '</div>' +
+            '<span class="hint">Фактично на обʼєкті: ' + hm(minutesOf(j.time_log)) + ' — округлено вгору до 15 хв. У фактурі: «' + CZ + '».</span>' +
+            (ex ? '<span class="hint">Рядок уже є в кошторисі (' + h1(ex.qty) + ' год) — його буде оновлено.</span>' : '') +
+            (other ? '<span class="hint" style="color:#B42318">У кошторисі вже є інші роботи на ' + kc(other) + ' — години додадуться до них. Якщо платить за годинами замість кошторису, приберіть ті роботи в кошторисі.</span>' : '') +
+            dlgButtons('Додати в кошторис') + '</form>', function (fd) {
+            var h = Number(String(fd.get('h')).replace(',', '.')), r = Math.round(Number(fd.get('rate')));
+            if (!(h > 0)) throw new Error('Вкажіть години');
+            if (!(r > 0)) throw new Error('Вкажіть ставку');
+            h = Math.round(h * 100) / 100;
+            if (ex) { ex.qty = h; ex.price = r; }
+            else items.push({ kind: 'work', name: 'Робота майстра за годинами', name_cz: CZ, unit: 'год', qty: h, price: r });
+            return api('PATCH', 'jobs/' + id, { items: items }).then(function () { toast('У кошторисі: ' + h1(h) + ' год × ' + kc(r)); viewJob(q, id); });
+          });
+        },
         cAdd: function () {
           openDlg('<form><h2>Витрата на заявку</h2><label class="f">Що<select name="kind">' + Object.keys(COST_KIND).map(function (k) { return '<option value="' + k + '">' + COST_KIND[k] + '</option>'; }).join('') + '</select></label>' +
             fld('Опис (необовʼязково)', 'name', '', 'text', 'placeholder="Напр.: фітинги в Ptáček"') + '<div class="grid2">' + fld('Сума, Kč', 'amount', '', 'number', 'required inputmode="numeric" min="1"') + fld('Дата', 'date', ymd(new Date()), 'date') + '</div>' + dlgButtons('Додати') + '</form>', function (fd) {
@@ -1001,11 +1022,30 @@
   var COST_KIND = { fuel: 'Бензин / дорога', parking: 'Паркування', mat: 'Матеріал (куплений)', tool: 'Інструмент / оренда', other: 'Інше' };
   function minutesOf(tl) { return (tl || []).reduce(function (s, x) { var e = x.end ? Date.parse(x.end) : Date.now(); return s + Math.max(0, (e - Date.parse(x.start)) / 60000); }, 0); }
   function hm(min) { var h = Math.floor(min / 60), m = Math.round(min % 60); return h + ' год ' + pad(m) + ' хв'; }
+  function h1(x) { return String(Math.round(x * 10) / 10).replace('.', ','); }
+  // hours the estimate prices: norm-hours of its work lines × the firm's coefficient (the same as the prices are made of)
+  function planHours(items) {
+    var k = window.VI_NORMS.coef();
+    return (items || []).reduce(function (s, i) { return s + (i.kind === 'work' && Number(i.norm_h) > 0 ? Number(i.norm_h) * (Number(i.qty) || 0) * k : 0); }, 0);
+  }
+  // Estimate vs the clock: how many hours the estimate counts on and how many the job really took
+  function planLine(j, min) {
+    var plan = planHours(j.items);
+    if (!(plan > 0)) return '';
+    var fact = min / 60, pct = fact > 0 ? Math.round((fact / plan - 1) * 100) : 0;
+    var col = pct > 15 ? '#B42318' : pct < -10 ? 'var(--green-ink)' : '';
+    var noNorm = (j.items || []).filter(function (i) { return i.kind === 'work' && !(Number(i.norm_h) > 0) && i.unit !== 'год'; }).length;
+    return '<div class="row-between small" style="gap:10px"><span class="muted">У кошторисі закладено ' + h1(plan) + ' год</span>' +
+      (fact > 0 ? '<b' + (col ? ' style="color:' + col + '"' : '') + '>фактично ' + h1(fact) + ' год' + (Math.abs(pct) >= 10 ? ' (' + (pct > 0 ? '+' : '') + pct + ' %)' : '') + '</b>' : '') + '</div>' +
+      (noNorm ? '<span class="hint">Робіт без нормо-годин: ' + noNorm + ' — їхній час тут не враховано.</span>' : '');
+  }
   function workBlock(j) {
     var tl = j.time_log || [], running = tl.some(function (x) { return !x.end; }), min = minutesOf(tl);
     var html = '<section class="card"><div class="row-between" style="align-items:center"><span class="label" style="margin:0">Час на обʼєкті</span><b style="font-size:18px">' + hm(min) + '</b></div>' +
+      planLine(j, min) +
       '<div class="btns">' + (running ? '<button type="button" class="btn primary" data-act="tStop">■ Зупинити</button>' : '<button type="button" class="btn dark" data-act="tStart">▶ Почати роботу</button>') +
-      '<button type="button" class="btn" data-act="tAdd">Додати вручну</button></div>' +
+      '<button type="button" class="btn" data-act="tAdd">Додати вручну</button>' +
+      (money() && !j.invoice_no && min >= 1 && !running ? '<button type="button" class="btn" data-act="tBill">' + icon('clock', 18) + 'Час у кошторис</button>' : '') + '</div>' +
       (tl.length ? '<div class="list">' + tl.map(function (x, i) {
         var a = new Date(x.start), e = x.end ? new Date(x.end) : null;
         return '<div class="li" style="min-height:44px"><span class="grow small">' + shortDate(ymd(a)) + ' · ' + pad(a.getHours()) + ':' + pad(a.getMinutes()) + '–' + (e ? pad(e.getHours()) + ':' + pad(e.getMinutes()) : 'зараз') + '</span><b class="small">' + hm(minutesOf([x])) + '</b>' +
@@ -1657,13 +1697,53 @@
   }
 
   // ---------- clients ----------
+  // IČO: 8 digits, the last one a check digit (the same check as shared/firm-id.js); '' when it is not a valid IČO
+  function icoOk(v) {
+    var d = String(v || '').replace(/\s+/g, '');
+    if (!/^\d{1,8}$/.test(d)) return '';
+    while (d.length < 8) d = '0' + d;
+    var sum = 0;
+    for (var i = 0; i < 7; i++) sum += Number(d[i]) * (8 - i);
+    return (11 - sum % 11) % 10 === Number(d[7]) ? d : '';
+  }
+  // The client form: a person, or a firm found in ARES by its IČO (name, seat and DIČ for the invoice)
+  function clientForm(title, c, more) {
+    c = c || {};
+    return '<form><h2>' + esc(title) + '</h2>' + fld('Імʼя або назва фірми', 'name', c.name || '', 'text', 'required') + fld('Телефон', 'phone', c.phone || '', 'tel', 'placeholder="+420"') +
+      fld('E-mail', 'email', c.email || '', 'email') + fld('Адреса', 'address', c.address || '') +
+      '<div class="ares"><span class="label">Фірма — для фактури</span><div class="grid2">' + fld('IČO', 'ico', c.ico || '', 'text', 'inputmode="numeric" autocomplete="off" maxlength="10" placeholder="12345678"') +
+      fld('DIČ', 'dic', c.dic || '', 'text', 'autocomplete="off" maxlength="14" placeholder="CZ12345678"') + '</div>' +
+      '<button type="button" class="btn sm" data-act="ares">' + icon('search', 16) + 'Знайти фірму за IČO</button><p class="hint" data-ares-msg hidden></p></div>' +
+      fld('Нотатка (поверх, код домофону…)', 'note', c.note || '', 'textarea') + (more || '') + dlgButtons() + '</form>';
+  }
+  // «Знайти фірму за IČO»: name, seat and DIČ from ARES; a different name or address typed before goes to the note
+  function aresFill(btn) {
+    var f = btn.form, msg = f.querySelector('[data-ares-msg]');
+    var ico = icoOk(f.ico.value);
+    var say = function (text, bad) { msg.hidden = false; msg.textContent = text; msg.style.color = bad ? '#B42318' : ''; };
+    if (!ico) { say(f.ico.value.trim() ? 'IČO має 8 цифр, і остання з них контрольна — перевірте, чи немає помилки' : 'Впишіть IČO фірми', true); f.ico.focus(); return; }
+    btn.disabled = true;
+    say('Шукаю в ARES…');
+    return api('GET', 'ares?ico=' + ico).then(function (d) {
+      var keep = [];
+      if (f.name.value.trim() && f.name.value.trim() !== d.name) keep.push(f.name.value.trim());
+      if (d.address && f.address.value.trim() && f.address.value.trim() !== d.address) keep.push(f.address.value.trim());
+      if (keep.length) f.note.value = (f.note.value.trim() ? f.note.value.trim() + '\n' : '') + keep.join(' · ');
+      f.ico.value = d.ico; f.name.value = d.name;
+      if (d.address) f.address.value = d.address;
+      f.dic.value = d.dic || '';
+      say(d.closed ? 'Увага: за ARES фірма не діє з ' + shortDate(d.closed) + '.' : d.name + ' · ' + (d.vat ? 'платник DPH' : 'не платник DPH') + (keep.length ? ' · те, що було вписано раніше, — у нотатці' : ''), !!d.closed);
+    }).catch(function (err) { say(err.message, true); }).then(function () { btn.disabled = false; });
+  }
+
   function viewClients(q) {
     var term = q.get('q') || '';
     return api('GET', 'clients?q=' + encodeURIComponent(term)).then(function (list) {
       ACT = {
         open: function (el) { go(el.dataset.h); },
+        ares: aresFill,
         add: function () {
-          openDlg('<form><h2>Новий клієнт</h2>' + fld('Імʼя', 'name', '', 'text', 'required') + fld('Телефон', 'phone', '', 'tel', 'placeholder="+420"') + fld('E-mail', 'email', '', 'email') + fld('Адреса', 'address', '') + dlgButtons() + '</form>', function (fd) {
+          openDlg(clientForm('Новий клієнт'), function (fd) {
             var b = {}; fd.forEach(function (v, k) { b[k] = v; });
             return api('POST', 'clients', b).then(function (r) { location.hash = '#/klient/' + r.id; });
           });
@@ -1689,11 +1769,10 @@
       var c = r[0], calcs = r[1] || [];
       var today = ymd(new Date());
       ACT = {
+        ares: aresFill,
         edit: function () {
-          openDlg('<form><h2>Клієнт</h2>' + fld('Імʼя', 'name', c.name, 'text', 'required') + fld('Телефон', 'phone', c.phone, 'tel') + fld('E-mail', 'email', c.email, 'email') + fld('Адреса', 'address', c.address) +
-            fld('Нотатка (поверх, код домофону…)', 'note', c.note, 'textarea') +
-            '<label class="f">Мова SMS<select name="lang">' + [['cz', 'Чеська'], ['ua', 'Українська'], ['en', 'Англійська']].map(function (x) { return '<option value="' + x[0] + '"' + (c.lang === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
-            dlgButtons() + '</form>', function (fd) {
+          openDlg(clientForm('Клієнт', c,
+            '<label class="f">Мова SMS<select name="lang">' + [['cz', 'Чеська'], ['ua', 'Українська'], ['en', 'Англійська']].map(function (x) { return '<option value="' + x[0] + '"' + (c.lang === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>'), function (fd) {
             var b = {}; fd.forEach(function (v, k) { b[k] = v; });
             return api('PATCH', 'clients/' + id, b).then(function () { viewClient(q, id); });
           });
@@ -1716,6 +1795,7 @@
         (c.phone ? '<a class="li" href="tel:+' + phoneIntl(c.phone) + '">' + icon('phone', 20, '#5B6470') + '<span class="grow">' + esc(c.phone) + '</span></a>' : '') +
         (c.address ? '<a class="li" target="_blank" rel="noopener" href="' + mapsUrl(c.address) + '">' + icon('pin', 20, '#5B6470') + '<span class="grow"><span>' + esc(c.address) + '</span>' + (c.note ? '<span class="s">' + esc(c.note) + '</span>' : '') + '</span></a>' : '') +
         (c.email ? '<a class="li" href="mailto:' + esc(c.email) + '">' + icon('send', 20, '#5B6470') + '<span class="grow">' + esc(c.email) + '</span></a>' : '') +
+        (c.ico || c.dic ? '<div class="li">' + icon('doc', 20, '#5B6470') + '<span class="grow">' + esc([c.ico ? 'IČO ' + c.ico : '', c.dic ? 'DIČ ' + c.dic : ''].filter(Boolean).join(' · ')) + '</span></div>' : '') +
         (!c.phone && !c.address && !c.email ? '<div class="li muted">Контакти не вказані</div>' : '') + '</section>' +
         '<div class="grid3">' + (c.phone ? '<a class="btn" href="tel:+' + phoneIntl(c.phone) + '">Дзвінок</a>' : '<span></span>') +
         (c.address ? '<a class="btn" target="_blank" rel="noopener" href="' + mapsUrl(c.address) + '">Маршрут</a>' : '<span></span>') +

@@ -176,6 +176,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);outline-of
 .dlg::backdrop{background:rgba(21,32,43,.45)}
 .dlg form,.dlg .in{padding:20px;display:flex;flex-direction:column;gap:14px}
 .dlg .pick{max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:14px}
+.dlg .ares{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:14px;padding:12px}
+.dlg .ares .btn{align-self:flex-start}
+.dlg .ares .hint{margin:0;font-size:13px}
 .viewer{width:100%;max-height:80vh;object-fit:contain;display:block;background:#000}
 
 .mic.on{background:var(--accent-soft);border:2px solid var(--accent);color:var(--accent-ink)}
