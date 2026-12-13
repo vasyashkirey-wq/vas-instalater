@@ -1021,7 +1021,7 @@
       html += '</section>';
     }
     var ps = j.protocols || [];
-    html += '<section class="section"><div class="row-between"><span class="label">Протоколи (tlaková zkouška, vyvážení)</span><a class="btn sm" href="#/job/' + j.id + '/protokol/new">' + icon('plus', 16) + 'Новий</a></div>' +
+    html += '<section class="section"><div class="row-between"><span class="label">Протоколи (tlaková zkouška, vyvážení, zátop)</span><a class="btn sm" href="#/job/' + j.id + '/protokol/new">' + icon('plus', 16) + 'Новий</a></div>' +
       (ps.length ? '<div class="list">' + ps.map(function (x) {
         var pl = protoLine(x);
         return '<a class="li" href="#/job/' + j.id + '/protokol/' + x.id + '"><span class="grow"><span class="t">' + esc(pl.t) + '</span><span class="s">' + esc(pl.s) + '</span></span>' +
@@ -1035,11 +1035,24 @@
     w806: { kind: 'water', ua: 'Вода — пластик/металопластик (ČSN EN 806-4)', test: function (pw) { return 11; }, steps: [['Zkouška těsnosti', 30, 0, 1], ['Zkouška sníženým tlakem', 120, 0, 0.5]] },
     w1988: { kind: 'water', ua: 'Вода — попередня + головна (DIN 1988-2)', test: function (pw) { return pw + 5; }, steps: [['Předběžná zkouška', 60, 0.6, 1], ['Hlavní zkouška', 120, 0.2, 1]] },
     heat: { kind: 'heat', ua: 'Опалення / тепла підлога (ČSN EN 14336)', test: function (pw) { return Math.max(Math.round(pw * 1.3 * 10) / 10, pw + 1); }, steps: [['Tlaková zkouška', 120, 0.2, 1]] },
-    bal: { kind: 'balance', ua: 'Вирівнювання радіаторів і теплої підлоги (hydraulické vyvážení)' }
+    bal: { kind: 'balance', ua: 'Вирівнювання радіаторів і теплої підлоги (hydraulické vyvážení)' },
+    zatop: { kind: 'zatop', ua: 'Перший нагрів теплої підлоги (funkční zátop, ČSN EN 1264-4)' }
   };
-  var PROTO_TITLE = { water: 'Протокол — вода', heat: 'Протокол — опалення', balance: 'Протокол вирівнювання' };
+  var PROTO_TITLE = { water: 'Протокол — вода', heat: 'Протокол — опалення', balance: 'Протокол вирівнювання', zatop: 'Протокол — перший нагрів підлоги' };
+  // the functional heating of a floor heating: ČSN EN 1264-4 — 3 days at 25 °C, then the design supply held for 4 days;
+  // between them +5 °C a day, as the Wavin handbook for floor heating does it
+  function zatopPlan(tmax) {
+    var t = Math.max(20, Math.min(60, Number(String(tmax == null ? '' : tmax).replace(',', '.')) || 35)), base = Math.min(25, t), out = [], i, v;
+    for (i = 0; i < 3; i++) out.push(base);
+    for (v = base + 5; v < t; v += 5) out.push(v);
+    for (i = 0; i < 4; i++) out.push(t);
+    return out.map(function (x, k) { return { day: k + 1, plan: x, real: '', note: '' }; });
+  }
+  function ymdPlus(d, n) { var x = parseYmd(String(d || '')); if (!d || isNaN(x)) return ''; x.setDate(x.getDate() + n); return ymd(x); }
+  var SCREEDS = [['cementový potěr', 'Цементна'], ['anhydritový potěr', 'Ангідритна (сульфатна)'], ['jiný potěr', 'Інша']];
   function protoLine(x) {
     var nr = (x.rows || []).length, nl = (x.loops || []).length;
+    if (x.kind === 'zatop') return { t: 'Перший нагрів підлоги', s: shortDate(x.date) + ' · до ' + n1(x.t_max) + ' °C · ' + (x.days || []).length + ' дн.', st: x.result === 'ok' ? ['done', 'готово'] : ['new', 'чернетка'] };
     if (x.kind === 'balance') return { t: nl && !nr ? 'Вирівнювання теплої підлоги' : nl ? 'Вирівнювання радіаторів і підлоги' : 'Вирівнювання радіаторів', s: shortDate(x.date) + (nr || !nl ? ' · ' + nr + ' рад.' : '') + (nl ? ' · ' + nl + ' конт.' : ''), st: x.result === 'ok' ? ['done', 'готово'] : ['new', 'чернетка'] };
     return { t: (x.kind === 'heat' ? 'Опалення' : 'Вода') + (x.system ? ' — ' + x.system : ''), s: shortDate(x.date) + ' · ' + n1(x.p_test) + ' бар', st: x.result === 'ok' ? ['done', 'пройдено'] : x.result === 'bad' ? ['new', 'не пройшла'] : ['new', 'чернетка'] };
   }
@@ -1053,17 +1066,23 @@
       if (!p) {
         var pk = PROTO_PRESET[q.get('preset')] ? q.get('preset') : 'w806', pre = PROTO_PRESET[pk], pw = pre.kind === 'heat' ? 1.5 : 6;
         var base = { id: Math.random().toString(36).slice(2, 10), preset: pk, kind: pre.kind, date: ymd(new Date()), tech: ME.user.name, tech_cert: s.tech_cert || '', client_name: (j.client || {}).name || '', result: '' };
-        if (pre.kind === 'balance') p = Object.assign(base, { system: 'otopná soustava, dvoutrubková', source: '', valve: '', dp_valve: 10, pump: '', t_flow: 55, t_return: 45, p_fill: 1.5, rows: [], loops: [] });
+        if (pre.kind === 'zatop') p = Object.assign(base, { system: 'podlahové vytápění', source: '', screed: SCREEDS[0][0], screed_date: '', start_date: ymd(new Date()), p_pour: 3, t_max: 35, days: zatopPlan(35), vent: '' });
+        else if (pre.kind === 'balance') p = Object.assign(base, { system: 'otopná soustava, dvoutrubková', source: '', valve: '', dp_valve: 10, pump: '', t_flow: 55, t_return: 45, p_fill: 1.5, rows: [], loops: [] });
         else p = Object.assign(base, { system: pre.kind === 'heat' ? 'otopná soustava' : 'studená a teplá voda', material: pre.kind === 'heat' ? 'vícevrstvé PE-X/Al/PE' : 'PPR PN20', medium: 'voda',
           p_work: pw, p_test: pre.test(pw), t_water: 15, t_air: 18,
           steps: pre.steps.map(function (x) { var pt = Math.round(pre.test(pw) * x[3] * 10) / 10; return { name: x[0], min: x[1], max_drop: x[2], p_start: pt, p_end: '' }; }) });
       }
-      var bal = p.kind === 'balance', padT, padC;
+      var bal = p.kind === 'balance', zat = p.kind === 'zatop', padT, padC;
       function collect() {
         var f = $('#pf'), o = JSON.parse(JSON.stringify(p));
-        (bal ? ['date', 'system', 'source', 'valve', 'dp_valve', 'pump', 't_flow', 't_return', 'p_fill', 'note', 'tech', 'tech_cert', 'client_name']
+        (zat ? ['date', 'system', 'source', 'screed', 'screed_date', 'start_date', 'p_pour', 't_max', 'note', 'tech', 'tech_cert', 'client_name']
+          : bal ? ['date', 'system', 'source', 'valve', 'dp_valve', 'pump', 't_flow', 't_return', 'p_fill', 'note', 'tech', 'tech_cert', 'client_name']
           : ['date', 'system', 'material', 'parts', 'medium', 'p_work', 'p_test', 't_water', 't_air', 'note', 'tech', 'tech_cert', 'client_name']).forEach(function (k) { if (f[k]) o[k] = f[k].value; });
-        if (bal) {
+        if (zat) {
+          o.days = (o.days || []).map(function (x, i) { return { day: i + 1, plan: numOr(f['d' + i + 'p'].value), real: numOr(f['d' + i + 'r'].value), note: f['d' + i + 'n'].value.trim() }; });
+          o.vent = f.vent.checked ? '1' : '';
+          o.result = o.days.length && o.vent && o.days.every(function (x) { return x.real !== ''; }) ? 'ok' : '';
+        } else if (bal) {
           o.rows = o.rows.map(function (x, i) { return { room: f['r' + i + 'n'].value, q: numOr(f['r' + i + 'q'].value), dp: x.dp, kv: x.kv, calc: f['r' + i + 'c'].value.trim(), set: f['r' + i + 's'].value.trim() }; });
           o.loops = (o.loops || []).map(function (x, i) { return { room: f['l' + i + 'n'].value, len: x.len, dp: x.dp, kv: x.kv, calc: f['l' + i + 'c'].value.trim(), set: f['l' + i + 's'].value.trim() }; });
           o.vent = f.vent.checked ? '1' : '';
@@ -1089,7 +1108,7 @@
         save: function () {
           var o = collect();
           return saveP(o).then(function () {
-            toast(bal ? (o.result === 'ok' ? 'Збережено — вирівнювання готове' : 'Чернетку збережено') : o.result === 'ok' ? 'Збережено — випробування пройдено' : o.result === 'bad' ? 'Збережено — випробування не пройдено' : 'Чернетку збережено');
+            toast(zat ? (o.result === 'ok' ? 'Збережено — нагрів проведено' : 'Чернетку збережено') : bal ? (o.result === 'ok' ? 'Збережено — вирівнювання готове' : 'Чернетку збережено') : o.result === 'ok' ? 'Збережено — випробування пройдено' : o.result === 'bad' ? 'Збережено — випробування не пройдено' : 'Чернетку збережено');
             if (isNew) go('#/job/' + id + '/protokol/' + o.id); else render();
           });
         },
@@ -1097,7 +1116,9 @@
           var o = collect();
           return saveP(o).then(function () { return api('POST', 'jobs/' + id + '/share'); }).then(function (r) {
             var link = location.origin + '/api/app/public/protokol/' + r.public_token + '/' + o.id;
-            var l = lang(j.client), txt = bal
+            var l = lang(j.client), txt = zat
+              ? { cz: 'Dobrý den, posíláme protokol o funkčním zátopu podlahového vytápění: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол першого нагріву теплої підлоги (funkční zátop): ' + link + ' ' + firm(), en: 'Hello, here is the functional heating report of the floor heating: ' + link + ' ' + firm() }[l]
+              : bal
               ? { cz: 'Dobrý den, posíláme protokol o hydraulickém vyvážení otopné soustavy: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол гідравлічного вирівнювання опалення (hydraulické vyvážení): ' + link + ' ' + firm(), en: 'Hello, here is the hydraulic balancing report of your heating: ' + link + ' ' + firm() }[l]
               : { cz: 'Dobrý den, posíláme protokol o tlakové zkoušce: ' + link + ' ' + firm(), ua: 'Добрий день! Протокол випробування тиском (tlaková zkouška): ' + link + ' ' + firm(), en: 'Hello, here is the pressure test report: ' + link + ' ' + firm() }[l];
             shareDlg('Протокол клієнту', txt, null, link, (j.client || {}).phone);
@@ -1108,7 +1129,9 @@
         rAdd: function () { p = collect(); p.rows.push({ room: '', q: '', calc: '', set: '' }); render(); var f = $('#pf'), i = p.rows.length - 1; if (f && f['r' + i + 'n']) f['r' + i + 'n'].focus(); },
         rDel: function (el) { p = collect(); p.rows.splice(Number(el.dataset.i), 1); render(); },
         lAdd: function () { p = collect(); p.loops.push({ room: '', len: null, dp: null, kv: null, calc: '', set: '' }); render(); var f = $('#pf'), i = p.loops.length - 1; if (f && f['l' + i + 'n']) f['l' + i + 'n'].focus(); },
-        lDel: function (el) { p = collect(); p.loops.splice(Number(el.dataset.i), 1); render(); }
+        lDel: function (el) { p = collect(); p.loops.splice(Number(el.dataset.i), 1); render(); },
+        // a new schedule for the highest supply typed; the temperatures already measured stay by their day
+        zPlan: function () { p = collect(); var old = p.days || []; p.days = zatopPlan(p.t_max).map(function (d, i) { return old[i] ? Object.assign(d, { real: old[i].real, note: old[i].note }) : d; }); render(); }
       };
       function signHtml(who) {
         return '<section class="card"><span class="label">Підписи</span><div class="grid2">' + fld(who, 'tech', p.tech) + fld('Посвідчення / č. osvědčení', 'tech_cert', p.tech_cert || '') + '</div>' +
@@ -1153,6 +1176,27 @@
           (p.result === 'ok' ? '<div class="empty" style="background:#F2FAF5;border-color:#2F7D4F"><b>✓ Вирівнювання виконано</b></div>' : '') + buttonsHtml() +
           '<p class="hint">Протокол для клієнта — чеською (Protokol o hydraulickém vyvážení otopné soustavy), з таблицею клапанів і підписами. Його часто просять при дотації на заміну джерела тепла (NZÚ) і при здачі опалення.</p>';
       }
+      function zatopForm() {
+        var dec = 'inputmode="decimal"', days = p.days || (p.days = zatopPlan(p.t_max));
+        var t0 = parseYmd(String(p.screed_date || '')), t1 = parseYmd(String(p.start_date || ''));
+        var age = p.screed_date && p.start_date && !isNaN(t0) && !isNaN(t1) ? Math.round((t1 - t0) / 864e5) : null, early = age != null && /cement/.test(p.screed || '') && age < 21;
+        return '<section class="card"><span class="label">Підлога</span>' + fld('Дата протоколу', 'date', p.date, 'date') + fld('Система (чеською)', 'system', p.system) +
+          fld('Джерело тепла (чеською)', 'source', p.source || '', 'text', 'placeholder="Напр.: tepelné čerpadlo 8 kW"') +
+          '<label class="f">Стяжка<select name="screed">' + SCREEDS.map(function (x) { return '<option value="' + x[0] + '"' + (p.screed === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label>' +
+          '<div class="grid2">' + fld('Стяжку залили', 'screed_date', p.screed_date || '', 'date') + fld('Початок нагріву', 'start_date', p.start_date || '', 'date') + '</div>' +
+          (age != null ? '<span class="small' + (early ? '" style="color:#B42318">Лише ' + age + ' дн. після заливки — цементну стяжку гріють не раніше ніж через 21 день (Wavin: 21–28 днів).' : ' muted">' + age + ' дн. від заливки стяжки.') + '</span>' : '') +
+          '<div class="grid2">' + fld('Тиск у трубах під час заливки, бар', 'p_pour', p.p_pour, 'text', dec) + fld('Найвища подача, °C', 't_max', p.t_max, 'text', dec) + '</div>' +
+          '<button type="button" class="btn sm" data-act="zPlan">Графік під цю подачу</button></section>' +
+          '<section class="section"><span class="label">Температура подачі по днях, °C</span><div class="list">' + days.map(function (x, i) {
+            var d = ymdPlus(p.start_date, i);
+            return '<div class="li bal-row"><div class="bal-head"><b>' + (i + 1) + '</b><span class="grow small muted">' + (d ? shortDate(d) : 'день ' + (i + 1)) + '</span></div>' +
+              '<div class="grid3">' + fld('План', 'd' + i + 'p', x.plan == null ? '' : x.plan, 'text', dec) + fld('Факт', 'd' + i + 'r', x.real == null ? '' : x.real, 'text', dec + ' placeholder="?"') + fld('Примітка', 'd' + i + 'n', x.note || '') + '</div></div>';
+          }).join('') + '</div><span class="hint">Графік: ČSN EN 1264-4 — 3 дні подача 25 °C, потім найвища подача 4 дні; між ними щодня +5 °C (посібник Wavin). Цементну стяжку — не раніше ніж через 21–28 днів, ангідритну — за листом виробника стяжки. Під час заливки труби під тиском (Wavin: 3 бар). Перший нагрів перевіряє систему, а не сушить стяжку: вологість перед укладанням покриття міряє підлогар.</span></section>' +
+          '<label class="check"><input type="checkbox" name="vent"' + (p.vent === '1' ? ' checked' : '') + '> Нагрів проведено: без протікань, усі контури гріють, тиск у нормі</label>' +
+          fld('Примітка (чеською)', 'note', p.note || '', 'textarea') + signHtml('Нагрів провів') +
+          (p.result === 'ok' ? '<div class="empty" style="background:#F2FAF5;border-color:#2F7D4F"><b>✓ Перший нагрів проведено</b></div>' : '') + buttonsHtml() +
+          '<p class="hint">Протокол для клієнта — чеською (Protokol o funkčním zátopu podlahového vytápění), з графіком по днях і підписами. Його просить підлогар перед укладанням покриття.</p>';
+      }
       function testForm() {
         return '<section class="card"><span class="label">Що тиснемо</span><div class="grid2">' + fld('Дата', 'date', p.date, 'date') + fld('Середовище', 'medium', p.medium) + '</div>' +
           fld('Система', 'system', p.system) + fld('Матеріал труб', 'material', p.material) + fld('Частина / поверх (необовʼязково)', 'parts', p.parts || '', 'text', 'placeholder="Напр.: 1. NP, koupelna"') + '</section>' +
@@ -1173,10 +1217,12 @@
         var y = window.scrollY;
         var html = top(PROTO_TITLE[p.kind] || 'Протокол', '#/job/' + id, ((j.client || {}).name || '') + ' · ' + (j.address || ''));
         if (isNew) html += '<div class="chips">' + Object.keys(PROTO_PRESET).map(function (k) { return '<button type="button" class="pill' + (p.preset === k ? ' on' : '') + '" data-act="preset" data-v="' + k + '">' + PROTO_PRESET[k].ua + '</button>'; }).join('') + '</div>';
-        html += '<form id="pf" class="section" onsubmit="return false">' + (bal ? balanceForm() : testForm()) + '</form>';
+        html += '<form id="pf" class="section" onsubmit="return false">' + (zat ? zatopForm() : bal ? balanceForm() : testForm()) + '</form>';
         app.innerHTML = page(html);
         window.scrollTo(0, y);
         padT = signaturePad($('#sgT')); padC = signaturePad($('#sgC'));
+        // the dates of the schedule and the age of the screed follow the dates typed
+        if (zat) $('#pf').addEventListener('change', function (e) { if (['start_date', 'screed_date', 'screed'].indexOf(e.target.name) >= 0) { var ts = padT && padT.dirty ? padT.dataUrl() : null, cs = padC && padC.dirty ? padC.dataUrl() : null; p = collect(); if (ts) p.sign_tech = ts; if (cs) p.sign_client = cs; render(); } });
         if (bal) $('#pf').addEventListener('input', function (e) {
           var m = /^r(\d+)[cs]$/.exec(e.target.name || ''), f = this;
           if (!m) return;
@@ -2609,7 +2655,7 @@
   window.VI = {
     api: api, esc: esc, kc: kc, icon: icon, page: page, top: top, fld: fld, seg: seg, toast: toast, go: go,
     openDlg: openDlg, dlgButtons: dlgButtons, confirmDlg: confirmDlg, shareDlg: shareDlg, dlg: dlg, app: app,
-    setAct: function (a) { ACT = a; }, getAct: function () { return ACT; }, me: function () { return ME; }, calcList: calcList, money: money, shortDate: shortDate, timeOf: timeOf,
+    setAct: function (a) { ACT = a; }, getAct: function () { return ACT; }, me: function () { return ME; }, calcList: calcList, money: money, shortDate: shortDate, timeOf: timeOf, zatopPlan: zatopPlan,
     t: I18N.t, lang: I18N.lang
   };
 

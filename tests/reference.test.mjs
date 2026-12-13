@@ -115,7 +115,8 @@ test("floor on the ground by ČSN EN 12831 + ISO 13370: realistic U_equiv, the w
 
 // Frozen results of every template (Praha, the default U of the tests): a change in the method shows up here first.
 // After a deliberate change, update the numbers and say why in the commit.
-const FROZEN = { f1kk: 1102, f2kk: 1640, f31p: 2230, hb4: 5193, h2f: 6866 };
+// 2026-12: ventilation by ČSN EN 12831-1 — 0 in ancillary rooms without a window, transfer air into a windowless bathroom (was 0,5 everywhere).
+const FROZEN = { f1kk: 1033, f2kk: 1480, f31p: 1981, hb4: 5057, h2f: 6866 };
 test("templates: the heat loss of each one stays where it was (regression lock)", () => {
   const Ut = { wall: 0.3, win: 1.2, door: 1.5, roof: 0.2, floor: 0.4, inner: 1.0 };
   const got = {};
