@@ -91,12 +91,53 @@
     return p.o === 'h' ? { x: t, y: p.c - p.n * inset } : { x: p.c - p.n * inset, y: t };
   }
   function opsOf(room) { return (room.op || []).filter(function (o) { return o && num(o.w, 0) > 0; }); }
-  // parts of openings that sit on a wall piece
+  // parts of openings that sit on a wall piece; on a wall between two rooms also the door the other room keeps
+  // (a door between rooms is stored once, in the room it opens into) → { op, a, b, len, shared, owner }
   function opsOn(room, p) {
-    return opsOf(room).filter(function (o) { return o.k === p.key; }).map(function (o) {
+    var out = opsOf(room).filter(function (o) { return o.k === p.key; }).map(function (o) {
       var a = p.sa + num(o.pos, 0), b = a + num(o.w, 0), len = ov(a, b, p.a, p.b);
       return len > EPS ? { op: o, a: Math.max(a, p.a), b: Math.min(b, p.b), len: len } : null;
     }).filter(Boolean);
+    if (p.kind === 'room' && p.room) opsOf(p.room).forEach(function (o) {
+      var g = rects(p.room)[Number(String(o.k).charAt(0))];
+      if (!g) return;
+      var sd = side(g, String(o.k).charAt(1));
+      if (!faces(p, sd, TOL)) return;
+      var a = sd.a + num(o.pos, 0), b = a + num(o.w, 0), len = ov(a, b, p.a, p.b);
+      if (len > EPS) out.push({ op: o, a: Math.max(a, p.a), b: Math.min(b, p.b), len: len, shared: true, owner: p.room });
+    });
+    return out;
+  }
+  // the room on the other side of an opening and its facing side: null when the opening is in an outer wall
+  function opOther(room, op, all) {
+    var g = rects(room)[Number(String(op.k).charAt(0))];
+    if (!g) return null;
+    var sd = side(g, String(op.k).charAt(1)), a = sd.a + num(op.pos, 0), b = a + num(op.w, 0), best = null;
+    (all || []).forEach(function (o) {
+      if (o === room || lev(o) !== lev(room) || !hasGeo(o)) return;
+      rects(o).forEach(function (h, j) {
+        SIDES.forEach(function (s2) {
+          var sd2 = side(h, s2);
+          if (!faces(sd, sd2, TOL)) return;
+          var len = ov(a, b, sd2.a, sd2.b);
+          if (len > EPS && (!best || len > best.len)) best = { room: o, key: j + s2, sd: sd2, side: sd, len: len };
+        });
+      });
+    });
+    return best;
+  }
+  // doors between rooms, each once: [{ room (it opens into), other, op, w }]
+  function innerDoors(all) {
+    var out = [];
+    (all || []).forEach(function (r) {
+      if (!hasGeo(r)) return;
+      opsOf(r).forEach(function (o) {
+        if ((o.t || 'win') !== 'door') return;
+        var x = opOther(r, o, all);
+        if (x) out.push({ room: r, other: x.room, op: o, w: num(o.w, 0) });
+      });
+    });
+    return out;
   }
 
   // ---------- what is behind a wall / ceiling / floor ----------
@@ -1143,9 +1184,11 @@
         else if (cls === 'nb' || cls === 'nb15' || cls === 'none') st = 'stroke="#8A929C" stroke-width="3"';
         else st = 'stroke="#8A929C" stroke-width="3" stroke-dasharray="6 4"';
         svg.push('<line x1="' + X(a.x) + '" y1="' + Y(a.y) + '" x2="' + X(b.x) + '" y2="' + Y(b.y) + '" ' + st + ' stroke-linecap="square"/>');
-        if (o.mode === 'open' && p.kind === 'free') svg.push('<line data-wall="' + esc(r.id) + '|' + p.key + '" x1="' + X(a.x) + '" y1="' + Y(a.y) + '" x2="' + X(b.x) + '" y2="' + Y(b.y) + '" stroke="transparent" stroke-width="22" style="cursor:pointer"/>');
+        if (o.mode === 'open' && p.kind !== 'self') svg.push('<line data-wall="' + esc(r.id) + '|' + p.key + '" x1="' + X(a.x) + '" y1="' + Y(a.y) + '" x2="' + X(b.x) + '" y2="' + Y(b.y) + '" stroke="transparent" stroke-width="22" style="cursor:pointer"/>');
       });
-      // windows and doors
+    });
+    // windows and doors — after all walls, so a door between rooms cuts the walls of both
+    list.forEach(function (r) {
       opsOf(r).forEach(function (op) {
         var g = rects(r)[Number(String(op.k).charAt(0))] , sd;
         if (!g) return;
@@ -1156,19 +1199,24 @@
         var isH = sd.o === 'h', x0 = Math.min(X(A.x), X(B.x)), y0 = Math.min(Y(A.y), Y(B.y));
         var rw = isH ? Math.abs(X(B.x) - X(A.x)) : th, rh = isH ? th : Math.abs(Y(B.y) - Y(A.y));
         var rx = isH ? x0 : X(A.x) - th / 2, ry = isH ? Y(A.y) - th / 2 : y0;
+        // a door to the next room: the opening goes through the whole wall, up to the line of the other room
+        var oth = opOther(r, op, all), gap = oth ? Math.max(0, (oth.sd.c - sd.c) * sd.n) * s : 0;
+        if (gap > 0) { if (isH) { rh += gap; if (sd.n < 0) ry -= gap; } else { rw += gap; if (sd.n < 0) rx -= gap; } }
         var hit = o.mode === 'open' ? ' data-op="' + esc(r.id) + '|' + esc(op.id) + '" style="cursor:pointer"' : '';
         svg.push('<g' + hit + '>');
         svg.push('<rect x="' + r2(rx) + '" y="' + r2(ry) + '" width="' + r2(rw) + '" height="' + r2(rh) + '" fill="#fff" stroke="none"/>');
+        if (gap > th) svg.push('<path d="' + (isH ? 'M' + r2(rx) + ' ' + r2(ry + th / 2) + 'V' + r2(ry + rh - th / 2) + 'M' + r2(rx + rw) + ' ' + r2(ry + th / 2) + 'V' + r2(ry + rh - th / 2)
+          : 'M' + r2(rx + th / 2) + ' ' + r2(ry) + 'H' + r2(rx + rw - th / 2) + 'M' + r2(rx + th / 2) + ' ' + r2(ry + rh) + 'H' + r2(rx + rw - th / 2)) + '" stroke="' + C.ink + '" stroke-width="1.3"/>');
         if (t === 'win' || t === 'bdoor') {
           svg.push(isH ? '<path d="M' + r2(rx) + ' ' + r2(ry) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh / 2) + 'H' + r2(rx + rw) + '" stroke="' + C.blue + '" stroke-width="1.2" fill="none"/>'
             : '<path d="M' + r2(rx) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw / 2) + ' ' + r2(ry) + 'V' + r2(ry + rh) + '" stroke="' + C.blue + '" stroke-width="1.2" fill="none"/>');
           svg.push('<path d="' + (isH ? 'M' + r2(rx) + ' ' + r2(ry) + 'V' + r2(ry + rh) + 'M' + r2(rx + rw) + ' ' + r2(ry) + 'V' + r2(ry + rh) : 'M' + r2(rx) + ' ' + r2(ry) + 'H' + r2(rx + rw) + 'M' + r2(rx) + ' ' + r2(ry + rh) + 'H' + r2(rx + rw)) + '" stroke="' + C.ink + '" stroke-width="1.2"/>');
         }
         if (t === 'door' || t === 'bdoor') {
-          // the leaf opens into the room: hinge at the start of the opening, swing as a quarter circle
-          var w = (a1 - a0) * s, inx = isH ? 0 : -sd.n, iny = isH ? -sd.n : 0;
-          var hx = X(A.x), hy = Y(A.y), ex = hx + inx * w, ey = hy + iny * w, bx = X(B.x), by = Y(B.y);
-          var sweep = (isH ? (sd.n < 0 ? 0 : 1) : (sd.n < 0 ? 1 : 0));
+          // the leaf opens into the room: hinge at the start of the opening (op.hr — at its end), swing as a quarter circle
+          var w = (a1 - a0) * s, inx = isH ? 0 : -sd.n, iny = isH ? -sd.n : 0, H0 = op.hr ? B : A, H1 = op.hr ? A : B;
+          var hx = X(H0.x), hy = Y(H0.y), ex = hx + inx * w, ey = hy + iny * w, bx = X(H1.x), by = Y(H1.y);
+          var sweep = (isH ? (sd.n < 0 ? 0 : 1) : (sd.n < 0 ? 1 : 0)) ^ (op.hr ? 1 : 0);
           svg.push('<path d="M' + r2(hx) + ' ' + r2(hy) + 'L' + r2(ex) + ' ' + r2(ey) + 'A' + r2(w) + ' ' + r2(w) + ' 0 0 ' + sweep + ' ' + r2(bx) + ' ' + r2(by) + '" fill="none" stroke="' + C.ink + '" stroke-width="1" stroke-opacity=".7"/>');
         }
         svg.push('</g>');
@@ -1423,7 +1471,10 @@
     }
     function opening(r, p, q, band) {
       var op = q.op, t = op.t || 'win', A = pt(p, q.a), B = pt(p, q.b), th = band ? wt : 0.12;
-      var Ao = pt(p, q.a, band ? -wt : -th / 2), Bo = pt(p, q.b, band ? -wt : -th / 2), Ai = band ? A : pt(p, q.a, th / 2), Bi = band ? B : pt(p, q.b, th / 2);
+      // a door to the next room: the jambs reach the line of the other room's wall
+      var oth = band ? null : opOther(r, op, all), gp = oth ? Math.max(0, (oth.sd.c - p.c) * p.n) : 0, thick = gp >= th / 2;
+      var out = band ? -wt : thick ? -gp : -th / 2, inn = band || thick ? 0 : th / 2;
+      var Ao = pt(p, q.a, out), Bo = pt(p, q.b, out), Ai = pt(p, q.a, inn), Bi = pt(p, q.b, inn);
       line('A-OTVORY', Ai, Ao); line('A-OTVORY', Bi, Bo);
       if (t === 'win' || t === 'bdoor') {
         [0.35, 0.65].forEach(function (k) { line('A-OTVORY', { x: Ai.x + (Ao.x - Ai.x) * k, y: Ai.y + (Ao.y - Ai.y) * k }, { x: Bi.x + (Bo.x - Bi.x) * k, y: Bi.y + (Bo.y - Bi.y) * k }); });
@@ -1438,7 +1489,7 @@
           var d = ((angE - angB) % 360 + 360) % 360;
           if (d <= 180) arc('A-OTVORY', H, w, angB, angE); else arc('A-OTVORY', H, w, angE, angB);
         };
-        if (q.b - q.a > 1.25) { var M = pt(p, (q.a + q.b) / 2); leaf(A, M); leaf(B, M); } else leaf(A, B);
+        if (q.b - q.a > 1.25) { var M = pt(p, (q.a + q.b) / 2); leaf(A, M); leaf(B, M); } else if (op.hr) leaf(B, A); else leaf(A, B);
       }
       // the size of the opening: outside the building at outer walls, beside the wall inside
       text('POPIS', pt(p, (q.a + q.b) / 2, band ? -(wt + 0.22) : 0.25), (t === 'win' ? 'O ' : 'D ') + Math.round(num(op.w, 0) * 1000) + (num(op.h, 0) > 0 ? '/' + Math.round(num(op.h, 0) * 1000) : ''), 0.1, 'middle', p.o === 'v' ? 90 : 0);
@@ -1459,7 +1510,7 @@
           var ops = opsOn(r, p), segs = solid(p, ops);
           if (p.kind === 'room') {
             segs.forEach(function (sg) { var a = pt(p, sg[0]), b = pt(p, sg[1]); if (once([a.x, a.y, b.x, b.y].map(f).join(','))) line('A-STENA-VNITR', a, b); });
-            ops.forEach(function (q) { opening(r, p, q, false); });
+            ops.forEach(function (q) { if (!q.shared) opening(r, p, q, false); });   // a door between rooms — once, from the room it opens into
             return;
           }
           var cls = (r.ext && r.ext[p.key]) || 'out', ly = WALL_OUT[cls] ? 'A-STENA-OBVOD' : 'A-STENA-SOUSED';
@@ -1809,7 +1860,7 @@
 
   root.VI_PLAN = {
     TOL: TOL, SIDES: SIDES, EXT: EXT, TEMPLATES: TEMPLATES, MAP: MAP, C: C,
-    num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
+    num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn, opOther: opOther, innerDoors: innerDoors,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
     thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath, floorLoops: floorLoops, bandLine: bandLine, radSnap: radSnap, radFit: radFit,
     airLoss: airLoss, ventRole: ventRole, nOwn: nOwn,

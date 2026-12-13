@@ -442,6 +442,59 @@ test("DXF: a door swing is a quarter circle at the hinge; an L-shaped room has n
   assert.equal(ents.filter((e) => e.type === "LINE" && e.g.some((x) => x[0] === 8 && x[1] === "A-STENA-VNITR")).length, 0, "the two rectangles of one room have no wall between them");
 });
 
+test("a door between rooms: kept once in the room it opens into, seen from both sides — heat loss, heaters, drawing and DXF", () => {
+  // inside sizes: a 15 cm wall between the hall and the bathroom; the door opens into the hall
+  const hall = room("Předsíň", 0, 0, 4, 2, { t: 15, op: [{ id: "d", k: "0b", pos: 1, w: 0.7, h: 1.97, t: "door" }] });
+  const bath = room("Koupelna", 0, 2.15, 4, 2.5, { t: 24 });
+  const all = [hall, bath];
+  const x = VP.opOther(hall, hall.op[0], all);
+  assert.equal(x.room, bath);
+  assert.equal(x.key, "0t");
+  near(x.len, 0.7, 1e-9);
+  assert.equal(VP.opOther(bath, { k: "0b", pos: 1, w: 1 }, all), null, "the outer wall has no room behind it");
+  const inner = VP.innerDoors(all);
+  assert.equal(inner.length, 1);
+  assert.deepEqual([inner[0].room.id, inner[0].other.id, inner[0].w], ["Předsíň", "Koupelna", 0.7]);
+  // the bathroom's wall to the hall carries the hall's door
+  const pb = VP.pieces(bath, all).find((p) => p.kind === "room");
+  const on = VP.opsOn(bath, pb);
+  assert.equal(on.length, 1);
+  assert.deepEqual([on[0].shared, on[0].owner.id, VP.r2(on[0].a), VP.r2(on[0].b)], [true, "Předsíň", 1, 1.7]);
+  assert.equal(VP.opsOn(hall, VP.pieces(hall, all).find((p) => p.kind === "room"))[0].shared, undefined, "in the hall it is its own door");
+  // heat loss of the warmer bathroom: the door at U door, the wall to the hall smaller by the door (24 → 15 °C, Δθ 9 K)
+  const q = VP.loss(bath, house(all));
+  const door = q.items.find((i) => i.el === "door"), wall = q.items.find((i) => i.el === "wall" && i.cls === "int");
+  near(door.A, 0.7 * 1.97, 1e-9);
+  near(door.q, 0.7 * 1.97 * 1.5 * 9, 1e-6);
+  near(wall.A, 4 * 2.8 - 0.7 * 1.97, 1e-9);
+  // a heater dragged into the door: moved along the wall out of it (5 cm off the jamb)
+  const sn = VP.radSnap(bath, all, { x: 1.3, y: 2.3 });
+  assert.equal(sn.p.kind, "room");
+  near(sn.t, 1.75 + 0.6, 1e-9);
+  // the drawing: the door after all walls, its opening through the whole wall up to the bathroom's line
+  const svg = VP.drawPlan(all, { level: 0, width: 400, mode: "open" });
+  const s = Number(svg.match(/data-k="([\d.]+),/)[1]);
+  assert.equal((svg.match(/data-op="Předsíň\|d"/g) || []).length, 1);
+  assert.ok(svg.lastIndexOf('stroke-linecap="square"') < svg.indexOf('data-op="'), "no wall line drawn over the door");
+  const rh = Number(svg.slice(svg.indexOf('data-op="')).match(/<rect [^>]*height="([\d.]+)"/)[1]);
+  near(rh, 6 + 0.15 * s, 0.02);
+  assert.ok((svg.match(/data-wall="/g) || []).length >= 8, "the walls between rooms can be tapped too");
+  // DXF: one swing, the jambs from the hall's wall line to the bathroom's (150 mm), the walls of both rooms open there
+  const dxf = (rooms) => readDxf(VP.toDxf(rooms, [{ level: 0, title: "P", lines: [], marks: [] }], { ctx: { wt: 0.3 } })).ents;
+  const ents = dxf(all), on8 = (ly) => ents.filter((e) => e.g.some((g) => g[0] === 8 && g[1] === ly));
+  const g = (e) => Object.fromEntries(e.g.map(([k, v]) => [k, Number(v)]));
+  assert.equal(ents.filter((e) => e.type === "ARC").length, 1, "the door is drawn once");
+  const jambs = on8("A-OTVORY").filter((e) => e.type === "LINE").map(g).map((e) => Math.hypot(e[11] - e[10], e[21] - e[20])).filter((l) => l < 500);
+  assert.deepEqual(jambs.map(Math.round), [150, 150]);
+  assert.equal(on8("A-STENA-VNITR").length, 4, "both wall lines are cut by the door");
+  // hinge on the other jamb: the swing turns round the other end of the opening
+  const c0 = g(ents.find((e) => e.type === "ARC"))[10];
+  hall.op[0].hr = true;
+  const c1 = g(dxf(all).find((e) => e.type === "ARC"))[10];
+  near(c1 - c0, 700, 0.5);
+  assert.notEqual(VP.drawPlan(all, { level: 0, width: 400 }), svg.replace(/ data-op="[^"]*" style="cursor:pointer"/g, ""));
+});
+
 test("DXF text: everything outside ASCII becomes \\U+XXXX, line breaks become spaces", () => {
   assert.equal(VP.dxfText("Žluťoučký kůň"), "\\U+017Dlu\\U+0165ou\\U+010Dk\\U+00FD k\\U+016F\\U+0148");
   assert.equal(VP.dxfText("a\nb"), "a b");
