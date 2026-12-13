@@ -1,6 +1,6 @@
 // Client-facing pages (Czech) for the advance invoice (zálohová faktura) and the credit note (dobropis).
 // Opened from the link the plumber sends; the client can pay by QR, print or save as PDF.
-import { esc, kc, czDate, brandOf, firmBlock, BASE_CSS, spayd } from "./public-act.js";
+import { esc, kc, czDate, brandOf, firmBlock, clientIds, billAddr, workPlace, BASE_CSS, spayd } from "./public-act.js";
 
 const page = (title, s, body, qr) => `<!doctype html>
 <html lang="cs"><head><meta charset="utf-8">
@@ -28,8 +28,8 @@ ${qr ? `<script src="/app/vendor/qrcode.js"></script><script>
 </body></html>`;
 
 const parties = (job, client) => `<section class="card grid">
-  <div><h2>Odběratel</h2><b>${esc(client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div><div class="muted">${esc(client?.phone || "")}</div></div>
-  <div><h2>Zakázka</h2><b>${esc(job.title || "")}</b><div class="muted">${job.start_at ? "Termín: " + czDate(job.start_at) : ""}</div></div>
+  <div><h2>Odběratel</h2><b>${esc(client?.name || "")}</b>${clientIds(client)}<div>${esc(billAddr(job, client))}</div><div class="muted">${esc(client?.phone || "")}</div></div>
+  <div><h2>Zakázka</h2><b>${esc(job.title || "")}</b>${workPlace(job, client)}<div class="muted">${job.start_at ? "Termín: " + czDate(job.start_at) : ""}</div></div>
 </section>`;
 
 // Záloha: a request for an advance payment. Not a tax document; the final invoice deducts it once it is paid.

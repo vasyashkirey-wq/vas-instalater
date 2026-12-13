@@ -22,6 +22,11 @@ const ascii = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").re
 
 const brandOf = (s) => (/^#[0-9a-fA-F]{6}$/.test(s.brand || "") ? s.brand : "#C2410C");
 const logoOf = (s) => (/^data:image\/(png|jpeg|webp);base64,/.test(s.logo || "") ? `<img class="logo" src="${s.logo}" alt="${esc(s.firm || "Logo")}">` : "");
+// IČO and DIČ under the client's name when the client is a firm (empty for a private person)
+const clientIds = (c) => (c && (c.ico || c.dic) ? `<div>${[c.ico ? `IČO: ${esc(c.ico)}` : "", c.dic ? `DIČ: ${esc(c.dic)}` : ""].filter(Boolean).join(" · ")}</div>` : "");
+// The address under Odběratel: a firm — its registered seat (the place of the work goes under Zakázka); a person — where we worked
+const billAddr = (job, c) => (c && c.ico ? c.address || job.address : job.address || c?.address) || "";
+const workPlace = (job, c) => (c && c.ico && c.address && job.address && job.address !== c.address ? `<div class="muted">Místo plnění: ${esc(job.address)}</div>` : "");
 const firmBlock = (s) => `<div class="firm">${logoOf(s)}<div><h1>${esc(s.firm || "Váš Instalatér")}</h1>
     <div class="muted">${esc(s.owner_name || "")}${s.ico ? ` · IČO ${esc(s.ico)}` : ""}</div>
     <div class="muted">${esc(s.address || "")}</div>
@@ -154,8 +159,8 @@ details table{margin-top:6px}
 </section>
 
 <section class="card grid">
-  <div><h2>Odběratel</h2><b>${esc(client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div><div class="muted">${esc(client?.phone || "")}</div></div>
-  <div><h2>Zakázka</h2><b>${esc(job.title || "")}</b><div class="muted">${job.start_at ? (isRozpocet ? "Termín: " : "Provedeno: ") + czDate(job.start_at) : ""}</div></div>
+  <div><h2>Odběratel</h2><b>${esc(client?.name || "")}</b>${clientIds(client)}<div>${esc(billAddr(job, client))}</div><div class="muted">${esc(client?.phone || "")}</div></div>
+  <div><h2>Zakázka</h2><b>${esc(job.title || "")}</b>${workPlace(job, client)}<div class="muted">${job.start_at ? (isRozpocet ? "Termín: " : "Provedeno: ") + czDate(job.start_at) : ""}</div></div>
 </section>
 
 ${choose ? variantsHtml : `<section class="card">
@@ -355,7 +360,7 @@ dt{color:#5B6470}dd{margin:0;font-weight:600}
   <div style="text-align:right"><div style="font-weight:800;font-size:18px">${title}</div><div class="muted">${norm}</div><div class="muted">Datum: ${czDate(p.date)}</div></div>
 </section>
 <section class="card grid">
-  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div></div>
+  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b>${clientIds(client)}<div>${esc(job.address || client?.address || "")}</div></div>
   <div><h2>Zkoušená část</h2><dl>
     <dt>Systém</dt><dd>${esc(p.system || (water ? "studená a teplá voda" : "otopná soustava"))}</dd>
     <dt>Materiál</dt><dd>${esc(p.material || "")}</dd>
@@ -417,7 +422,7 @@ tfoot td{font-weight:800;border-top:2px solid #15202B;border-bottom:0}
   <div style="text-align:right"><div style="font-weight:800;font-size:18px">${title}</div><div class="muted">dle ČSN EN 14336 a ČSN 06 0310</div><div class="muted">Datum: ${czDate(p.date)}</div></div>
 </section>
 <section class="card grid">
-  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div></div>
+  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b>${clientIds(client)}<div>${esc(job.address || client?.address || "")}</div></div>
   <div><h2>Otopná soustava</h2><dl>
     <dt>Soustava</dt><dd>${esc(p.system || "otopná soustava")}</dd>
     ${p.source ? `<dt>Zdroj tepla</dt><dd>${esc(p.source)}</dd>` : ""}
@@ -491,7 +496,7 @@ dt{color:#5B6470}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
   <div style="text-align:right"><div style="font-weight:800;font-size:18px">${title}</div><div class="muted">dle ČSN EN 1264-4</div><div class="muted">Datum: ${czDate(p.date)}</div></div>
 </section>
 <section class="card grid">
-  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div></div>
+  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b>${clientIds(client)}<div>${esc(job.address || client?.address || "")}</div></div>
   <div><h2>Podlahové vytápění</h2><dl>
     <dt>Soustava</dt><dd>${esc(p.system || "podlahové vytápění")}</dd>
     ${p.source ? `<dt>Zdroj tepla</dt><dd>${esc(p.source)}</dd>` : ""}
@@ -516,4 +521,4 @@ dt{color:#5B6470}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 }
 
 // Shared with the calculation report (shared/calc-report.js) and the záloha and dobropis pages (shared/money-docs.js)
-export { esc, kc, czDate, czDateTime, plusDays, brandOf, firmBlock, BASE_CSS };
+export { esc, kc, czDate, czDateTime, plusDays, brandOf, firmBlock, clientIds, billAddr, workPlace, BASE_CSS };

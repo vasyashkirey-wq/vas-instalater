@@ -12,6 +12,7 @@ import { LEAD_SOURCES } from "../../../shared/lead-source.js";
 import { cleanJpeg } from "../../../shared/jpeg-clean.js";
 import { invalidateShowcase, isPublicPhoto } from "../../../shared/showcase.js";
 import { renderDeposit, renderCredit } from "../../../shared/money-docs.js";
+import { icoNorm, icoValid, dicNorm, dicValid } from "../../../shared/firm-id.js";
 import Anthropic from "@anthropic-ai/sdk";
 
 const DAY = 86400000;
@@ -1126,9 +1127,9 @@ route("GET", "clients", async ({ env, url }) => {
   const { results } = await env.DB.prepare(
     `SELECT c.*, (SELECT COUNT(*) FROM jobs j WHERE j.client_id = c.id AND j.status != 'cancel' AND j.deleted_at IS NULL) AS jobs_count,
        (SELECT MAX(COALESCE(j.start_at, j.created_at)) FROM jobs j WHERE j.client_id = c.id AND j.deleted_at IS NULL) AS last_job
-     FROM clients c WHERE ? = '' OR c.name LIKE ? OR c.phone LIKE ? OR c.address LIKE ?
+     FROM clients c WHERE ? = '' OR c.name LIKE ? OR c.phone LIKE ? OR c.address LIKE ? OR c.ico LIKE ?
      ORDER BY last_job DESC NULLS LAST, c.id DESC LIMIT 200`
-  ).bind(q, like, like, like).all();
+  ).bind(q, like, like, like, like).all();
   return json(results);
 });
 
@@ -1140,11 +1141,30 @@ route("GET", "clients/:id", async ({ env, user, params }) => {
   return json(c);
 });
 
+// --- a firm as a client: IČO and DIČ (checks in shared/firm-id.js) ---
+// {ico, dic} with the clean values (null — cleared), only for the fields sent; {error} if one is wrong
+function firmIds(b) {
+  const out = {};
+  if ("ico" in b) {
+    const ico = icoNorm(b.ico);
+    if (ico && !icoValid(ico)) return { error: "IČO має 8 цифр, і остання з них контрольна — перевірте, чи немає помилки" };
+    out.ico = ico || null;
+  }
+  if ("dic" in b) {
+    const dic = dicNorm(b.dic);
+    if (dic && !dicValid(dic)) return { error: "DIČ пишеться як CZ і 8–10 цифр, наприклад CZ12345678" };
+    out.dic = dic || null;
+  }
+  return out;
+}
+
 route("POST", "clients", async ({ env, user, request }) => {
   const b = await body(request);
   if (!str(b.name)) return fail(400, "Вкажіть імʼя");
-  const c = await env.DB.prepare("INSERT INTO clients(name, phone, phone_digits, email, address, note) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
-    .bind(str(b.name, 120), str(b.phone, 40), digits(b.phone), str(b.email, 120), str(b.address, 200), str(b.note, 1000)).first();
+  const ids = firmIds(b);
+  if (ids.error) return fail(400, ids.error);
+  const c = await env.DB.prepare("INSERT INTO clients(name, phone, phone_digits, email, address, note, ico, dic) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .bind(str(b.name, 120), str(b.phone, 40), digits(b.phone), str(b.email, 120), str(b.address, 200), str(b.note, 1000), ids.ico || null, ids.dic || null).first();
   await audit(env.DB, user, "client.create", "client", c.id, `Додав клієнта ${str(b.name, 120)}`);
   return json({ id: c.id });
 });
@@ -1154,16 +1174,65 @@ route("PATCH", "clients/:id", async ({ env, user, request, params }) => {
   const before = await env.DB.prepare("SELECT * FROM clients WHERE id = ?").bind(params.id).first();
   if (!before) return fail(404, "Клієнта не знайдено");
   const cols = { name: 120, phone: 40, email: 120, address: 200, note: 1000, lang: 4 };
-  const LABEL = { name: "імʼя", phone: "телефон", email: "e-mail", address: "адреса", note: "нотатка", lang: "мова SMS" };
+  const LABEL = { name: "імʼя", phone: "телефон", email: "e-mail", address: "адреса", note: "нотатка", lang: "мова SMS", ico: "IČO", dic: "DIČ" };
+  const ids = firmIds(b);
+  if (ids.error) return fail(400, ids.error);
+  if ("name" in b && !str(b.name)) return fail(400, "Вкажіть імʼя");
   const set = [], args = [], changed = [];
   for (const [k, max] of Object.entries(cols)) if (k in b) {
     set.push(`${k} = ?`); args.push(str(b[k], max));
     if ((str(b[k], max) || "") !== (before[k] || "")) changed.push(LABEL[k]);
   }
+  for (const k of ["ico", "dic"]) if (k in ids) {
+    set.push(`${k} = ?`); args.push(ids[k]);
+    if ((ids[k] || "") !== (before[k] || "")) changed.push(LABEL[k]);
+  }
   if ("phone" in b) { set.push("phone_digits = ?"); args.push(digits(b.phone)); }
   if (set.length) await env.DB.prepare(`UPDATE clients SET ${set.join(", ")} WHERE id = ?`).bind(...args, params.id).run();
   if (changed.length) await audit(env.DB, user, "client.update", "client", before.id, `Змінив дані клієнта ${before.name}: ${changed.join(", ")}`);
   return json({ ok: true });
+});
+
+// A firm by its IČO in ARES, the state register of businesses (free, no key): name, seat, DIČ, whether it pays VAT.
+// ARES_BASE_URL is only for the automatic tests (a local stand-in for ARES).
+const ARES_URL = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest";
+function aresAddress(d) {
+  const s = d.sidlo || {};
+  if (s.textovaAdresa) return s.textovaAdresa;
+  const num = [s.cisloDomovni, s.cisloOrientacni ? String(s.cisloOrientacni) + (s.cisloOrientacniPismeno || "") : ""].filter(Boolean).join("/");
+  const street = [s.nazevUlice || s.nazevCastiObce || "", num].filter(Boolean).join(" ");
+  const town = [s.psc ? String(s.psc).replace(/^(\d{3})(\d{2})$/, "$1 $2") : "", s.nazevObce || ""].filter(Boolean).join(" ");
+  const line = [street, town].filter(Boolean).join(", ");
+  if (line) return line;
+  const a = d.adresaDorucovaci || {};
+  return [a.radekAdresy1, a.radekAdresy2, a.radekAdresy3].filter(Boolean).join(", ");
+}
+route("GET", "ares", async ({ env, user, url }) => {
+  const ico = icoNorm(url.searchParams.get("ico"));
+  if (!icoValid(ico)) return fail(400, "IČO має 8 цифр, і остання з них контрольна — перевірте, чи немає помилки");
+  if (!(await allow(env.DB, `ares:user:${user.id}`, 60, 3600))) return fail(429, "Забагато пошуків за годину. Спробуйте пізніше або впишіть дані вручну.");
+  let r;
+  try {
+    r = await fetch(`${env.ARES_BASE_URL || ARES_URL}/ekonomicke-subjekty/${ico}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+  } catch (e) {
+    console.log("ares failed", e && e.message);
+    return fail(502, "ARES зараз не відповідає. Спробуйте за хвилину або впишіть дані вручну.");
+  }
+  if (r.status === 404) return fail(404, `Фірми з IČO ${ico} в ARES немає`);
+  if (r.status === 400) return fail(400, "ARES не прийняв цей IČO — перевірте цифри");
+  const d = r.ok ? await r.json().catch(() => null) : null;
+  if (!d || !d.obchodniJmeno) {
+    console.log("ares bad answer", r.status);
+    return fail(502, "ARES зараз не відповідає. Спробуйте за хвилину або впишіть дані вручну.");
+  }
+  return json({
+    ico: String(d.ico || ico),
+    name: String(d.obchodniJmeno).slice(0, 120),
+    address: aresAddress(d).slice(0, 200),
+    dic: d.dic ? String(d.dic).toUpperCase() : null,
+    vat: d.seznamRegistraci?.stavZdrojeDph === "AKTIVNI",
+    closed: d.datumZaniku ? String(d.datumZaniku).slice(0, 10) : null
+  });
 });
 
 // --- equipment & service reminders ---
@@ -1566,28 +1635,29 @@ route("GET", "export", async ({ env, user, url }) => {
     const dd = await dueDays(env);
     const METHOD = { qr: "QR platba", cash: "hotově", card: "kartou", transfer: "převodem" };
     const { results } = await env.DB.prepare(
-      `SELECT j.*, ${CREDIT_COLS}, c.name AS client_name, c.phone AS client_phone, c.email AS client_email, c.address AS client_address FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+      `SELECT j.*, ${CREDIT_COLS}, c.name AS client_name, c.ico AS client_ico, c.dic AS client_dic, c.phone AS client_phone, c.email AS client_email, c.address AS client_address FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
        WHERE j.deleted_at IS NULL AND j.invoice_no IS NOT NULL AND j.status IN ('done', 'paid') AND substr(j.done_at, 1, ?) = ? ORDER BY j.done_at, j.invoice_no`
     ).bind(len, period).all();
-    const who = (j) => [j.client_name || "", j.client_phone || "", j.client_email || "", j.address || j.client_address || ""];
+    // a firm — its seat, a person — where we worked (the same as on the invoice)
+    const who = (j) => [j.client_name || "", j.client_ico || "", j.client_dic || "", j.client_phone || "", j.client_email || "", (j.client_ico ? j.client_address || j.address : j.address || j.client_address) || ""];
     // One row per document: invoices; paid zálohy (by the day they were paid); dobropisy (by the day they were issued)
     const docs = results.map((j) => ({ day: j.done_at, row: [j.invoice_no, czDay(j.done_at), czDay(addDaysIso(j.done_at, dd)), czDay(j.paid_at), METHOD[j.paid_method] || "", ...who(j),
       j.title || "", j.work_total, j.mat_total, j.work_total + j.mat_total, j.status === "paid" ? "zaplaceno" : "nezaplaceno",
       "faktura", j.deposit_paid_at ? j.deposit : "", j.credited || "", ""] }));
     const deps = (await env.DB.prepare(
-      `SELECT j.*, c.name AS client_name, c.phone AS client_phone, c.email AS client_email, c.address AS client_address FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
+      `SELECT j.*, c.name AS client_name, c.ico AS client_ico, c.dic AS client_dic, c.phone AS client_phone, c.email AS client_email, c.address AS client_address FROM jobs j LEFT JOIN clients c ON c.id = j.client_id
        WHERE j.deleted_at IS NULL AND j.deposit_paid_at IS NOT NULL AND j.deposit > 0 AND substr(j.deposit_paid_at, 1, ?) = ?`
     ).bind(len, period).all()).results;
     for (const j of deps) docs.push({ day: j.deposit_paid_at, row: [j.deposit_no, czDay(j.deposit_at), czDay(j.deposit_due), czDay(j.deposit_paid_at), METHOD[j.deposit_method] || "", ...who(j),
       `Záloha: ${j.title || ""}`, "", "", j.deposit, "zaplaceno", "zálohová faktura", "", "", j.invoice_no || ""] });
     const crs = (await env.DB.prepare(
-      `SELECT cn.*, j.invoice_no, j.title, j.address, c.name AS client_name, c.phone AS client_phone, c.email AS client_email, c.address AS client_address
+      `SELECT cn.*, j.invoice_no, j.title, j.address, c.name AS client_name, c.ico AS client_ico, c.dic AS client_dic, c.phone AS client_phone, c.email AS client_email, c.address AS client_address
        FROM credit_notes cn JOIN jobs j ON j.id = cn.job_id LEFT JOIN clients c ON c.id = j.client_id WHERE j.deleted_at IS NULL AND substr(cn.created_at, 1, ?) = ?`
     ).bind(len, period).all()).results;
     for (const c of crs) docs.push({ day: c.created_at, row: [c.no, czDay(c.created_at), "", czDay(c.refund_at), c.refund_method ? METHOD[c.refund_method] || "" : "", ...who(c),
       `Dobropis: ${c.reason}`, "", "", -c.amount, c.refund_at ? `vráceno ${c.refund_amount} Kč` : "", "dobropis", "", "", c.invoice_no || ""] });
     docs.sort((a, b) => String(a.day).localeCompare(String(b.day)));
-    rows = [["Číslo faktury", "Datum vystavení", "Datum splatnosti", "Datum úhrady", "Způsob úhrady", "Odběratel", "Telefon", "E-mail", "Adresa", "Zakázka", "Práce Kč", "Materiál Kč", "Celkem Kč", "Stav",
+    rows = [["Číslo faktury", "Datum vystavení", "Datum splatnosti", "Datum úhrady", "Způsob úhrady", "Odběratel", "IČO", "DIČ", "Telefon", "E-mail", "Adresa", "Zakázka", "Práce Kč", "Materiál Kč", "Celkem Kč", "Stav",
       "Typ dokladu", "Odečtena záloha Kč", "Dobropisy Kč", "K faktuře"]].concat(docs.map((d) => d.row));
   } else {
     const CAT_CZ = { fuel: "Pohonné hmoty", car: "Auto (servis, pneu, STK)", tool: "Nářadí", material: "Materiál na sklad", phone: "Telefon, internet", insurance: "Pojištění", social: "Sociální a zdravotní pojištění", rent: "Nájem", ads: "Reklama", accounting: "Účetní", other: "Ostatní" };
