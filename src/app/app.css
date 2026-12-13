@@ -48,8 +48,8 @@ h2{font-size:19px}
 .btn.block{width:100%;white-space:normal;text-align:center;line-height:1.25;padding-top:6px;padding-bottom:6px}
 .btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:10px}
 .icon-btn{width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
-.btns{display:flex;gap:8px}
-.btns>*{flex:1}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btns>*{flex:1 1 0;min-width:max-content}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}

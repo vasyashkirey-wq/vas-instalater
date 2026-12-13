@@ -325,6 +325,7 @@ const WEB_SCRIPT = `<script>
 const n1 = (v) => (v == null || v === "" ? "—" : String(v).replace(".", ","));
 export function renderProtocol({ job, client, p, settings: s }) {
   if (p.kind === "balance") return renderBalance({ job, client, p, settings: s });
+  if (p.kind === "zatop") return renderZatop({ job, client, p, settings: s });
   const water = p.kind !== "heat";
   const title = water ? "Protokol o tlakové zkoušce vnitřního vodovodu" : "Protokol o tlakové zkoušce otopné soustavy";
   const norm = water ? "dle ČSN EN 806-4 a ČSN 75 5409" : "dle ČSN EN 14336";
@@ -441,6 +442,73 @@ ${loops.length ? `<section class="card"><h2>Podlahové vytápění – průtoky 
 </section>
 <section class="card grid">
   ${signBlock("Vyvážení provedl", p.sign_tech, p.tech || s.owner_name || "", p.tech_cert || s.tech_cert || "")}
+  ${signBlock("Za objednatele", p.sign_client, p.client_name || client?.name || "", "")}
+</section>
+<div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>
+</main></body></html>`;
+}
+
+// ---- Protokol o funkčním zátopu podlahového vytápění (ČSN EN 1264-4): the supply temperature day by day ----
+const ymdPlus = (d, n) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ""));
+  if (!m) return "";
+  const x = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
+  return x.toISOString().slice(0, 10);
+};
+const dayDiff = (a, b) => {
+  const pa = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(a || "")), pb = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(b || ""));
+  return pa && pb ? Math.round((Date.UTC(+pb[1], +pb[2] - 1, +pb[3]) - Date.UTC(+pa[1], +pa[2] - 1, +pa[3])) / 864e5) : null;
+};
+function renderZatop({ job, client, p, settings: s }) {
+  const title = "Protokol o funkčním zátopu podlahového vytápění";
+  const days = p.days || [], ok = p.result === "ok", age = dayDiff(p.screed_date, p.start_date);
+  const body = days.map((d, i) => {
+    const dt = ymdPlus(p.start_date, i);
+    const note = esc(d.note || "");
+    return `<tr><td class="r">${i + 1}</td><td><span class="dt">${dt ? czDate(dt) : "—"}</span>${note ? `<span class="nar">${note}</span>` : ""}</td><td class="r">${n1(d.plan)}</td><td class="r">${n1(d.real)}</td><td class="wide">${note}</td></tr>`;
+  }).join("");
+  return `<!doctype html>
+<html lang="cs"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${title} — ${esc(s.firm || "Váš Instalatér")}</title>
+<style>
+${BASE_CSS(brandOf(s))}
+.res{display:inline-block;border-radius:999px;padding:6px 14px;font-weight:800;font-size:16px}
+.res.ok{background:#E3F1E8;color:#1F5C38;border:1px solid #2F7D4F}
+.res.wait{background:#FFF7ED;color:#9A3412;border:1px solid #FDBA74}
+dl{display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:4px 16px;margin:0}
+dt{color:#5B6470}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.tw{overflow-x:auto}
+.dt{white-space:nowrap}
+.nar{display:none;color:#5B6470;font-size:12px;font-weight:400}
+/* On a phone the note moves under the date, so the planned and measured temperatures stay in view */
+@media (max-width:560px){.wide{display:none}.nar{display:block}.zt td,.zt th{padding-left:4px;padding-right:4px}.zt th.r{white-space:normal}}
+@media print{td,th{font-size:12px;padding:5px 4px}.wide{display:table-cell}.nar{display:none}}
+</style></head>
+<body><main>
+<section class="card head">${firmBlock(s)}
+  <div style="text-align:right"><div style="font-weight:800;font-size:18px">${title}</div><div class="muted">dle ČSN EN 1264-4</div><div class="muted">Datum: ${czDate(p.date)}</div></div>
+</section>
+<section class="card grid">
+  <div><h2>Objednatel</h2><b>${esc(p.client_name || client?.name || "")}</b><div>${esc(job.address || client?.address || "")}</div></div>
+  <div><h2>Podlahové vytápění</h2><dl>
+    <dt>Soustava</dt><dd>${esc(p.system || "podlahové vytápění")}</dd>
+    ${p.source ? `<dt>Zdroj tepla</dt><dd>${esc(p.source)}</dd>` : ""}
+    <dt>Potěr</dt><dd>${esc(p.screed || "—")}</dd>
+    ${p.screed_date ? `<dt>Potěr položen</dt><dd>${czDate(p.screed_date)}</dd>` : ""}
+    ${p.start_date ? `<dt>Zahájení zátopu</dt><dd>${czDate(p.start_date)}${age != null ? ` (${age} dní po položení potěru)` : ""}</dd>` : ""}
+    ${p.p_pour != null && p.p_pour !== "" ? `<dt>Tlak v potrubí při lití potěru</dt><dd>${n1(p.p_pour)} bar</dd>` : ""}
+    <dt>Nejvyšší teplota přívodu</dt><dd>${n1(p.t_max)} °C</dd></dl></div>
+</section>
+<section class="card"><h2>Průběh zátopu – teplota přívodní vody</h2><div class="tw"><table class="zt"><thead><tr><th class="r">Den</th><th>Datum</th><th class="r">Plán [°C]</th><th class="r">Skutečnost [°C]</th><th class="wide">Poznámka</th></tr></thead>
+  <tbody>${body}</tbody></table></div>
+  <p class="muted" style="margin:10px 0 0">Postup: 3 dny teplota přívodu 25 °C, poté zvyšování o 5 °C denně na nejvyšší návrhovou teplotu přívodu, která se udržuje 4 dny (ČSN EN 1264-4, technické podklady výrobce). Funkční zátop ověřuje funkci podlahového vytápění, není to vysoušecí ohřev: připravenost potěru k pokládce nášlapné vrstvy (zbytkovou vlhkost) posoudí pokládající firma.</p>
+  <p style="margin:14px 0 0">${p.vent === "1" ? "Zátop proveden podle tabulky, soustava bez netěsností, všechny okruhy funkční, tlak v soustavě v pořádku." : "Zátop dosud nebyl dokončen."}${p.note ? " " + esc(p.note) : ""}</p>
+  <p style="margin:10px 0 0"><span class="res ${ok ? "ok" : "wait"}">${ok ? "Funkční zátop PROVEDEN" : "Rozpracováno"}</span></p>
+</section>
+<section class="card grid">
+  ${signBlock("Zátop provedl", p.sign_tech, p.tech || s.owner_name || "", p.tech_cert || s.tech_cert || "")}
   ${signBlock("Za objednatele", p.sign_client, p.client_name || client?.name || "", "")}
 </section>
 <div class="actions"><button class="btn" onclick="window.print()">Vytisknout / uložit PDF</button></div>

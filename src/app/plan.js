@@ -241,12 +241,61 @@
   // ---------- heat loss of a room from the plan ----------
   // ctx: { rooms, te, U: { wall, win, door, roof, floor, inner }, tb, H (storey height), kind: 'house' | 'flat',
   //        flat: { above, below, fl }, roof: 'out' | 'attic', levels: [...], wt, wi (external dimensions, m) }
+  // ---------- ventilation (ČSN EN 12831-1) ----------
+  // natural ventilation — the simplified method: Φ = 0,34·n_min·V·(θi − θe), n_min = 0,5 h⁻¹ in habitable and occupied rooms,
+  // 0 in ancillary rooms without a window (corridor, pantry, WC); a bathroom or WC without a window gets its air from the rooms
+  // around (20 °C) through the extract fan: Φ = 0,34·V_transfer·(θi − 20), 50 m³/h bathroom, 25 m³/h WC (ČSN EN 15665/Z1).
+  // Mechanical ventilation with heat recovery — the universal method: supply air at θrec = θe + η·(20 − θe) into the living
+  // rooms, extract from the bathroom, WC and kitchen, the leaks of the envelope n50·f_qv (f_qv 0,05, normal shielding) in the
+  // rooms with an outer wall: Φ = Φ_env + Φ_sup + Φ_transfer (Zmrhal, Boháč, VVI 2/2021).
+  var AUX_RE = /коридор|передпок|хол|комор|гардероб|сход|chodba|předsíň|zádveří|hala|komor|spíž|šatna|schod|úklid/i;
+  var BATH_RE = /ванн|душ|koupel|sprch/i, WC_RE = /туалет|вбиральн|убиральн|\bwc\b|záchod/i, KITCH_RE = /кухн|kuchy[nň]|\bkk\b/i;
+  // a kitchen in a living room («Кухня + вітальня», «Obývací pokoj + KK», a kitchenette) is a living room with supply air —
+  // in the example of ČVUT (Zmrhal, Boháč, VVI 2/2021, table 1) «Obývací pokoj + KK» has supply 55 and extract 40 m³/h
+  var LIVE_RE = /вітальн|гостин|студі|obýv|obyv|\bkk\b|kout|ateliér|jídeln|їдальн/i;
+  var V_EXH = { bath: 50, wc: 25 }, T_TRANSFER = 20;
+  function ventRole(name) {
+    var n = String(name || '');
+    return BATH_RE.test(n) ? 'bath' : WC_RE.test(n) ? 'wc' : KITCH_RE.test(n) ? (LIVE_RE.test(n) ? 'room' : 'kitchen') : AUX_RE.test(n) ? 'aux' : 'room';
+  }
+  // the air change the worker typed; 0,5 without the mark is the old default of the form, not a choice
+  function nOwn(room) {
+    var v = room && room.n;
+    if (v == null || v === '') return null;
+    v = num(v, NaN);
+    if (!isFinite(v)) return null;
+    return room.nSet || v !== 0.5 ? Math.max(0, v) : null;
+  }
+  function airLoss(o, ctx) {
+    var te = num(ctx.te, -12), ti = num(o.ti, 20), dt = ti - te, V = Math.max(0, num(o.V, 0)), role = ventRole(o.name), vk = ctx.vent || {};
+    var own = o.n != null && isFinite(o.n), res = { q: 0, env: 0, sup: 0, tr: 0, n: null, role: role, mode: vk.k === 'hrv' ? 'hrv' : 'nat', own: own, vTr: 0 };
+    if (!(dt > 0) || !(V > 0)) return res;
+    var nMin = own ? Math.max(0, o.n) : !o.win && role !== 'room' && role !== 'kitchen' ? 0 : 0.5;
+    if (res.mode === 'nat') {
+      res.n = nMin;
+      res.env = 0.34 * nMin * V * dt;
+      if (!own && !o.win && V_EXH[role]) { res.vTr = V_EXH[role]; res.tr = 0.34 * res.vTr * Math.max(0, ti - T_TRANSFER); }
+    } else {
+      var eta = clamp(num(vk.eta, 0.8), 0, 0.95), n50 = Math.max(0, num(vk.n50, 1)), fq = clamp(num(vk.fqv, 0.05), 0, 0.1);
+      var trec = te + eta * (T_TRANSFER - te), vSup = role === 'room' ? (own ? o.n : 0.5) * V : 0;
+      var vEx = V_EXH[role] || (role === 'kitchen' ? 0.5 * V : 0), vEnv = o.ext ? n50 * fq * V : 0, vMin = (role === 'room' ? 0 : nMin) * V;
+      var vOut = Math.max(vEnv, vMin - Math.max(vSup, vEx));
+      res.trec = trec; res.vSup = vSup; res.vTr = vEx; res.vEnv = vOut;
+      res.env = 0.34 * vOut * dt;
+      res.sup = 0.34 * vSup * Math.max(0, ti - trec);
+      res.tr = 0.34 * vEx * Math.max(0, ti - T_TRANSFER);
+      res.n = r2((vOut + vSup) / V);
+    }
+    res.q = res.env + res.sup + res.tr;
+    return res;
+  }
+
   function loss(room, ctx) {
     var all = ctx.rooms, L = lev(room), ti = num(room.t, 20), dt = ti - ctx.te;
     var U = {}, k;
     for (k in ctx.U) U[k] = ctx.U[k];
     for (k in (room.U || {})) if (num(room.U[k], 0) > 0) U[k] = num(room.U[k], 0);
-    var H = num(ctx.H, 2.9), items = [], tbA = 0, outLen = 0, winA = 0;
+    var H = num(ctx.H, 2.9), items = [], tbA = 0, outLen = 0, winA = 0, outOp = false;
     var res = { wall: 0, win: 0, roof: 0, floor: 0, bridges: 0, air: 0, total: 0, items: items, outLen: 0, winA: 0 };
     if (room.nh || !(dt > 0) || !hasGeo(room)) return res;
     function add(el, cls, A, u, b, env) {
@@ -275,6 +324,7 @@
         var a = x.len * num(x.op.h, 1.5), t = x.op.t || 'win';
         aOp += a;
         if (cls === 'out' && (t === 'win' || t === 'bdoor')) winA += a;
+        if (cls === 'out') outOp = true;
         add(t === 'win' || t === 'bdoor' ? 'win' : 'door', cls, a, t === 'win' || t === 'bdoor' ? U.win : U.door, b, env);
       });
       if (cls === 'out') outLen += len;
@@ -322,9 +372,10 @@
     });
     res.bridges = num(ctx.tb, 0.05) * tbA * dt;
     res.vol = Math.max(0, a * hc - (sl ? sl.vol : 0));
-    res.air = 0.34 * num(room.n, 0.5) * res.vol * dt;
+    res.vent = airLoss({ name: room.name, V: res.vol, ti: ti, win: outOp, ext: outLen > 0 || outOp, n: nOwn(room) }, ctx);
+    res.air = res.vent.q;
     res.total = res.wall + res.win + res.roof + res.floor + res.bridges + res.air;
-    res.outLen = outLen; res.winA = winA;
+    res.outLen = outLen; res.winA = winA; res.outOp = outOp;
     return res;
   }
 
@@ -1761,6 +1812,7 @@
     num: num, r2: r2, rects: rects, hasGeo: hasGeo, area: area, side: side, pieces: pieces, pt: pt, opsOf: opsOf, opsOn: opsOn,
     bbox: bbox, onLevel: onLevel, roomOverlap: roomOverlap, rectOverlap: rectOverlap, center: center, inRoom: inRoom, biggest: biggest,
     thetaOf: thetaOf, bOf: bOf, loss: loss, uSlab: uSlab, slabOf: slabOf, gndFloor: gndFloor, slopeOf: slopeOf, extOf: extOf, MATS: MATS, MATK: MATK, UN: UN, RS: RS, uLayers: uLayers, belowFloor: belowFloor, r1264: r1264, radPoints: radPoints, wetPoint: wetPoint, closestIn: closestIn, mdist: mdist, lpath: lpath, floorLoops: floorLoops, bandLine: bandLine, radSnap: radSnap, radFit: radFit,
+    airLoss: airLoss, ventRole: ventRole, nOwn: nOwn,
     snapMove: snapMove, snapSize: snapSize, placeNext: placeNext, freeAt: freeAt, autoLayout: autoLayout, checks: checks, tags: tags,
     EQ: EQ, SRC: SRC, eqLab: eqLab, eqSym: eqSym, eqIcon: eqIcon,
     mapColor: mapColor, drawPlan: drawPlan, drawIso: drawIso, legendIcon: legendIcon, toDxf: toDxf, dxfText: dxfText, DXF_LAYERS: DXF_LAYERS,

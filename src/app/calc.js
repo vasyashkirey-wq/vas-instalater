@@ -383,22 +383,35 @@
   // ======================================================================
   // HEATING
   // ======================================================================
-  // detailed = ČSN EN 12831 simplified: Σ U·A·b·Δt + ΔUtb·A·Δt + 0,34·n·V·Δt
+  // detailed = ČSN EN 12831 simplified: Σ U·A·b·Δt + ΔUtb·A·Δt + ventilation (VP.airLoss: ČSN EN 12831-1)
   // ΔU_tb (W/m²K) — thermal bridges, simplified per ČSN EN 12831 / ČSN 73 0540
   var TB = [[0.02, '0,02 — пасивний, мости вирішені'], [0.05, '0,05 — новобудова, добрі деталі'], [0.1, '0,10 — звичайне виконання'], [0.15, '0,15 — старий будинок, балкони, перемички']];
   function tbU() { var v = num(S.heat.tb, 0.05); return v > 0 && v <= 0.3 ? v : 0.05; }
+  // ventilation of the house (ČSN EN 12831-1): natural — the simplified method; with heat recovery — the universal one
+  function ventCfg() {
+    var H = S.heat, hrv = H.vent === 'hrv';
+    return { k: hrv ? 'hrv' : 'nat', eta: Math.max(0, Math.min(95, vOr(H.eta, 80))) / 100, n50: Math.max(0, Math.min(15, vOr(H.n50, 1))), fqv: 0.05 };
+  }
+  function tRec() { var v = ventCfg(); return tOut() + v.eta * (20 - tOut()); }
+  // the air of a room entered without a plan (walls and windows typed in)
+  function airOf(r, n) {
+    var V = num(r.area, 0) * num(r.h, 2.6);
+    return VP.airLoss({ name: r.name, V: V, ti: num(r.t, 20), win: num(r.aWin, 0) > 0, ext: num(r.aWall, 0) + num(r.aWin, 0) > 0, n: n === undefined ? VP.nOwn(r) : n }, { te: tOut(), vent: ventCfg() });
+  }
   function isDetail(r) { return isGeo(r) || num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) + num(r.aFloor, 0) > 0; }
   function roomLossParts(r) {
     if (isGeo(r)) return VP.loss(r, planCtx());   // walls, windows, ceiling and floor measured on the plan
-    var ti = num(r.t, 20), dt = ti - tOut(), h = num(r.h, 2.6), V = num(r.area, 0) * h;
+    var ti = num(r.t, 20), dt = ti - tOut();
     var parts = {
       wall: num(r.aWall, 0) * num(r.uWall, 0.3) * dt,
       win: num(r.aWin, 0) * num(r.uWin, 1.2) * dt,
       roof: num(r.aRoof, 0) * num(r.uRoof, 0.24) * num(r.bRoof, 1) * dt,
       floor: num(r.aFloor, 0) * num(r.uFloor, 0.45) * num(r.bFloor, 0.5) * dt,
       bridges: tbU() * (num(r.aWall, 0) + num(r.aWin, 0) + num(r.aRoof, 0) * num(r.bRoof, 1)) * dt,
-      air: 0.34 * num(r.n, 0.5) * V * dt
+      air: 0
     };
+    parts.vent = airOf(r);
+    parts.air = parts.vent.q;
     parts.total = parts.wall + parts.win + parts.roof + parts.floor + parts.bridges + parts.air;
     return parts;
   }
@@ -703,7 +716,23 @@
     res.flowM3h = flowLs(totalRad) * 3.6;
     res.boilerKw = (total - totalEl) * 1.1 / 1000;
     if (radRooms.length) bag.add('Кульовий кран ' + m.sh + ' (подача/зворот)', 'Kulový ventil ' + m.cz + ' (přívod/zpátečka)', 'шт', 2, 'valve');
+    if (radRooms.length) plantItems(bag);
     return res;
+  }
+  // what a closed heating system with its own source needs besides the source itself (ČSN 06 0830: a safety valve and a
+  // pressure gauge; filling and draining at the lowest point, an air vent at the highest one; a magnetic sludge separator
+  // on the return before the source; the condensate of a condensing boiler or of the outdoor unit of a heat pump).
+  // Counted once: with the radiators, or with the floor when the house has no radiators. Not for the risers of a block.
+  function plantItems(bag) {
+    if (central()) return;
+    var k = srcKind();
+    bag.add('Запобіжний клапан опалення (якщо його нема в джерелі тепла)', 'Pojistný ventil ÚT (není-li součástí zdroje tepla)', 'шт', 1, 'valve');
+    bag.add('Манометр опалення з краном', 'Tlakoměr ÚT s kohoutem', 'шт', 1, 'valve');
+    bag.add('Кран для наповнення й зливу', 'Napouštěcí a vypouštěcí kohout', 'шт', 2, 'valve');
+    bag.add('Автоматичний відвітрювач із запірним клапаном', 'Automatický odvzdušňovací ventil s uzávěrem', 'шт', 1, 'valve');
+    bag.add('Сепаратор шламу з магнітом (на звороті перед джерелом)', 'Odkalovač s magnetem (na zpátečce před zdrojem)', 'шт', 1, 'valve');
+    if (k === 'gas') bag.add('Сифон і відведення конденсату в каналізацію (конденсаційний котел)', 'Sifon a odvod kondenzátu do kanalizace (kondenzační kotel)', 'шт', 1, 'other');
+    if (k === 'hp') bag.add('Відведення конденсату зовнішнього блока ТН (дренаж або гравійне ложе)', 'Odvod kondenzátu venkovní jednotky TČ (drenáž nebo štěrkové lože)', 'шт', 1, 'other');
   }
 
   // ======================================================================
@@ -1016,6 +1045,31 @@
       });
     });
   }
+  // the protocol of the first (functional) heating of the floor, filled from the calculation: the design supply, rooms, loops
+  function zatopProto() {
+    var jobId = PROJ.job_id || (curQ && Number(curQ.get('job'))) || 0;
+    if (!jobId) { VI.toast('Привʼяжіть розрахунок до заявки — протокол зберігається в ній'); return saveDlg(); }
+    var fr = calcFloor();
+    if (!fr.rows.length) throw new Error('Немає кімнат з теплою підлогою');
+    var F = S.floor, tmax = num(F.tf, 35), nR = fr.rows.length;
+    var system = 'podlahové vytápění – ' + nR + ' ' + plCz(nR, 'místnost', 'místnosti', 'místností') + ', ' + fr.loops + ' ' + plCz(fr.loops, 'okruh', 'okruhy', 'okruhů') + ', trubka ' + (FPIPE[F.pipe] || FPIPE.pexa17)[1];
+    return autosave().then(function () { return VI.api('GET', 'jobs/' + jobId); }).then(function (j) {
+      var list = j.protocols || [], me = VI.me() || {}, st = me.settings || {};
+      var old = list.find(function (x) { return x.kind === 'zatop' && PROJ.id && String(x.calc_id) === String(PROJ.id) && !x.sign_client; });
+      var plan = VI.zatopPlan(tmax), prev = old && old.days || [];
+      var p = Object.assign(old || { id: Math.random().toString(36).slice(2, 10), kind: 'zatop', date: new Date().toISOString().slice(0, 10), source: '', screed: 'cementový potěr', screed_date: '',
+        start_date: new Date().toISOString().slice(0, 10), p_pour: 3, tech: (me.user && me.user.name) || '', tech_cert: st.tech_cert || '', client_name: (j.client || {}).name || '', vent: '', result: '' }, {
+        calc_id: PROJ.id ? String(PROJ.id) : '', system: system, t_max: tmax,
+        days: plan.map(function (d, i) { return prev[i] ? Object.assign(d, { real: prev[i].real == null ? '' : prev[i].real, note: prev[i].note || '' }) : d; })
+      });
+      if (old) p.result = p.vent === '1' && p.days.every(function (x) { return x.real !== '' && x.real != null; }) ? 'ok' : '';
+      var nl = list.filter(function (x) { return x.id !== p.id; }).concat([p]);
+      return VI.api('PATCH', 'jobs/' + jobId, { protocols: nl }).then(function () {
+        VI.toast(old ? 'Протокол оновлено з розрахунку' : 'Протокол першого нагріву створено — впишіть дату стяжки');
+        location.hash = '#/job/' + jobId + '/protokol/' + p.id;
+      });
+    });
+  }
   function cityField() {
     var c = cityOf();
     return '<label class="f">Місто (клімат за ČSN 38 3350)<select data-bind="heat.city">' + CLIMATE.map(function (x) { return '<option' + (x[0] === c[0] ? ' selected' : '') + '>' + esc(x[0]) + '</option>'; }).join('') + '</select>' +
@@ -1026,7 +1080,7 @@
     var html = '<section class="card"><span class="label">Налаштування</span>' + matSelect('heat.mat', H.mat, true) +
       '<div class="grid3">' + bindInput('Подача, °C', 'heat.tf', H.tf) + bindInput('Зворот, °C', 'heat.tr', H.tr) + bindInput('Швидк., м/с', 'heat.vmax', H.vmax) + '</div>' +
       cityField() + '<label class="f">Будинок<select data-bind="heat.build">' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === H.build ? ' selected' : '') + '>' + esc(b.ua) + ' (~' + b.w + ' Вт/м²)</option>'; }).join('') + '</select></label>' +
-      (H.rooms.some(isDetail) ? '<label class="f">Теплові мости ΔU<sub>tb</sub>, Вт/(м²·K) — для кімнат зі стінами й вікнами<select data-bind="heat.tb">' + TB.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === tbU() ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' : '') +
+      (H.rooms.some(isDetail) ? '<label class="f">Теплові мости ΔU<sub>tb</sub>, Вт/(м²·K) — для кімнат зі стінами й вікнами<select data-bind="heat.tb">' + TB.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === tbU() ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' + ventHtml() : '') +
       '<span class="hint">Конденсаційний котел / тепловий насос: 55/45 °C. Звичайний котел: 70/55 °C. Швидкість у трубах опалення 0,3–0,6 м/с і тертя до 150 Па/м — без шуму, насос невеликий.</span></section>';
     html += '<section class="section"><div class="row-between"><span class="label">Кімнати</span><button type="button" class="btn sm" data-act="roomAdd">' + icon('plus', 16) + 'Кімната</button></div>' +
       (r.rooms.length ? '<div class="list">' + r.rooms.map(function (x) {
@@ -1096,6 +1150,36 @@
     '<datalist id="uWinL"><option value="2.7" label="старе дерев’яне подвійне (типово)"><option value="1.5" label="пластикове 2000-х"><option value="1.1" label="нове двошарове"><option value="0.8" label="тришарове"></datalist>' +
     '<datalist id="uRoofL"><option value="1.0" label="без утеплення (типово)"><option value="0.24" label="норма ČSN"><option value="0.16" label="рекомендовано"></datalist>' +
     '<datalist id="uFloorL"><option value="1.0" label="без утеплення (типово)"><option value="0.45" label="норма ČSN"><option value="0.3" label="рекомендовано"></datalist>';
+  // the air of a room by ČSN EN 12831-1, as the worker reads it
+  function ventText(v) {
+    if (!v) return '';
+    var w = ' ≈ ' + Math.round(v.q) + ' Вт';
+    if (v.mode === 'hrv') return (v.vSup ? 'приплив ' + Math.round(v.vSup) + ' м³/год підігрітого до ' + d1(v.trec) + ' °C' : v.vTr ? 'витяжка ' + Math.round(v.vTr) + ' м³/год, повітря з сусідніх кімнат' : 'без припливу') + ' · інфільтрація ' + d1(v.vEnv) + ' м³/год' + w;
+    return d1(v.n) + ' обміну на годину' + (v.vTr ? ' + повітря з сусідніх кімнат ' + v.vTr + ' м³/год' : '') + w;
+  }
+  function roomAir(r, n) {
+    if (!isGeo(r)) return airOf(r, n);
+    var c = planCtx(), q = VP.loss(r, c);
+    return VP.airLoss({ name: r.name, V: q.vol, ti: num(r.t, 20), win: q.outOp, ext: q.outLen > 0 || q.outOp, n: n }, c);
+  }
+  function nField(r) {
+    var own = VP.nOwn(r), auto = r.id && (isGeo(r) || num(r.area, 0) > 0) ? roomAir(r, null) : null;
+    return fld(ventCfg().k === 'hrv' ? 'Приплив, разів/год (порожнє — авто)' : 'Повітрообмін, разів/год (порожнє — авто)', 'n', own == null ? '' : String(own).replace('.', ','), 'text', 'inputmode="decimal" placeholder="авто"') +
+      '<span class="hint">Авто за ČSN EN 12831-1' + (auto && auto.q > 0 ? ' — тут ' + ventText(auto) : '') + '. Кімнати — 0,5; коридор, комора, WC без вікна — 0; ванна чи WC без вікна — повітря з сусідніх кімнат через витяжку (50 / 25 м³/год).</span>';
+  }
+  function nRead(fd, r) {
+    var v = String(fd.get('n') == null ? '' : fd.get('n')).trim();
+    if (v === '') { delete r.n; delete r.nSet; } else { r.n = Math.max(0, num(v, 0.5)); r.nSet = 1; }
+  }
+  var VENT = [['nat', 'Природна — вікна, витяжка у ванній'], ['hrv', 'Рекуперація — вентиляція з поверненням тепла']];
+  function ventHtml() {
+    var H = S.heat, v = ventCfg(), hrv = v.k === 'hrv';
+    return '<label class="f">Вентиляція<select data-bind="heat.vent">' + VENT.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v.k ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      (hrv ? '<datalist id="n50L"><option value="1.0" label="рекуперація, рекомендовано (рівень I)"><option value="0.8" label="рекуперація, рівень II"><option value="0.6" label="пасивний, рівень I"><option value="1.5" label="звичайне нове будівництво"></datalist>' +
+        '<div class="grid2">' + bindInput('ККД рекуперації, %', 'heat.eta', Math.round(v.eta * 100), 'type="number" min="0" max="95" step="1"') + bindInput('Щільність n50, разів/год', 'heat.n50', String(v.n50).replace('.', ','), 'list="n50L"') + '</div>' +
+        '<span class="hint">ККД — з паспорта установки при її витраті. n50 — з blower-door тесту; без нього ČSN 73 0540-2 рекомендує для будинку з рекуперацією 1,0 (рівень I) або 0,8 (рівень II). Свіже повітря приходить у кімнати підігрітим до ' + d1(tRec()) + ' °C, з ванни (50 м³/год) і WC (25 м³/год) — витяжка; щілинами (n50 × 0,05) — у кімнати із зовнішньою стіною.</span>' :
+        '<span class="hint">ČSN EN 12831-1: у кімнатах 0,5 обміну повітря на годину; коридор, комора, WC без вікна — 0; ванна чи WC без вікна — повітря з сусідніх кімнат через витяжку. Окремій кімнаті можна задати свій обмін.</span>');
+  }
   function roomDlg(r) {
     var isNew = !r;
     r = r || { id: uid(), name: RN('Кімната ' + (S.heat.rooms.length + 1)), area: 15, h: 2.6, t: 20, rads: 1, build: '' };
@@ -1116,8 +1200,7 @@
       (geo ? '<details' + (Object.keys(uR).some(function (k) { return num(uR[k], 0) > 0; }) ? ' open' : '') + ' class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Інші U саме в цій кімнаті</summary>' +
         '<p class="hint">Порожнє — як у всьому плані (крок «Тип»). Заповніть, якщо тут, наприклад, нові вікна або утеплена стіна.</p>' + U_LISTS +
         '<div class="grid2">' + U_FIELDS.map(function (f) { return fld(f[1] + ', Вт/м²K', 'ru_' + f[0], num(uR[f[0]], 0) > 0 ? uR[f[0]] : '', 'number', 'step="0.01" min="0" inputmode="decimal" placeholder="' + d2(uP[f[0]]) + '"' + (f[2] ? ' list="' + f[2] + '"' : '')); }).join('') + '</div>' +
-        fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
-        '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0.</span></details>' :
+        '</details>' + nField(r) :
       '<label class="f">Тип стін / вікон<select name="build"><option value="">Як увесь будинок</option>' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === r.build ? ' selected' : '') + '>' + esc(b.ua) + '</option>'; }).join('') + '</select></label>' +
       '<details' + (isDetail(r) ? ' open' : '') + ' class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Детально: стіни, вікна, U (точніше)</summary>' +
       '<p class="hint">Якщо заповнити — програма рахує за ČSN EN 12831 (спрощено), а не за типом будинку. Площі — лише ті, що межують з вулицею, землею чи неопалюваним.</p>' +
@@ -1128,8 +1211,8 @@
       '<label class="f">Над нею<select name="bRoof"><option value="1"' + (num(r.bRoof, 1) === 1 ? ' selected' : '') + '>вулиця</option><option value="0.5"' + (num(r.bRoof, 1) === 0.5 ? ' selected' : '') + '>неопал. горище</option></select></label></div>' +
       '<div class="grid3">' + fld('Підлога, м²', 'aFloor', r.aFloor || '', 'number', 'step="0.1" inputmode="decimal"') + fld('U підлоги', 'uFloor', r.uFloor || 0.45, 'number', 'step="0.01" inputmode="decimal" list="uFloorL"') +
       '<label class="f">Під нею<select name="bFloor"><option value="0.5"' + (num(r.bFloor, 0.5) === 0.5 ? ' selected' : '') + '>земля / підвал</option><option value="1"' + (num(r.bFloor, 0.5) === 1 ? ' selected' : '') + '>вулиця (проїзд)</option></select></label></div>' +
-      fld('Повітрообмін, разів/год', 'n', r.n || 0.5, 'number', 'step="0.1" inputmode="decimal"') +
-      '<span class="hint">Типово 0,5 разу на годину; кухня й ванна — 1,0. Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>') +
+      nField(r) +
+      '<span class="hint">Норми ČSN 73 0540-2: стіна 0,30 (рекоменд. 0,25), дах 0,24, підлога на землі 0,45, у неопалюване 0,60 Вт/м²K.</span></details>') +
       VI.dlgButtons('Зберегти', isNew ? '' : '<button type="button" class="btn danger" data-act="roomDel" data-id="' + r.id + '">Видалити</button>') + '</form>', function (fd) {
       r.name = fd.get('name'); r.h = num(fd.get('h'), 2.6); r.t = num(fd.get('t'), 20); r.rads = Math.max(1, Math.round(num(fd.get('rads'), 1))); trimRadAt(r);
       if (!geo) { r.area = num(fd.get('area'), 0); r.build = fd.get('build'); }
@@ -1140,12 +1223,13 @@
       if (geo) {
         r.U = {}; U_FIELDS.forEach(function (f) { var v = num(fd.get('ru_' + f[0]), 0); if (v > 0) r.U[f[0]] = v; });
         if (!Object.keys(r.U).length) delete r.U;
-        r.n = num(fd.get('n'), 0.5);
+        nRead(fd, r);
         syncArea(r);
       } else {
         r.level = num(fd.get('level'), 0);
         r.dist = String(fd.get('dist')).trim() === '' ? null : num(fd.get('dist'), 3);
-        ['aWall', 'uWall', 'aWin', 'uWin', 'aRoof', 'uRoof', 'bRoof', 'aFloor', 'uFloor', 'bFloor', 'n'].forEach(function (k) { r[k] = num(fd.get(k), 0); });
+        ['aWall', 'uWall', 'aWin', 'uWin', 'aRoof', 'uRoof', 'bRoof', 'aFloor', 'uFloor', 'bFloor'].forEach(function (k) { r[k] = num(fd.get(k), 0); });
+        nRead(fd, r);
       }
       if (isNew) S.heat.rooms.push(r);
       save(); draw();
@@ -1522,9 +1606,49 @@
     }
     return { k: k, auto: auto, own: !!FH_BELOW[r.fbl], rmin: rmin, rb: rb, rl: rl, mm: mm, have: rb + rl + mm / 1000 / FH_LAM, ok: !(need > 0.005) };
   }
+  // screed fields of a heated floor (Wavin, technical handbook for surface heating): a joint where a field is over 40 m²,
+  // a side over 8 m (fields at most 2 : 1), at the doors and where the room is not a rectangle; the pipes of a loop stay in
+  // their field, only the connecting ones cross a joint, each in a 0,5 m sleeve
+  function fieldSplit(W, L) {
+    if (W * L <= 40 + 1e-6 && Math.max(W, L) <= 8 + 1e-6) return { n: 1, j: 0 };
+    var best = null;
+    [true, false].some(function (ratio) {
+      for (var nx = 1; nx <= 12; nx++) for (var ny = 1; ny <= 12; ny++) {
+        var w = W / nx, l = L / ny, a = Math.max(w, l), b = Math.min(w, l);
+        if (w * l > 40 + 1e-6 || a > 8 + 1e-6 || (ratio && a > 2 * b + 1e-6)) continue;
+        var n = nx * ny, j = (nx - 1) * L + (ny - 1) * W;
+        if (!best || n < best.n || (n === best.n && j < best.j - 1e-9)) best = { n: n, j: j };
+      }
+      return !!best;
+    });
+    return best || { n: 1, j: 0 };
+  }
+  function screedOf(r) {
+    var why = {}, fields = 0, joint = 0, perim = 0, geo = isGeo(r);
+    function part(w, l) {
+      var f = fieldSplit(w, l);
+      if (w * l > 40 + 1e-6) why.area = 1;
+      if (Math.max(w, l) > 8 + 1e-6) why.side = 1;
+      fields += f.n; joint += f.j;
+    }
+    if (geo) {
+      var gs = VP.rects(r), self = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, sum = 0;
+      VP.pieces(r, S.heat.rooms).forEach(function (p) { if (p.kind === 'self') self += p.len; else perim += p.len; });
+      gs.forEach(function (g) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x + g.w); y1 = Math.max(y1, g.y + g.l); sum += g.w * g.l; });
+      if (gs.length > 1 && Math.abs((x1 - x0) * (y1 - y0) - sum) > 0.05) {   // L- or T-shaped: a joint where the parts meet
+        gs.forEach(function (g) { part(g.w, g.l); });
+        joint += self / 2; why.shape = 1;
+      } else part(x1 - x0, y1 - y0);
+    } else {
+      var a = Math.max(0, num(r.area, 0)), sq = Math.sqrt(a);
+      perim = 4 * sq; part(sq, sq);
+    }
+    return { fields: Math.max(1, fields), joint: joint, perim: perim, geo: geo, why: Object.keys(why) };
+  }
+  var SCREED_WHY = { area: 'поле понад 40 м²', side: 'сторона понад 8 м', shape: 'кімната не прямокутна' };
   function calcFloor() {
     var F = S.floor, rooms = S.heat.rooms.filter(function (r) { return fmode(r) !== 'none'; }), bag = new Bag(), res = { rows: [], bag: bag, warn: [] };
-    var pid = F.pipe === 'pexa17' ? 13 : 12, totalPipe = 0, totalQ = 0, totalQd = 0, tvMin = 0;
+    var pid = F.pipe === 'pexa17' ? 13 : 12, totalPipe = 0, totalQ = 0, totalQd = 0, tvMin = 0, stripM = 0, jointM = 0, sleeves = 0;
     rooms.forEach(function (r) {
       var sp0 = split(r), Q = sp0.fl, e = floorEv(r), area = num(r.area, 0), AF = area * 0.85, q = AF > 0 ? Q / AF : 0;
       totalQ += Q;
@@ -1547,12 +1671,12 @@
       var ls = AF * (qOut + qd) / (sig * 4190) / rho(tm) * 1000;
       if (ins.k !== 'heat') totalQd += AF * qd;
       // loops: from the plan (each part of the room its own), else equal ones; each ≤ 100 m and ≤ 25 kPa
-      var fd = num(r.fdist != null ? r.fdist : F.manifold, 3), at = floorAt(r), lp = null, nPrev = 0;
+      var fd = num(r.fdist != null ? r.fdist : F.manifold, 3), at = floorAt(r), lp = null, nPrev = 0, scr = screedOf(r);
       function hyd(list) {
         var A = list.reduce(function (s, l) { return s + l.area; }, 0) || 1;
         return list.map(function (l) { var f = ls * l.area / A; return { r: r, len: l.len, area: l.area, ls: f, kpa: rPerM(f, pid, tm, 0.007) * l.len * 1.3 / 1000, lay: l.lay || null }; });
       }
-      for (var n = Math.max(1, Math.ceil((AF / x.T + 2 * fd) / 100) - 1); n <= 16; n++) {
+      for (var n = Math.max(1, Math.ceil((AF / x.T + 2 * fd) / 100) - 1, scr.fields); n <= 16; n++) {
         var list = null;
         if (at) {
           var lay = loopLay(r, at, x.T, n);
@@ -1561,21 +1685,32 @@
         }
         if (!list) list = Array.apply(null, Array(n)).map(function () { return { len: AF / x.T / n + 2 * fd, area: AF / n }; });
         lp = hyd(list);
-        if (lp.every(function (l) { return l.len <= 100 && l.kpa <= 25; })) break;
+        if (lp.every(function (l) { return l.len <= 100 && l.kpa <= 25; }) && lp.length >= scr.fields) break;
       }
       var pipe = lp.reduce(function (s, l) { return s + l.len; }, 0);
       totalPipe += pipe;
       var row = { r: r, Q: Q, q: q, qOut: qOut, qMax: x.qMax, qG: x.qG, tf: e.ti + Math.pow(Math.max(qOut, 0) / 8.92, 1 / 1.1), sp: [Math.round(x.T * 1000), r2(1 / x.T)], T: x.T, KH: x.KH,
-        cov: e.cov, own: e.own, sig: sig, tr: e.tv - sig, more: more, qd: qd, ls: ls, tvNeed: tvNeed, pipe: pipe, loops: lp.length, lp: lp, ok: ok, tmax: e.tmax, rad: sp0.rad, mode: fmode(r), ins: ins };
+        cov: e.cov, own: e.own, sig: sig, tr: e.tv - sig, more: more, qd: qd, ls: ls, tvNeed: tvNeed, pipe: pipe, loops: lp.length, lp: lp, ok: ok, tmax: e.tmax, rad: sp0.rad, mode: fmode(r), ins: ins, scr: scr };
       row.loopQ = Q / lp.length; row.loopLen = Math.max.apply(null, lp.map(function (l) { return l.len; })); row.loopLs = ls / lp.length; row.loopKpa = Math.max.apply(null, lp.map(function (l) { return l.kpa; }));
       if (!ok && q > x.qG + 0.5) res.warn.push('«' + r.name + '»: підлога не покриє втрати навіть з кроком ' + row.sp[0] + ' мм: потрібно ' + Math.round(q) + ' Вт/м², а з поверхнею до ' + e.tmax + ' °C — найбільше ' + Math.round(x.qG) + ' Вт/м². Виберіть «Підлога + радіатор» або утепліть кімнату.');
       else if (!ok) res.warn.push('«' + r.name + '»: при подачі ' + d1(e.tv) + ' °C підлога дає ' + Math.round(qOut) + ' Вт/м² з потрібних ' + Math.round(q) + '. Підніміть подачу до ' + d1(Math.ceil(tvNeed * 2) / 2) + ' °C або виберіть «Підлога + радіатор».');
       if (lp.some(function (l) { return l.len > 100.5 || l.kpa > 25; })) res.warn.push('«' + r.name + '»: контур довший за 100 м або з опором понад 25 кПа — поставте колектор ближче до кімнати або візьміть ширший крок.');
+      if (scr.fields > lp.length) res.warn.push('«' + r.name + '»: стяжку треба розділити швами на ' + scr.fields + ' ' + plUa(scr.fields, 'поле', 'поля', 'полів') + ' (' + scr.why.map(function (k) { return SCREED_WHY[k]; }).join(', ') + '), а контурів лише ' + lp.length + '. Крізь шов проходять тільки підводи в гільзах — розділіть кімнату на зони на плані.');
       res.rows.push(row);
       bag.add('Ізоляційна система плита — ' + r.name, 'Systémová deska — ' + roomCz(r.name), 'м²', area * 1.05, 'other');
       if (ins.mm) bag.add('Додаткове утеплення під теплу підлогу: EPS 150 S, ' + ins.mm + ' мм', 'Doplňková izolace pod podlahové vytápění: EPS 150 S, ' + ins.mm + ' mm', 'м²', area * 1.05, 'other');
-      bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', 4 * Math.sqrt(area) * 1.1, 'other');
+      stripM += scr.perim * (scr.geo ? 1.05 : 1.1); jointM += scr.joint; sleeves += 2 * Math.max(0, scr.fields - 1);
     });
+    // the edge strip along every wall (from the plan — its real perimeter), a joint at the door of each room (the plan has no
+    // doors between rooms: one door per room, the corridor's doors are those of its rooms) and where the fields meet;
+    // each loop crosses the door joint with two pipes in sleeves
+    var doors = rooms.filter(function (r) { return VP.ventRole(r.name) !== 'aux'; }).length || rooms.length;
+    jointM += doors * 0.9;
+    sleeves += 2 * res.rows.reduce(function (s, x) { return s + x.loops; }, 0);
+    if (stripM > 0) bag.add('Демпферна стрічка', 'Dilatační okrajový pás', 'м', stripM, 'other');
+    if (jointM > 0) bag.add('Дилатаційний профіль у стяжку (шви в дверях і між полями)', 'Dilatační profil do potěru (spáry ve dveřích a mezi poli)', 'м', jointM * 1.05, 'other');
+    if (sleeves > 0) bag.add('Захисна трубка для труби крізь шов, 0,5 м', 'Ochranná trubka pro průchod potrubí dilatační spárou, 0,5 m', 'шт', sleeves, 'other');
+    res.screed = { strip: stripM, joint: jointM, sleeves: sleeves, doors: doors };
     res.totalPipe = totalPipe; res.totalQ = totalQ; res.totalQd = totalQd;
     res.loops = res.rows.reduce(function (s, x) { return s + x.loops; }, 0);
     if (!rooms.length) return res;
@@ -1599,6 +1734,9 @@
       return { g: g, loops: lps.length, lp: lps, idx: idx, flowLs: fl, tr: fl > 0 ? ft / fl : ftf - fsd };
     });
     res.maxLoop = Math.max.apply(null, res.groups.map(function (g) { return g.idx; }));
+    res.groups.forEach(function (g) {
+      if (g.loops > 12) res.warn.push('Колектор на ' + g.loops + ' ' + plUa(g.loops, 'контур', 'контури', 'контурів') + ': звичайні колектори мають до 12 виходів — поставте другий колектор теплої підлоги (на плані, ближче до частини кімнат).');
+    });
     res.flowLs = res.rows.reduce(function (s, x) { return s + x.ls; }, 0);
     res.tr = res.flowLs > 0 ? res.rows.reduce(function (s, x) { return s + x.ls * x.tr; }, 0) / res.flowLs : ftf - fsd;
     var pn = FPIPE[F.pipe] || FPIPE.pexa17;
@@ -1617,6 +1755,7 @@
       if (hasRad && !eqPlaced('hs').length) bag.add('Гідрострілка (гідравлічний розділювач) — рекомендовано', 'Hydraulický vyrovnávač dynamických tlaků (doporučeno)', 'шт', 1, 'valve');
     }
     bag.add('Труба для теплої підлоги ' + pn[0], 'Trubka pro podlahové vytápění ' + pn[1], 'м', totalPipe * 1.05, 'pipe');
+    if (!hasRad) plantItems(bag);
     // one manifold per floor manifold on the plan (rooms remember theirs: r.ffl), else one for the whole house
     var kf = model('kolFloor');
     res.groups.forEach(function (gr) {
@@ -1693,17 +1832,20 @@
           (x.mode === 'both' ? '<span class="s" style="color:var(--blue)">' + (x.rad > 0 ? 'Підлога дає ' + Math.round(x.Q) + ' Вт, радіатор догріває ' + Math.round(x.rad) + ' Вт' : 'Підлоги вистачає — радіатор не потрібен') + '</span>' : '') +
           '<span class="s">' + Math.round(x.Q) + ' Вт · ' + Math.round(x.q) + ' Вт/м² (до ' + Math.round(x.qMax) + (x.more ? ' при ' + d1(r.sd) + ' K' : '') + ') · поверхня ≈ ' + d1(x.tf) + ' °C (≤ ' + x.tmax + ')</span>' +
           '<span class="s">' + esc(covName(x.cov)) + ', R ' + d2(x.cov.R) + ' · вода остигає на ' + d1(x.sig) + ' K → ' + d1(x.tr) + ' °C · ' + d2(x.ls * 60) + ' л/хв</span>' +
-          '<span class="s">' + Math.ceil(x.pipe) + ' м труби · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + ' · до ' + d1(x.loopKpa) + ' кПа</span></span>' + (x.ok ? '<b style="color:var(--green)">✓</b>' : '<b style="color:#B42318">⚠</b>') + '</button>';
+          '<span class="s">' + Math.ceil(x.pipe) + ' м труби · ' + x.loops + ' ' + plUa(x.loops, 'контур', 'контури', 'контурів') + ' · до ' + d1(x.loopKpa) + ' кПа</span>' +
+          (x.scr.fields > 1 ? '<span class="s" style="color:#9A3412">Стяжка — ' + x.scr.fields + ' ' + plUa(x.scr.fields, 'поле', 'поля', 'полів') + ', шви ' + d1(x.scr.joint) + ' м (' + x.scr.why.map(function (k) { return SCREED_WHY[k]; }).join(', ') + ')</span>' : '') +
+          '</span>' + (x.ok ? '<b style="color:var(--green)">✓</b>' : '<b style="color:#B42318">⚠</b>') + '</button>';
       }).join('') + '</div><span class="hint">Торкніться кімнати: покриття, крок, равлик чи змійка.</span></section>' + fhInsHtml(r) +
       r.groups.map(function (g) {
         return '<section class="section"><span class="label">' + (g.g === 'all' || r.groups.length === 1 ? 'Колектор' : 'Колектор · ' + esc(levelShort(+g.g))) + ': що виставити на виходах</span>' + loopTable(g) +
           '<span class="hint">Витратомір на кожному виході: крутіть, поки поплавок не покаже л/хв. Контур з найбільшим опором (' + d1(g.idx) + ' кПа) відкритий повністю, решту вирівнює дросель; kv — для колектора з вентилями з попереднім налаштуванням.</span></section>';
       }).join('') +
       '<button type="button" class="btn block" data-act="balProto">' + icon('doc', 18) + 'Протокол вирівнювання з підписом</button>' +
+      '<button type="button" class="btn block" data-act="zatopProto">' + icon('doc', 18) + 'Протокол першого нагріву (funkční zátop)</button>' +
       modelCard('kolFloor', 'kolektor', kolFloorChecks()) +
       modelCard('pumpFloor', 'cerpadlo', checksPump(r.pumpKpa, r.flowLs * 3.6)) +
       r.warn.map(function (w) { return '<div class="empty">' + esc(w) + '</div>'; }).join('') + bagHtml(r.bag) +
-      '<p class="hint">ČSN EN 1264-2: тепловий потік з кроку, покриття й труби (стяжка 45 мм над трубою); поверхня підлоги — до 29 °C у кімнатах, до 33 °C у ванній. ČSN EN 1264-3: подача від найвимогливішої кімнати, витрата з тепла в кімнату й униз через утеплення. Площа з трубою ≈ 85 % кімнати. Довжини контурів — з плану, якщо кімнату накреслено.</p>';
+      '<p class="hint">ČSN EN 1264-2: тепловий потік з кроку, покриття й труби (стяжка 45 мм над трубою); поверхня підлоги — до 29 °C у кімнатах, до 33 °C у ванній. ČSN EN 1264-3: подача від найвимогливішої кімнати, витрата з тепла в кімнату й униз через утеплення. Площа з трубою ≈ 85 % кімнати. Довжини контурів — з плану, якщо кімнату накреслено. Шви в стяжці (посібник Wavin): поле до 40 м² і сторона до 8 м, поля не довші за 2 : 1, шов у дверях і там, де кімната не прямокутна; крізь шов — лише підводи в захисних трубках 0,5 м. Демпферна стрічка — по периметру з плану.</p>';
     return html;
   }
 
@@ -3076,7 +3218,7 @@
   }
   function planCtx() {
     var p = P();
-    return { rooms: S.heat.rooms, te: tOut(), tm: cityOf()[3][0], U: uPlan(), tb: tbU(), H: num(p.h, 2.9), kind: p.kind, flat: p.flat, flatFl: num(p.flat && p.flat.fl, 1), roof: p.roof, levels: levels(), wt: wallT() / 100, wi: 0.15 };
+    return { rooms: S.heat.rooms, te: tOut(), tm: cityOf()[3][0], U: uPlan(), tb: tbU(), H: num(p.h, 2.9), kind: p.kind, flat: p.flat, flatFl: num(p.flat && p.flat.fl, 1), roof: p.roof, levels: levels(), wt: wallT() / 100, wi: 0.15, vent: ventCfg() };
   }
   // outer wall thickness, cm: the plan is drawn with inner sizes, heat loss counts the outer ones (ČSN 73 0540-4); 0 — inner sizes
   function wallT() { var p = P(), v = p.wt; return v == null || v === '' ? (p.kind === 'flat' ? 30 : 40) : Math.max(0, Math.min(120, num(v, 0))); }
@@ -3621,7 +3763,7 @@
         return '<button type="button" class="btn sm" data-act="pLay" data-v="' + k + '">' + (u ? '<span><b>' + esc(LAY_EL[k]) + '</b> U ' + d2(u.U) + ' ' + unMark(u.U, k) + '</span>' : icon('plus', 16) + esc(LAY_EL[k])) + '</button>';
       }).join('') + '</div>' +
       '<div class="grid2">' + bindInput('Товщина зовнішніх стін, см', 'plan.wt', wallT(), 'type="number" min="0" max="120" step="1"') + '<span class="hint" style="align-self:end">Площі стін — по зовнішніх розмірах (ČSN 73 0540-4), як у проєктантів. 0 — по внутрішніх.</span></div>' +
-      '<label class="f">Теплові мости ΔU<sub>tb</sub><select data-bind="heat.tb">' + TB.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === tbU() ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Теплові мости ΔU<sub>tb</sub><select data-bind="heat.tb">' + TB.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === tbU() ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' + ventHtml() +
       '<span class="hint">U, Вт/(м²·K). Норма ČSN 73 0540-2: стіна 0,30, дах 0,24, підлога на землі 0,45, вікна 1,5. Стара цегла 45 см ≈ 1,4, панель без утеплення ≈ 0,8–1,0. Тип будинку підставляє типові U — потім кожне можна змінити; окрема кімната може мати свої.</span></section>';
     html += nextBtn('rooms', 'Далі: кімнати');
     html += '<button type="button" class="btn block" data-act="pList">Простіше: кімнати списком, без креслення</button>';
@@ -4210,7 +4352,8 @@
     var n = String(name || '').toLowerCase();
     if (/ванн|душ|koupel|sprch/.test(n)) return 24;
     if (/коридор|передпок|хол|комор|гардероб|технічн|котельн|chodba|předsíň|hala|komor|spíž|šatna|technick|kotel/.test(n)) return 15;
-    if (/гараж|сход|сарай|garáž|schod|kůln/.test(n)) return 5;
+    if (/сход|schod/.test(n)) return 10;              // vytápěné schodiště (ČSN EN 12831-1, národní příloha)
+    if (/гараж|сарай|garáž|kůln/.test(n)) return 5;
     return 20;
   }
   function laserBtn() { return '<button type="button" class="btn sm" data-act="pLaser">' + icon('link', 16) + (LAS ? 'Далекомір: ' + esc(LAS.name) : 'Далекомір Bluetooth') + '</button>'; }
@@ -5542,6 +5685,13 @@
         var slr = geoRooms().filter(function (r) { return VP.slopeOf(r); });
         if (slr.length) sec.p.push('Podkrovní místnosti se šikmým stropem (' + slr.map(function (r) { var q = VP.slopeOf(r); return roomCz(r.name) + ': nadezdívka ' + d2(q.hk) + ' m, sklon ' + czInt(q.a) + '°'; }).join('; ') + ') – šikminy jsou započteny jako střecha, pod šikminou jen nadezdívka, objem místnosti zmenšen.');
       }
+      if (hr.rooms.some(function (x) { return isDetail(x.r); })) {
+        var vc = ventCfg(), vOwn = hr.rooms.some(function (x) { return isDetail(x.r) && VP.nOwn(x.r) != null; });
+        sec.kv.push(['Větrání (ČSN EN 12831-1)', (vc.k === 'hrv' ?
+          'nucené se zpětným získáváním tepla – η = ' + czInt(vc.eta * 100) + ' %, teplota přiváděného vzduchu θrec = ' + d1(tRec()) + ' °C; přívod do obytných místností 0,5 h⁻¹, odvod z koupelny 50 m³/h a z WC 25 m³/h (převod vzduchu z okolních místností o 20 °C); infiltrace obálkou n50 = ' + d1(vc.n50) + ' h⁻¹ · fqv = 0,05' :
+          'přirozené – zjednodušená metoda: nmin = 0,5 h⁻¹ v obytných a pobytových místnostech, 0 h⁻¹ v pomocných místnostech bez oken; koupelna a WC bez okna – převod vzduchu z okolních místností o 20 °C (50 / 25 m³/h)') +
+          (vOwn ? '; u vybraných místností zadaná intenzita větrání' : '')]);
+      }
       if (detail) {
         sec.kv.push(['Přirážka na tepelné vazby ΔUtb', String(tbU()).replace('.', ',') + ' W/(m²·K)']);
         sec.tables.push({ caption: 'Rozpis ztrát podrobně zadaných místností (W)', head: ['Místnost', 'Stěny', 'Okna', 'Střecha / strop', 'Podlaha', 'Tepelné vazby', 'Větrání', 'Celkem'], num: [false, true, true, true, true, true, true, true],
@@ -5903,6 +6053,7 @@
       rainAdd: function () { var R = rainState(); if (R.surf.length < 6) R.surf.push({ k: 'paved', a: '' }); save(); draw(); },
       rainDel: function (el) { var R = rainState(); R.surf.splice(Number(el.dataset.i), 1); if (!R.surf.length) R.surf.push({ k: 'tile', a: '' }); save(); draw(); },
       balProto: function () { return balanceProto(); },
+      zatopProto: function () { return zatopProto(); },
       tcSub: function () { if (!S.cost) S.cost = costDefaults(); S.cost.sub = S.cost.sub || {}; S.cost.sub.hp = 150000; S.cost.on = S.cost.on || {}; S.cost.on.hp = true; save(); draw(); VI.toast('Дотацію 150 000 Kč враховано в «Вартість опалення»'); },
       toJob: function (el) { VI.dlg.close(); var b = pendingBag, o = pendingOps; pendingBag = null; pendingOps = null; return toEstimate(el.dataset.id, b, o || []); },
       whole: function () { wholeDlg(jobId); },
@@ -5944,7 +6095,8 @@
   window.VI_CALC_TEST = { qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, lmtd: lmtd, calcCost: calcCost, roomCz: roomCz, opsFor: opsFor,
     buildReport: buildReport, state: function () { return S; }, proj: function () { return PROJ; }, calcHeat: calcHeat, refCalc: refCalc, FUEL: FUEL,
     heatRooms: function () { return calcHeat().rooms.map(function (x) { return { id: x.r.id, name: x.r.name, q: x.q }; }); },
-    en1264: { KH: enKH, limit: enLimit, dh: enDh, sig: enSig, dv: enDv, fcov: fcov }, calcFloor: calcFloor,
+    en1264: { KH: enKH, limit: enLimit, dh: enDh, sig: enSig, dv: enDv, fcov: fcov }, calcFloor: calcFloor, screed: { split: fieldSplit, of: screedOf },
+    vent: { cfg: ventCfg, room: roomAir, loss: roomLossParts, tFor: tFor },
     heaters: { pick: pickHeater, room: roomHeater, places: radPlaces, checks: function () { return planChecks(planRoutes()); },
       docPlans: function () { return planDocImages(['plan_heat']).map(function (x) { return x.svg; }); }, dxfSheets: function () { return dxfSheets(); } } };
 })();
