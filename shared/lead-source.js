@@ -10,6 +10,10 @@ export const LEAD_CZ = {
 };
 
 const CLICKS = ["gclid", "gbraid", "wbraid", "fbclid", "sznclid", "msclkid"];
+// A link or QR code on printed material (flyer, car, sign, business card): utm_medium=print|offline|qr or one of these utm_source names.
+// Whole words only, so a source like "autoservis" stays "other".
+const OFFLINE_MEDIUM = /^(print|offline|qr|qr_?code|flyer|let[aá]k)$/;
+const OFFLINE_SOURCE = /^(let[aá]k|let[aá]ky|flyer|cedule|auto|vizitk[ay]|plak[aá]t|qr)$/;
 const low = (v) => String(v ?? "").trim().toLowerCase();
 const short = (v, n = 100) => String(v ?? "").replace(/[<>&"'\u0000-\u001f]/g, "").trim().slice(0, n);
 const hostOf = (v) => {
@@ -31,6 +35,7 @@ export function classifyLead(f = {}, ownHost = "") {
 
   let src;
   if (["gclid", "gbraid", "wbraid"].includes(click) || (/google|adwords|gads/.test(s) && paid)) src = "google_ads";
+  else if (OFFLINE_MEDIUM.test(m) || OFFLINE_SOURCE.test(s)) src = "offline"; // explicit print tags win over the referrer
   else if (click === "fbclid" || /^(fb|ig|meta)$|facebook|instagram|messenger/.test(s) || /(^|\.)(facebook|instagram|messenger)\.com$|^fb\.com$|^l\.facebook\.com$/.test(ref)) src = "meta";
   else if (click === "sznclid" || /seznam|sklik|firmy|mapy/.test(s) || /(^|\.)(seznam|firmy|mapy)\.cz$|(^|\.)mapy\.com$/.test(ref)) src = "seznam";
   else if (/^(gbp|gmb)$|google/.test(s) || /(^|\.)google\.[a-z.]{2,6}$/.test(ref)) src = "google";
