@@ -3631,5 +3631,8 @@ window.VI_I18N && window.VI_I18N.load({
   "Автоматичний відвітрювач із запірним клапаном": "Automatický odvzdušňovací ventil s uzávěrem",
   "Сепаратор шламу з магнітом (на звороті перед джерелом)": "Odkalovač s magnetem (na zpátečce před zdrojem)",
   "Сифон і відведення конденсату в каналізацію (конденсаційний котел)": "Sifon a odvod kondenzátu do kanalizace (kondenzační kotel)",
-  "Відведення конденсату зовнішнього блока ТН (дренаж або гравійне ложе)": "Odvod kondenzátu venkovní jednotky TČ (drenáž nebo štěrkové lože)"
+  "Відведення конденсату зовнішнього блока ТН (дренаж або гравійне ложе)": "Odvod kondenzátu venkovní jednotky TČ (drenáž nebo štěrkové lože)",
+  "Радіаторів у кімнатах немає — труби радіаторів не рахуються. Тепла підлога: труби, колектор і контури — на вкладці «Тепла підлога».": "V místnostech nejsou otopná tělesa — potrubí k tělesům se nepočítá. Podlahové vytápění: potrubí, rozdělovač a okruhy — na kartě «Podlahové topení».",
+  "Ця вкладка не відкрилась": "Tuto kartu se nepodařilo otevřít",
+  "Дані розрахунку збережені — відкрийте іншу вкладку вище.": "Data výpočtu zůstala uložena — otevřete jinou kartu nahoře."
 });

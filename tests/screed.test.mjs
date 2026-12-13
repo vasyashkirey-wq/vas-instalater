@@ -10,7 +10,7 @@ import { renderProtocol } from "../shared/public-act.js";
 
 const noop = () => {};
 const doc = { addEventListener: noop, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
-const ctx = { window: { VI: { esc: String, icon: () => "", fld: () => "" } }, document: doc, localStorage: { getItem: () => null, setItem: noop }, navigator: {}, setTimeout, clearTimeout, console };
+const ctx = { window: { VI: { esc: String, icon: () => "", fld: () => "", seg: () => "", me: () => ({}), dlgButtons: () => "" } }, document: doc, localStorage: { getItem: () => null, setItem: noop }, navigator: {}, setTimeout, clearTimeout, console };
 vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL("../src/app/plan.js", import.meta.url), "utf8"), ctx);
 vm.runInContext(readFileSync(new URL("../src/app/calc.js", import.meta.url), "utf8"), ctx);
@@ -164,4 +164,24 @@ test("the boiler room: safety valve, gauge, fill/drain, air vent, sludge separat
   S.plan = { kind: "flat", h: 2.7, levels: [0], heatSrc: "central" };
   S.heat.rooms = only();
   assert.ok(!bagItem(T.calcFloor().bag, /Сепаратор шламу/));
+});
+
+test("the heating screen with no radiator left (every room on the floor) does not break, whatever the piping mode", () => {
+  // a plan laid out «by sections» earlier, then every room switched to floor heating: there is no radiator network
+  S.plan = null;
+  S.heat.sections = [{ id: "hm", name: "Від котла до 1-го трійника", parent: "0", length: 3, elbows: 2, rads: [] }, { id: "hsA", name: "До: Pokoj", parent: "hm", length: 4, elbows: 2, rads: ["a"] }];
+  S.heat.rooms = [{ id: "a", name: "Pokoj", area: 16, h: 2.6, t: 20, floor: "only" }, { id: "b", name: "Koupelna", area: 6, h: 2.6, t: 24, floor: "only" }];
+  for (const input of ["sections", "simple", "manifold"]) {
+    S.heat.input = input;
+    const h = T.heatHtml();
+    assert.match(h, /Радіаторів у кімнатах немає/, input);
+    assert.ok(!/data-act="hEdit"/.test(h), input + ": no radiator sections to edit");
+  }
+  assert.doesNotThrow(() => T.floorHtml());
+  // with a radiator back the sections are shown with their pipe sizes again
+  S.heat.input = "sections";
+  S.heat.rooms[0].floor = "none";
+  const h = T.heatHtml();
+  assert.match(h, /data-act="hEdit" data-id="hm"/);
+  assert.ok(!/Радіаторів у кімнатах немає/.test(h));
 });
