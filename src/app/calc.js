@@ -1077,6 +1077,8 @@
   }
   function heatHtml() {
     var H = S.heat, m = MAT[H.mat] || MAT.multi, r = calcHeat();
+    // no radiator at all (every room on the floor or electric): there is no radiator network to lay out
+    var noRad = !r.rooms.some(function (x) { return x.rad > 0; });
     var html = '<section class="card"><span class="label">Налаштування</span>' + matSelect('heat.mat', H.mat, true) +
       '<div class="grid3">' + bindInput('Подача, °C', 'heat.tf', H.tf) + bindInput('Зворот, °C', 'heat.tr', H.tr) + bindInput('Швидк., м/с', 'heat.vmax', H.vmax) + '</div>' +
       cityField() + '<label class="f">Будинок<select data-bind="heat.build">' + BUILD.map(function (b) { return '<option value="' + b.k + '"' + (b.k === H.build ? ' selected' : '') + '>' + esc(b.ua) + ' (~' + b.w + ' Вт/м²)</option>'; }).join('') + '</select></label>' +
@@ -1107,8 +1109,10 @@
       (r.totalRad > 0 ? modelCard('pump', 'cerpadlo', checksPump(r.pumpKpa, r.flowM3h)) : '') +
       (r.rooms.some(function (x) { return x.rad > 0; }) ? '<details class="card" style="padding:12px"><summary style="font-weight:800;cursor:pointer">Моделі радіаторів по кімнатах (пошук і перевірка)</summary>' +
         r.rooms.filter(function (x) { return x.rad > 0; }).map(function (x) { return '<div class="section"><b>' + esc(x.r.name) + ' — треба ' + Math.round(x.rad / x.n) + ' Вт' + (x.n > 1 ? ' × ' + x.n : '') + '</b>' + modelCard('rad_' + x.r.id, 'radiator', checksRad(x)) + '</div>'; }).join('') + '</details>' : '') +
-      VI.seg([['simple', 'Простий'], ['manifold', 'Колектор'], ['sections', 'Ділянки']], H.input, 'hinput');
-    if (H.input === 'manifold') {
+      (noRad ? '' : VI.seg([['simple', 'Простий'], ['manifold', 'Колектор'], ['sections', 'Ділянки']], H.input, 'hinput'));
+    if (noRad) {
+      if (r.rooms.length) html += '<div class="empty">Радіаторів у кімнатах немає — труби радіаторів не рахуються. Тепла підлога: труби, колектор і контури — на вкладці «Тепла підлога».<br><br><button type="button" class="btn" data-act="mode" data-v="floor">До теплої підлоги</button></div>';
+    } else if (H.input === 'manifold') {
       html += '<p class="hint" style="margin:0">Від котла пара труб іде до колектора, від колектора — окрема пара (подача + зворот) до кожного радіатора. Довжину вказуйте в один бік.</p>' +
         '<label class="check"><input type="checkbox" data-bind="heat.mfPer"' + (H.mfPer ? ' checked' : '') + '> Окремий колектор на кожному поверсі</label>' +
         (H.mfPer ? mfGroupsHtml('heat', r) : bindInput('Від котла до колектора, м', 'heat.mfMain', num(H.mfMain, 5))) +
@@ -1131,11 +1135,11 @@
       html += '<p class="hint" style="margin:0">Ділянки: від котла до розгалуження, далі гілки. На кінці ділянки — радіатори кімнат. Довжину вказуйте в один бік: програма рахує подачу і зворот.</p>';
       if (!H.sections.length) html += '<div class="empty">Ділянок ще немає</div>';
       html += H.sections.map(function (s) {
-        var i = r.info[s.id], par = s.parent === '0' ? 'від котла' : 'від «' + ((H.sections.find(function (x) { return x.id === s.parent; }) || {}).name || '?') + '»';
+        var i = r.info && r.info[s.id], par = s.parent === '0' ? 'від котла' : 'від «' + ((H.sections.find(function (x) { return x.id === s.parent; }) || {}).name || '?') + '»';
         var rads = (s.rads || []).map(function (id) { var x = H.rooms.find(function (q) { return q.id === id; }); return x ? x.name : null; }).filter(Boolean);
         return '<button type="button" class="card" style="text-align:left;cursor:pointer" data-act="hEdit" data-id="' + s.id + '"><div class="row-between"><b style="font-size:16px">' + esc(s.name) + '</b><span class="muted small">' + esc(par) + ' · ' + num(s.length, 0) + ' м</span></div>' +
           (rads.length ? '<span class="small">Радіатори: ' + esc(rads.join(', ')) + '</span>' : '') +
-          '<span class="chips">' + chipD(m, i.sz, true) + '</span><span class="small muted">' + Math.round(i.w) + ' Вт · ' + Math.round(i.ql * 3600) + ' л/год · ' + d2(i.v) + ' м/с · ' + Math.round(i.r) + ' Па/м</span>' + secRedHtml('heat', i) + '</button>';
+          (i ? '<span class="chips">' + chipD(m, i.sz, true) + '</span><span class="small muted">' + Math.round(i.w) + ' Вт · ' + Math.round(i.ql * 3600) + ' л/год · ' + d2(i.v) + ' м/с · ' + Math.round(i.r) + ' Па/м</span>' + secRedHtml('heat', i) : '') + '</button>';
       }).join('') + '<button type="button" class="btn big block" data-act="hAdd">' + icon('plus', 20) + 'Додати ділянку</button>';
       if (r.reducers.length) html += '<section class="section"><span class="label">Де ставити переходи (редукції)</span><div class="list">' + r.reducers.map(function (x) {
         return '<div class="li"><span class="grow t">' + esc(x.at) + '</span><b>' + esc(dShort(m, x.c[0])) + ' → ' + esc(dShort(m, x.c[1])) + '</b></div>';
@@ -6002,7 +6006,12 @@
       '<div class="chips" role="group" aria-label="Що рахуємо">' + [['plan', 'План будинку'], ['water', 'Вода'], ['sewer', 'Каналізація'], ['heat', 'Опалення'], ['floor', 'Тепла підлога'], ['boiler', 'Бойлер'], ['cost', 'Вартість за рік'], ['tools', 'Ще: бак, ізоляція…']].map(function (m) {
         return '<button type="button" class="pill' + (S.mode === m[0] ? ' on' : '') + '" data-act="mode" data-v="' + m[0] + '">' + m[1] + '</button>';
       }).join('') + '</div>';
-    html += ({ plan: planHtml, water: waterPage, sewer: sewerHtml, heat: heatHtml, floor: floorHtml, boiler: boilerHtml, cost: costHtml, tools: toolsHtml }[S.mode] || waterPage)();
+    // a tab that fails to draw must not lock the whole calculator: the error stays in that tab, the other tabs open
+    try { html += ({ plan: planHtml, water: waterPage, sewer: sewerHtml, heat: heatHtml, floor: floorHtml, boiler: boilerHtml, cost: costHtml, tools: toolsHtml }[S.mode] || waterPage)(); }
+    catch (err) {
+      if (window.console) console.error(err);
+      html += '<div class="empty" role="alert"><b>Ця вкладка не відкрилась</b><br>' + esc(err && err.message || String(err)) + '<br><br>Дані розрахунку збережені — відкрийте іншу вкладку вище.</div>';
+    }
     if (S.mode !== 'cost') html += '<button type="button" class="btn dark big block" data-act="whole">' + icon('calc', 20) + 'Весь об’єкт у кошторис (матеріали й роботи)</button>';
     var y = window.scrollY, fold = {};   // a card opened or closed by hand stays so after the redraw
     Array.prototype.forEach.call(VI.app.querySelectorAll('details[id]'), function (d) { fold[d.id] = d.open; });
@@ -6092,7 +6101,7 @@
     return Promise.resolve();
   };
   // for tests
-  window.VI_CALC_TEST = { qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, lmtd: lmtd, calcCost: calcCost, roomCz: roomCz, opsFor: opsFor,
+  window.VI_CALC_TEST = { heatHtml: heatHtml, floorHtml: floorHtml, qd: qd, pick: pick, MAT: MAT, vel: vel, rPerM: rPerM, calcBoiler: calcBoiler, nominal: nominal, lmtd: lmtd, calcCost: calcCost, roomCz: roomCz, opsFor: opsFor,
     buildReport: buildReport, state: function () { return S; }, proj: function () { return PROJ; }, calcHeat: calcHeat, refCalc: refCalc, FUEL: FUEL,
     heatRooms: function () { return calcHeat().rooms.map(function (x) { return { id: x.r.id, name: x.r.name, q: x.q }; }); },
     en1264: { KH: enKH, limit: enLimit, dh: enDh, sig: enSig, dv: enDv, fcov: fcov }, calcFloor: calcFloor, screed: { split: fieldSplit, of: screedOf },
